@@ -1,0 +1,127 @@
+<p align="center">
+  <img src="preview/desktop-pallet-icon.png" width="120" alt="Desktop Pallet" />
+</p>
+
+<h1 align="center">Desktop Pallet</h1>
+
+<p align="center">把桌面文件夹平铺成对齐桌面网格的半透明托盘 —— 不用打开文件管理器，就能像在桌面上一样快速访问指定文件夹。</p>
+
+---
+
+## 特性
+
+- **所见即所得的桌面托盘**：选定一个文件夹后，它的内容就像桌面图标一样平铺在托盘里；图标尺寸、间距、排列跟随当前系统桌面网格与 DPI。
+- **非破坏性**：只保存文件夹路径引用，不移动、不复制、不修改原文件夹。
+- **网格严格对齐**：通过 `IFolderView2` 读取桌面真实的图标尺寸、间距与原点，托盘按整格显示，拖动/缩放松手后吸附到桌面网格。
+- **四边外延工具区**：显示区四边向外延伸 2/5 格宽，用于放置文件夹标题（点击打开文件夹）、更改路径（左下）、背景透明度（右下，默认 80%，滑杆 20%–100%）、关闭托盘（右上）等快捷操作。
+- **直接操作文件**：托盘里的图标可以拖到桌面其它位置或另一个托盘，对应真实移动文件（与资源管理器语义一致）。
+- **自由缩放 + 过渡动画**：拖动四边按整格缩放，移动与缩放带平滑缓动动画；画布按档位预留，拖动缩放不闪烁。
+- **原生 Win32 对话框**：创建托盘 / 更改路径为 Run 风格的原生对话框，内置系统文件夹选择器（`IFileOpenDialog`）。
+- **主题**：深色 / 浅色 / 跟随系统，配置热更新实时生效。
+- **极致轻量**：NativeAOT 编译为**单文件 exe**（约 4.5 MB），不依赖 .NET 运行时或 WinUI 运行时；常驻内存约 80 MB（主要来自 D3D11 / Direct2D / DirectComposition 合成器）。
+- **开机启动**：托盘右键菜单一键开关（写入 `HKCU\...\Run`）。
+- **多显示器 / 高 DPI**：Per-Monitor V2，显示器或 DPI 变化时自动重置几何并适配。
+
+## 使用
+
+1. 运行 `DesktopPallet.exe`，任务栏通知区出现托盘图标。
+2. 单击或右键通知区托盘图标 → **创建托盘** → 输入或选择文件夹路径 → **创建**。
+3. 桌面上出现所选文件夹的平铺托盘：
+   - 拖动图标到桌面其它位置或其它托盘 → 真实移动文件；双击图标 → 打开该项。
+   - 拖动四边 → 按整格缩放托盘大小；松手后平滑吸附到网格。
+   - 拖动空白处 → 移动托盘位置，松手后平滑吸附。
+   - 左上角标题（带文件夹图标）→ 打开该文件夹；右上角 `×` → 关闭该托盘；左下角图标 → 更改路径；右下角圆形图标 → 调节背景透明度（默认 80%，滑杆 20%–100%）。
+   - 滚动鼠标滚轮或拖动右侧滚动条 → 文件夹内容超出显示区时滚动。
+   - 托盘内右键 → 打开 / 在资源管理器中显示（指向图标时）、打开文件夹、刷新、退出。
+4. 托盘右键菜单：**创建托盘**、**开机启动**、**主题**（深色 / 浅色 / 跟随系统）、**退出**。
+
+## 配置
+
+配置文件位于 `%LOCALAPPDATA%\DesktopPallet\config.json`（从旧名称 `DeskWidgets` 首次启动时自动复制迁移一次）。文件被修改后会自动热更新。
+
+```jsonc
+{
+  "schemaVersion": 1,
+  "startWithWindows": true,      // 开机启动
+  "hasCreatedWidget": true,      // 是否已创建过托盘
+  "themeMode": "system",         // system | dark | light
+  "widgets": [
+    {
+      "id": "…",                 // 32 位十六进制 id
+      "folderPath": "D:\\SomeFolder",
+      "displayName": "SomeFolder",
+      "form": 0,                 // 0 = 桌面托盘
+      "columns": 3,              // 显示区列数（1–12）
+      "rows": 4,                 // 显示区行数（1–16）
+      "x": 515, "y": 691,        // 托盘左上角（物理像素）
+      "visible": true,
+      "backgroundOpacity": 0.8,  // 0.2–1.0
+      "isTray": false
+    }
+  ]
+}
+```
+
+## 构建
+
+需要：
+
+- Windows 10 / 11 x64
+- .NET 8 SDK
+- Visual Studio 2022 Build Tools（MSVC 工具链 + Windows 10/11 SDK；NativeAOT 链接需要）
+
+```powershell
+dotnet publish src/DeskWidgets.Host/DeskWidgets.Host.csproj -c Release -r win-x64 -p:PublishAot=true -o dist
+```
+
+产物为单文件 `dist\DesktopPallet.exe`。
+
+## 命令行
+
+| 参数 | 说明 |
+| --- | --- |
+| （无参数） / `--resident` | 常驻宿主（托盘图标 + 所有托盘窗口） |
+| `--create-tray` | 直接打开“创建托盘”对话框（独立进程模式） |
+| `--change-path <id>` | 直接打开指定托盘的“更改路径”对话框 |
+| `--probe` / `--screenshot <bmp> [x y w h]` | 本机诊断与屏幕抓取（开发调试用） |
+
+## 项目结构
+
+```
+DeskWidgets.sln
+Directory.Build.props
+src/
+  DeskWidgets.Core/            配置模型、布局几何、路径与开机启动
+    Models.cs
+    Layout.cs
+    ConfigStore.cs
+    ToolPaths.cs
+  DeskWidgets.Host/            原生宿主（NativeAOT，输出 DesktopPallet.exe）
+    Program.cs                 入口与命令行分发
+    Interop/                   桌面网格探测（IFolderView2）、Shell 桥接、度量解析
+    Native/                    Win32 P/Invoke（含 CsWin32 NativeMethods.txt）
+    Rendering/                 Direct2D 场景、托盘绘制、对话框渲染器
+    Widgets/                   托盘窗口、宿主、托盘图标、文件移动、图标加载、原生对话框
+    Probe/                     诊断与截图
+    app.ico / app.manifest
+preview/
+  desktop-pallet-icon.png      应用图标
+```
+
+## 技术说明
+
+- **渲染**：Win32 窗口 + DirectComposition + Direct2D（D2D1 HwndRenderTarget）+ D3D11 swapchain（预乘 BGRA）。托盘窗口优先嵌入桌面图标层（`Progman` / `WorkerW` 下的 `SHELLDLL_DefView` 同级），嵌入失败时退化为置底工具窗兜底。
+- **画布不闪烁**：交换链画布按列数档位（5 / 8 / 11 / 12）与行数档位（6 / 10 / 14 / 16）预留，同一档位内缩放只裁剪窗口而不重建交换链；跨档重建时先补画完整帧，再更新窗口区域。
+- **动画**：15 ms 定时器，指数缓动（时间常数约 42 ms）；配置热更新不会打断进行中的动画。
+- **图标对齐**：托盘图标绘制 Y 位置与桌面图标字形对齐（顶部为单元格顶部 - 5.1×scale，标签紧随图标下方）。
+- **自然排序与图标**：文件夹内容按资源管理器自然顺序排列；从 Shell 读取真实文件图标（大图标），异步加载并缓存。
+
+## 已知限制
+
+- 仅支持 Windows 10 / 11 x64。
+- 托盘窗口作为桌面层子窗口存在，某些第三方桌面整理/壁纸软件可能影响其层级；此时会退化为置底工具窗。
+- 目前不支持图标右键菜单的“新建/删除”等资源管理器完整操作，主要提供移动与打开。
+
+## 许可
+
+[MIT](LICENSE)

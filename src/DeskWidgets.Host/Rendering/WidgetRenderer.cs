@@ -1,0 +1,553 @@
+using System.Diagnostics;
+using DeskWidgets.Core;
+using DeskWidgets.Host.Interop;
+using Vortice.DCommon;
+using Vortice.Direct2D1;
+using Vortice.Direct3D11;
+using Vortice.DirectComposition;
+using Vortice.DirectWrite;
+using Vortice.DXGI;
+using Vortice.Mathematics;
+using AlphaMode = Vortice.DCommon.AlphaMode;
+using DxgiAlphaMode = Vortice.DXGI.AlphaMode;
+using D3DFeatureLevel = Vortice.Direct3D.FeatureLevel;
+using D3DDriverType = Vortice.Direct3D.DriverType;
+using BmpInterp = Vortice.Direct2D1.BitmapInterpolationMode;
+
+namespace DeskWidgets.Host.Rendering;
+
+/// <summary>
+/// 原生渲染管线：D3D11 (BGRA) → DirectComposition 视觉树 → D2D DeviceContext 指向 Composition SwapChain。
+/// 透明背景 + 逐像素 alpha 由预乘 alpha 的合成交换链提供；全部坐标为物理像素（D2D DPI 固定 96）。
+/// 托盘窗口 = 显示区（整数倍桌面网格）+ 四边各 2/5 格外延工具区；
+/// 外延区放标题 / 关闭 / 更改路径 / 透明度（默认 80%）/ 右侧滚动条。
+/// </summary>
+internal sealed class WidgetRenderer : IDisposable
+{
+    private readonly IntPtr _hwnd;
+    private ID3D11Device _device = null!;
+    private ID3D11DeviceContext _context = null!;
+    private IDXGIDevice _dxgiDevice = null!;
+    private IDCompositionDevice _dcompDevice = null!;
+    private IDCompositionTarget _dcompTarget = null!;
+    private IDCompositionVisual _visual = null!;
+    private ID2D1Factory1 _d2dFactory = null!;
+    private ID2D1Device _d2dDevice = null!;
+    private ID2D1DeviceContext _dc = null!;
+    private IDWriteFactory _dwrite = null!;
+    private IDXGISwapChain1? _swapChain;
+    private ID2D1Bitmap1? _targetBitmap;
+
+    private IDWriteTextFormat? _labelFormat;
+    private IDWriteTextFormat? _glyphFormat;
+    private IDWriteTextFormat? _hintFormat;
+    private IDWriteTextFormat? _titleFormat;
+    private IDWriteTextFormat? _titleGlyphFormat;
+    private IDWriteTextFormat? _btnGlyphFormat;
+    private IDWriteTextFormat? _btnGlyphSmallFormat;
+    private IDWriteTextFormat? _popLabelFormat;
+    private IDWriteTextFormat? _popValueFormat;
+    private float _formatScale = -1f;
+    private float _formatIconSize = -1f;
+
+    private readonly Dictionary<string, ID2D1Bitmap1> _bitmaps = new(StringComparer.OrdinalIgnoreCase);
+
+    public int Width { get; private set; }
+    public int Height { get; private set; }
+    public string InitInfo { get; private set; } = "";
+    public int RenderCount { get; private set; }
+    public double RenderMsTotal { get; private set; }
+
+    public WidgetRenderer(IntPtr hwnd, int width, int height)
+    {
+        _hwnd = hwnd;
+        Width = width;
+        Height = height;
+
+        var levels = new[] { D3DFeatureLevel.Level_11_1, D3DFeatureLevel.Level_11_0, D3DFeatureLevel.Level_10_1, D3DFeatureLevel.Level_10_0 };
+        const DeviceCreationFlags flags = DeviceCreationFlags.BgraSupport;
+        var result = D3D11.D3D11CreateDevice(IntPtr.Zero, D3DDriverType.Hardware, flags, levels, out _device!, out _context!);
+        string driver = "hardware";
+        if (result.Failure)
+        {
+            result = D3D11.D3D11CreateDevice(IntPtr.Zero, D3DDriverType.Warp, flags, levels, out _device!, out _context!);
+            driver = "warp";
+            result.CheckError();
+        }
+
+        _dxgiDevice = _device.QueryInterface<IDXGIDevice>();
+        _dcompDevice = DComp.DCompositionCreateDevice<IDCompositionDevice>(_dxgiDevice);
+        _dcompDevice.CreateTargetForHwnd(_hwnd, true, out _dcompTarget);
+        _visual = _dcompDevice.CreateVisual();
+        _dcompTarget.SetRoot(_visual);
+
+        _d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory1>(Vortice.Direct2D1.FactoryType.SingleThreaded);
+        _d2dDevice = _d2dFactory.CreateDevice(_dxgiDevice);
+        _dc = _d2dDevice.CreateDeviceContext(DeviceContextOptions.None);
+        _dc.SetDpi(96f, 96f); // 物理像素坐标
+        _dwrite = DWrite.DWriteCreateFactory<IDWriteFactory>();
+
+        InitInfo = $"d3d={driver}; swapchain=composition(premultiplied); d2d=dpi96; chrome=2/5-grid";
+        CreateSwapChain(width, height);
+    }
+
+    private void CreateSwapChain(int width, int height)
+    {
+        using var factory = DXGI.CreateDXGIFactory2<IDXGIFactory2>(false);
+        var desc = new SwapChainDescription1(
+            (uint)Math.Max(1, width), (uint)Math.Max(1, height),
+            Format.B8G8R8A8_UNorm,
+            false,
+            Usage.RenderTargetOutput,
+            2,
+            Scaling.Stretch,
+            SwapEffect.FlipSequential,
+            DxgiAlphaMode.Premultiplied);
+        _swapChain = factory.CreateSwapChainForComposition(_device, desc);
+        _visual.SetContent(_swapChain).CheckError();
+        _dcompDevice.Commit().CheckError();
+        CreateTargetBitmap();
+    }
+
+    private void CreateTargetBitmap()
+    {
+        _targetBitmap?.Dispose();
+        using var backBuffer = _swapChain!.GetBuffer<IDXGISurface>(0);
+        var props = new BitmapProperties1(
+            new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
+            96f, 96f,
+            BitmapOptions.Target | BitmapOptions.CannotDraw);
+        _targetBitmap = _dc.CreateBitmapFromDxgiSurface(backBuffer, props);
+        _dc.Target = _targetBitmap;
+    }
+
+    /// <summary>
+    /// 保证合成画布不小于指定尺寸：画布预留成长空间，窗口拖动缩放时无需每个网格步都重建交换链，
+    /// 从而消除缩放闪烁（窗口只裁剪画布）。仅在需要扩张时重建。
+    /// </summary>
+    /// <summary>保证合成画布不小于指定尺寸；返回是否重建了交换链目标（重建后调用方需立即补一帧，避免空白帧闪烁）。</summary>
+    public bool EnsureCanvas(int minWidth, int minHeight)
+    {
+        minWidth = Math.Max(1, minWidth);
+        minHeight = Math.Max(1, minHeight);
+        if (_swapChain != null && Width >= minWidth && Height >= minHeight) return false;
+        int width = Math.Max(minWidth, Width);
+        int height = Math.Max(minHeight, Height);
+        Width = width;
+        Height = height;
+        try
+        {
+            _targetBitmap?.Dispose();
+            _targetBitmap = null;
+            _swapChain!.ResizeBuffers(2, (uint)width, (uint)height, Format.B8G8R8A8_UNorm, SwapChainFlags.None).CheckError();
+            CreateTargetBitmap();
+        }
+        catch
+        {
+            try
+            {
+                _targetBitmap?.Dispose();
+                _targetBitmap = null;
+                _swapChain?.Dispose();
+                _swapChain = null;
+                CreateSwapChain(width, height);
+            }
+            catch
+            {
+                // 保留旧链；下一帧尝试恢复
+            }
+        }
+        return true;
+    }
+
+    public bool SetIcon(string path, IconBitmap? icon)
+    {
+        if (icon == null) return false;
+        try
+        {
+            if (_bitmaps.TryGetValue(path, out var old))
+            {
+                old.Dispose();
+                _bitmaps.Remove(path);
+            }
+            var props = new BitmapProperties1(
+                new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
+                96f, 96f,
+                BitmapOptions.None);
+            ID2D1Bitmap1 bmp;
+            unsafe
+            {
+                fixed (byte* p = icon.Pixels)
+                {
+                    bmp = _dc.CreateBitmap(new SizeI(icon.Width, icon.Height), (IntPtr)p, (uint)(icon.Width * 4), props);
+                }
+            }
+            _bitmaps[path] = bmp;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public void ClearIcons()
+    {
+        foreach (var bmp in _bitmaps.Values)
+        {
+            bmp.Dispose();
+        }
+        _bitmaps.Clear();
+    }
+
+    private void EnsureTextFormats(float scale, float iconSizePx)
+    {
+        if (Math.Abs(_formatScale - scale) < 0.001f
+            && Math.Abs(_formatIconSize - iconSizePx) < 0.5f
+            && _labelFormat != null)
+        {
+            return;
+        }
+        DisposeTextFormats();
+
+        _labelFormat = _dwrite.CreateTextFormat("Segoe UI", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f * scale);
+        _labelFormat.WordWrapping = WordWrapping.Wrap;
+        _labelFormat.TextAlignment = TextAlignment.Center;
+        _labelFormat.ParagraphAlignment = ParagraphAlignment.Near;
+        _labelFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+
+        _glyphFormat = _dwrite.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Math.Max(8f, iconSizePx * 0.72f));
+        _glyphFormat.WordWrapping = WordWrapping.NoWrap;
+        _glyphFormat.TextAlignment = TextAlignment.Center;
+        _glyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
+        _hintFormat = _dwrite.CreateTextFormat("Segoe UI", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
+        _hintFormat.TextAlignment = TextAlignment.Center;
+        _hintFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
+        _titleFormat = _dwrite.CreateTextFormat("Segoe UI", FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13f * scale);
+        _titleFormat.WordWrapping = WordWrapping.NoWrap;
+        _titleFormat.TextAlignment = TextAlignment.Leading;
+        _titleFormat.ParagraphAlignment = ParagraphAlignment.Center;
+        _titleFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+
+        _titleGlyphFormat = _dwrite.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 16f * scale);
+        _titleGlyphFormat.WordWrapping = WordWrapping.NoWrap;
+        _titleGlyphFormat.TextAlignment = TextAlignment.Center;
+        _titleGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
+        _btnGlyphFormat = _dwrite.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 17f * scale);
+        _btnGlyphFormat.WordWrapping = WordWrapping.NoWrap;
+        _btnGlyphFormat.TextAlignment = TextAlignment.Center;
+        _btnGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
+        _btnGlyphSmallFormat = _dwrite.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 9.5f * scale);
+        _btnGlyphSmallFormat.WordWrapping = WordWrapping.NoWrap;
+        _btnGlyphSmallFormat.TextAlignment = TextAlignment.Center;
+        _btnGlyphSmallFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
+        _popLabelFormat = _dwrite.CreateTextFormat("Segoe UI", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
+        _popLabelFormat.WordWrapping = WordWrapping.NoWrap;
+        _popLabelFormat.TextAlignment = TextAlignment.Leading;
+        _popLabelFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
+        _popValueFormat = _dwrite.CreateTextFormat("Segoe UI", FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
+        _popValueFormat.WordWrapping = WordWrapping.NoWrap;
+        _popValueFormat.TextAlignment = TextAlignment.Trailing;
+        _popValueFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
+        _formatScale = scale;
+        _formatIconSize = iconSizePx;
+    }
+
+    private void DisposeTextFormats()
+    {
+        _labelFormat?.Dispose(); _labelFormat = null;
+        _glyphFormat?.Dispose(); _glyphFormat = null;
+        _hintFormat?.Dispose(); _hintFormat = null;
+        _titleFormat?.Dispose(); _titleFormat = null;
+        _titleGlyphFormat?.Dispose(); _titleGlyphFormat = null;
+        _btnGlyphFormat?.Dispose(); _btnGlyphFormat = null;
+        _btnGlyphSmallFormat?.Dispose(); _btnGlyphSmallFormat = null;
+        _popLabelFormat?.Dispose(); _popLabelFormat = null;
+        _popValueFormat?.Dispose(); _popValueFormat = null;
+    }
+
+    private static Color4 C(byte r, byte g, byte b, byte a = 255) => new(r / 255f, g / 255f, b / 255f, a / 255f);
+
+    private static void FillRound(ID2D1DeviceContext dc, System.Drawing.RectangleF rect, float radius, ID2D1Brush brush)
+    {
+        if (rect.Width <= 0f || rect.Height <= 0f) return;
+        dc.FillRoundedRectangle(new RoundedRectangle(rect, radius, radius), brush);
+    }
+
+    public void Draw(WidgetScene s)
+    {
+        var frameWatch = Stopwatch.StartNew();
+        EnsureTextFormats(s.Scale, s.IconSize);
+        var dc = _dc;
+        float scale = Math.Max(0.5f, s.Scale);
+
+        dc.BeginDraw();
+        dc.Clear(new Color4(0, 0, 0, 0));
+
+        float w = s.Width, h = s.Height;
+        float radius = 14f * scale;
+        var panelRect = new System.Drawing.RectangleF(0.5f * scale, 0.5f * scale,
+            Math.Max(1f, w - 1f * scale), Math.Max(1f, h - 1f * scale));
+
+        byte panelAlpha = (byte)Math.Round(255f * Math.Clamp(s.BackgroundOpacity, 0f, 1f));
+        Color4 panelColor = s.IsLight ? C(250, 250, 250, panelAlpha) : C(28, 31, 40, panelAlpha);
+        using (var bg = dc.CreateSolidColorBrush(panelColor))
+        {
+            dc.FillRoundedRectangle(new RoundedRectangle(panelRect, radius, radius), bg);
+        }
+        // 亚克力高光与描边（真模糊由 DWM 系统亚克力/回退的半透明磨砂提供）
+        using (var sheen = dc.CreateSolidColorBrush(s.IsLight ? C(255, 255, 255, 70) : C(255, 255, 255, 22)))
+        {
+            var sheenRect = new System.Drawing.RectangleF(panelRect.X + 1f * scale, panelRect.Y + 1f * scale, Math.Max(1f, panelRect.Width - 2f * scale), Math.Max(1f, 14f * scale));
+            dc.FillRoundedRectangle(new RoundedRectangle(sheenRect, radius, radius), sheen);
+        }
+        Color4 borderColor = s.IsLight ? C(0, 0, 0, 34) : C(255, 255, 255, 42);
+        using (var border = dc.CreateSolidColorBrush(borderColor))
+        {
+            dc.DrawRoundedRectangle(new RoundedRectangle(panelRect, radius, radius), border, 1f * scale);
+        }
+
+        Color4 textColor = s.IsLight ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA);
+        using var textBrush = dc.CreateSolidColorBrush(textColor);
+
+        float cellW = s.Metrics.CellWidth;
+        float cellH = s.Metrics.CellHeight;
+        int cols = Math.Max(1, s.Columns);
+        int total = s.Items.Count;
+        float iconSize = s.IconSize;
+        float labelFontPx = 12f * scale;
+        float lineH = labelFontPx * 1.34f;
+        float extX = s.ExtX;
+        float extY = s.ExtY;
+        float gridW = s.GridWidth;
+        float gridH = s.GridHeight;
+
+        // ---- 显示区（文件夹内容，裁剪在整数倍网格矩形内）----
+        if (gridW > 1f && gridH > 1f)
+        {
+            // 图标按桌面位置略高 5px（视觉上贴齐桌面图标行），顶部裁剪相应放宽到外延带内
+            float clipTop = s.ScrollOffset <= 0.5f ? Math.Max(0f, extY - 8f * scale) : extY;
+            dc.PushAxisAlignedClip(new Vortice.RawRectF(extX, clipTop, extX + gridW, extY + gridH), AntialiasMode.Aliased);
+
+            if (total > 0)
+            {
+                int totalRows = (total + cols - 1) / cols;
+                int firstRow = Math.Max(0, (int)Math.Floor(s.ScrollOffset / cellH));
+                int lastRow = Math.Min(totalRows - 1, (int)Math.Ceiling((s.ScrollOffset + gridH) / cellH));
+
+                using var hoverBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 15) : C(255, 255, 255, 24));
+                using var selBrush = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, (byte)(s.IsLight ? 40 : 56)));
+                using var selBorderBrush = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, 190));
+                using var loadingBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 16) : C(255, 255, 255, 20));
+
+                for (int row = firstRow; row <= lastRow; row++)
+                {
+                    for (int col = 0; col < cols; col++)
+                    {
+                        int index = row * cols + col;
+                        if (index >= total) break;
+                        var item = s.Items[index];
+
+                        float cellX = extX + col * cellW;
+                        float cellY = extY + row * cellH - s.ScrollOffset;
+                        if (cellY + cellH < extY - 1f || cellY > extY + gridH + 1f) continue;
+
+                        var cellRect = new System.Drawing.RectangleF(cellX + 2f * scale, cellY + 2f * scale,
+                            cellW - 4f * scale, cellH - 4f * scale);
+                        float cellRadius = 7f * scale;
+
+                        if (index == s.SelectedIndex)
+                        {
+                            dc.FillRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), selBrush);
+                            dc.DrawRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), selBorderBrush, 1f * scale);
+                        }
+                        else if (index == s.HoverIndex)
+                        {
+                            dc.FillRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), hoverBrush);
+                        }
+
+                        // 与 Windows 桌面图标垂直节奏一致：图标贴齐单元格顶部（含图标自身透明边距补偿），标签紧随其后
+                        float iconTop = cellY - 5.1f * scale;
+                        float iconLeft = cellX + (cellW - iconSize) / 2f;
+
+                        if (_bitmaps.TryGetValue(item.Path, out var bmp))
+                        {
+                            float bw = bmp.Size.Width, bh = bmp.Size.Height;
+                            dc.DrawBitmap(bmp, new Rect(iconLeft, iconTop, iconSize, iconSize), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
+                        }
+                        else
+                        {
+                            float ph = iconSize * 0.72f;
+                            var phRect = new System.Drawing.RectangleF(cellX + (cellW - ph) / 2f, iconTop + (iconSize - ph) / 2f, ph, ph);
+                            dc.FillRoundedRectangle(new RoundedRectangle(phRect, 7f * scale, 7f * scale), loadingBrush);
+                        }
+
+                        float labelTop = iconTop + iconSize + 5.0f * scale;
+                        float labelBottomLimit = cellY + cellH - 2f * scale;
+                        float labelH = Math.Max(0f, labelBottomLimit - labelTop);
+                        if (labelH > 1f)
+                        {
+                            var labelRect = new Rect(cellX + 2f * scale, labelTop, cellW - 4f * scale, labelH);
+                            dc.DrawText(item.Name, _labelFormat!, labelRect, textBrush);
+                        }
+                    }
+                }
+            }
+            else if (_hintFormat != null)
+            {
+                using var emptyBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x5B, 0x5B, 0x5B, 200) : C(0xB0, 0xB0, 0xB0, 200));
+                dc.DrawText(s.EmptyText, _hintFormat, new Rect(extX + 8f * scale, extY, Math.Max(1f, gridW - 16f * scale), gridH), emptyBrush);
+            }
+
+            dc.PopAxisAlignedClip();
+        }
+
+        var chrome = TrayChrome.Compute(w, h, scale, extX, extY, gridH);
+
+        // ---- 右侧滚动条（内容溢出时，仅此一条自绘滚动条）----
+        if (s.MaxScroll > 0.5f && chrome.ScrollTrack.Height > 1f)
+        {
+            float trackW = chrome.ScrollTrack.Width;
+            float trackH = chrome.ScrollTrack.Height;
+            float trackR = trackW / 2f;
+            using var trackBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 26) : C(255, 255, 255, 30));
+            using var thumbBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 105) : C(255, 255, 255, 155));
+            FillRound(dc, chrome.ScrollTrack, trackR, trackBrush);
+            float contentH = trackH + s.MaxScroll;
+            float thumbH = Math.Max(22f * scale, trackH * (trackH / Math.Max(1f, contentH)));
+            float thumbY = chrome.ScrollTrack.Y + (s.ScrollOffset / s.MaxScroll) * (trackH - thumbH);
+            var thumbRect = new System.Drawing.RectangleF(chrome.ScrollTrack.X, thumbY, trackW, thumbH);
+            FillRound(dc, thumbRect, trackR, thumbBrush);
+        }
+
+        // ---- 外延工具区：顶部左标题 / 顶部右关闭 / 左下更改路径 / 右下透明度 ----
+        using var hoverBg = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 15) : C(255, 255, 255, 26));
+        using var pressBg = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 28) : C(255, 255, 255, 44));
+        using var iconBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x2B, 0x31, 0x3C) : C(0xE6, 0xEA, 0xF2));
+        float btnRadius = 7f * scale;
+
+        void DrawButtonBg(System.Drawing.RectangleF rect, int id)
+        {
+            if (s.PressedButton == id)
+                FillRound(dc, rect, btnRadius, pressBg);
+            else if (s.HoverButton == id)
+                FillRound(dc, rect, btnRadius, hoverBg);
+        }
+
+        DrawButtonBg(chrome.Title, TrayButton.Title);
+        if (chrome.Title.Width > 20f * scale)
+        {
+            float g = 16f * scale;
+            var glyphRect = new Rect(chrome.Title.X + 7f * scale, chrome.Title.Y, g, chrome.Title.Height);
+            dc.DrawText("\uE8B7", _titleGlyphFormat!, glyphRect, iconBrush);
+            float textX = chrome.Title.X + 7f * scale + g + 7f * scale;
+            float textW = chrome.Title.Right - 4f * scale - textX;
+            if (textW > 4f * scale)
+            {
+                dc.DrawText(s.Title, _titleFormat!, new Rect(textX, chrome.Title.Y, textW, chrome.Title.Height), textBrush);
+            }
+        }
+
+        DrawButtonBg(chrome.Close, TrayButton.Close);
+        dc.DrawText("\uE711", _btnGlyphFormat!, new Rect(chrome.Close.X, chrome.Close.Y, chrome.Close.Width, chrome.Close.Height), iconBrush);
+
+        DrawButtonBg(chrome.Path, TrayButton.Path);
+        dc.DrawText("\uE838", _btnGlyphFormat!, new Rect(chrome.Path.X - 1.5f * scale, chrome.Path.Y - 1f * scale, chrome.Path.Width, chrome.Path.Height), iconBrush);
+        dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(chrome.Path.X + 14f * scale, chrome.Path.Y + 14f * scale, 12f * scale, 12f * scale), iconBrush);
+
+        DrawButtonBg(chrome.Opacity, TrayButton.Opacity);
+        {
+            float cx = chrome.Opacity.X + chrome.Opacity.Width / 2f;
+            float cy = chrome.Opacity.Y + chrome.Opacity.Height / 2f;
+            float r = 8.5f * scale;
+            var circleRect = new System.Drawing.RectangleF(cx - r, cy - r, r * 2f, r * 2f);
+            dc.DrawRoundedRectangle(new RoundedRectangle(circleRect, r, r), iconBrush, 1.5f * scale);
+            dc.PushAxisAlignedClip(new Vortice.RawRectF(cx, cy - r, cx + r, cy + r), AntialiasMode.Aliased);
+            dc.FillRoundedRectangle(new RoundedRectangle(circleRect, r, r), iconBrush);
+            dc.PopAxisAlignedClip();
+        }
+
+        // ---- 透明度气泡（默认 80%，20%–100%）----
+        if (s.OpacityPopoverOpen)
+        {
+            var pop = chrome.Popover;
+            using var popShadow = dc.CreateSolidColorBrush(C(0, 0, 0, (byte)(s.IsLight ? 28 : 55)));
+            var shadowRect = new System.Drawing.RectangleF(pop.X - 1f * scale, pop.Y + 2f * scale, pop.Width + 2f * scale, pop.Height + 1f * scale);
+            dc.FillRoundedRectangle(new RoundedRectangle(shadowRect, 11f * scale, 11f * scale), popShadow);
+            using var popBg = dc.CreateSolidColorBrush(s.IsLight ? C(250, 251, 253, 248) : C(32, 34, 42, 248));
+            FillRound(dc, pop, 10f * scale, popBg);
+            using var popBorder = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 30) : C(255, 255, 255, 46));
+            dc.DrawRoundedRectangle(new RoundedRectangle(pop, 10f * scale, 10f * scale), popBorder, 1f * scale);
+
+            int percent = (int)Math.Round(Math.Clamp(s.BackgroundOpacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity) * 100.0);
+            float padX = 12f * scale;
+            dc.DrawText("背景不透明度", _popLabelFormat!, new Rect(pop.X + padX, pop.Y + 10f * scale, pop.Width - padX * 2f - 40f * scale, 18f * scale), textBrush);
+            dc.DrawText(percent + "%", _popValueFormat!, new Rect(pop.X + pop.Width - padX - 44f * scale, pop.Y + 10f * scale, 44f * scale, 18f * scale), textBrush);
+
+            var track = chrome.SliderTrack;
+            float trackR = track.Height / 2f;
+            using var trackBg = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 34) : C(255, 255, 255, 52));
+            FillRound(dc, track, trackR, trackBg);
+
+            float t = (float)((Math.Clamp(s.BackgroundOpacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity) - WidgetLimits.MinBackgroundOpacity)
+                / (WidgetLimits.MaxBackgroundOpacity - WidgetLimits.MinBackgroundOpacity));
+            using var accentBrush = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB));
+            using var knobBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA));
+            float knobR = 6f * scale;
+            float knobX = track.X + t * track.Width;
+            float knobY = track.Y + track.Height / 2f;
+            if (t > 0.001f)
+            {
+                var fillRect = new System.Drawing.RectangleF(track.X, track.Y, Math.Max(track.Height, knobX - track.X), track.Height);
+                FillRound(dc, fillRect, trackR, accentBrush);
+            }
+            var knobRect = new System.Drawing.RectangleF(knobX - knobR, knobY - knobR, knobR * 2f, knobR * 2f);
+            FillRound(dc, knobRect, knobR, knobBrush);
+            using var knobRing = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB));
+            float ringR = 2.2f * scale;
+            FillRound(dc, new System.Drawing.RectangleF(knobX - ringR, knobY - ringR, ringR * 2f, ringR * 2f), ringR, knobRing);
+        }
+
+        // ---- 拖拽文件经过时的落点高亮 ----
+        if (s.DropHighlight)
+        {
+            using var dropFill = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, (byte)26));
+            using var dropBorder = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, 220));
+            float inset = 1.5f * scale;
+            var dropRect = new System.Drawing.RectangleF(inset, inset, Math.Max(1f, w - inset * 2f), Math.Max(1f, h - inset * 2f));
+            dc.FillRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropFill);
+            dc.DrawRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropBorder, 3f * scale);
+        }
+
+        dc.EndDraw();
+        _swapChain!.Present(1, PresentFlags.None);
+
+        RenderCount++;
+        RenderMsTotal += frameWatch.Elapsed.TotalMilliseconds;
+    }
+
+    public void Dispose()
+    {
+        DisposeTextFormats();
+        ClearIcons();
+        _targetBitmap?.Dispose();
+        _swapChain?.Dispose();
+        _visual?.Dispose();
+        _dcompTarget?.Dispose();
+        _dc?.Dispose();
+        _d2dDevice?.Dispose();
+        _d2dFactory?.Dispose();
+        _dwrite?.Dispose();
+        _dcompDevice?.Dispose();
+        _dxgiDevice?.Dispose();
+        _context?.Dispose();
+        _device?.Dispose();
+    }
+}

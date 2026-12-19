@@ -1,0 +1,13 @@
+IFolderView2
+IShellBrowser
+IShellView
+IShellItemImageFactory
+SHCreateItemFromParsingName
+SIIGBF
+IShellWindows
+IServiceProvider
+IFileOpenDialog
+IModalWindow
+IShellItem
+SIGDN
+FILEOPENDIALOGOPTIONS

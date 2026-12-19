@@ -1,0 +1,16 @@
+# build output
+bin/
+obj/
+dist/
+publish/
+.probe/
+
+# IDE / VS
+.vs/
+*.user
+*.suo
+*.sln.docstates
+
+# build diagnostics
+*.pdb
+*.log
