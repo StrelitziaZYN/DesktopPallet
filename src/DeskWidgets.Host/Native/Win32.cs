@@ -600,6 +600,11 @@ internal static unsafe class Win32
     public const int ICON_SMALL = 0;
     public const int ICON_BIG = 1;
     public const int IDC_ARROW = 32512;
+    public const int IDC_SIZENWSE = 32642;
+    public const int IDC_SIZENESW = 32643;
+    public const int IDC_SIZEWE = 32644;
+    public const int IDC_SIZENS = 32645;
+    public const int IDC_SIZEALL = 32646;
     public const int IDC_HAND = 32649;
     public const uint IMAGE_ICON = 1;
     public const uint LR_DEFAULTCOLOR = 0x0000;

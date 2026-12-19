@@ -66,6 +66,23 @@ internal sealed class WidgetWindow : IDisposable
     private static readonly Dictionary<IntPtr, WidgetWindow> Instances = new();
     private static Win32.WndProc? _wndProc;
     private static bool _classRegistered;
+    private static readonly IntPtr CursorArrow = Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_ARROW));
+    private static readonly IntPtr CursorSizeWE = Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_SIZEWE));
+    private static readonly IntPtr CursorSizeNS = Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_SIZENS));
+    private static readonly IntPtr CursorSizeNWSE = Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_SIZENWSE));
+    private static readonly IntPtr CursorSizeNESW = Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_SIZENESW));
+
+    /// <summary>其它托盘的目标外框（供几何互斥/边界约束使用，排除当前窗口）。</summary>
+    internal static List<TrayRect> GetOtherTargetRects(IntPtr excludeHwnd)
+    {
+        var list = new List<TrayRect>(Math.Max(0, Instances.Count - 1));
+        foreach (var w in Instances.Values)
+        {
+            if (w._disposed || w._hwnd == excludeHwnd) continue;
+            list.Add(new TrayRect(w._animTargetX, w._animTargetY, w._animTargetW, w._animTargetH));
+        }
+        return list;
+    }
 
     private readonly IntPtr _hwnd;
     private readonly WidgetArgs _args;
@@ -168,10 +185,14 @@ internal sealed class WidgetWindow : IDisposable
     public static WidgetWindow Create(WidgetArgs args, WidgetDiag diag, Stopwatch processWatch)
     {
         EnsureClass();
-        // 始终将“显示区”左上角吸附到桌面图标网格；窗口相对显示区外扩 2/5 格
-        var (sx, sy) = WidgetGeometry.SnapWindow(args.Metrics, args.X, args.Y);
-        args.X = sx;
-        args.Y = sy;
+        // 始终吸附到桌面图标网格，并保证在桌面工作区内、不与已有托盘重叠
+        var placed = TrayLayoutGuard.ResolvePlacement(
+            args.Metrics, args.Columns, args.Rows, args.X, args.Y, IntPtr.Zero);
+        args.Columns = placed.Columns;
+        args.Rows = placed.Rows;
+        args.X = placed.X;
+        args.Y = placed.Y;
+        var (sx, sy) = (placed.X, placed.Y);
         int w = WidgetGeometry.PanelWidth(args.Metrics, args.Columns);
         int h = WidgetGeometry.PanelHeight(args.Metrics, args.Rows);
 
@@ -501,10 +522,11 @@ internal sealed class WidgetWindow : IDisposable
         RenderNow("opacity");
     }
 
-    /// <summary>外部（配置热更新）要求移动到指定位置：显示区吸附桌面网格并平滑过渡；无变化则不动。</summary>
+    /// <summary>外部（配置热更新）要求移动到指定位置：受互斥/桌面边界约束，吸附网格并平滑过渡；无变化则不动。</summary>
     public void MoveTo(int x, int y)
     {
-        var (sx, sy) = WidgetGeometry.SnapWindow(_metrics, x, y);
+        var placed = TrayLayoutGuard.ResolvePlacement(_metrics, _args.Columns, _args.Rows, x, y, _hwnd);
+        int sx = placed.X, sy = placed.Y;
         if (_animating)
         {
             if (_animTargetX == sx && _animTargetY == sy) return;
@@ -1037,6 +1059,18 @@ internal sealed class WidgetWindow : IDisposable
                     FinalizePress(skipReleaseCapture: true);
                 }
                 return IntPtr.Zero;
+            case Win32.WM_SETCURSOR:
+            {
+                // 客户区：按当前悬停位置返回系统调整大小双箭头（边缘水平/垂直，四角对角箭头）
+                if ((lParam.ToInt64() & 0xFFFF) == 1)
+                {
+                    Win32.GetCursorPos(out var pt);
+                    Win32.ScreenToClient(_hwnd, ref pt);
+                    Win32.SetCursor(CursorForClient(pt.X, pt.Y));
+                    return new IntPtr(1);
+                }
+                return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
+            }
             case Win32.WM_MOUSEMOVE:
                 OnMouseMove(lParam);
                 return IntPtr.Zero;
@@ -1128,6 +1162,29 @@ internal sealed class WidgetWindow : IDisposable
         return edges;
     }
 
+    private static IntPtr CursorForEdges(int edges)
+    {
+        if (edges == 0) return CursorArrow;
+        bool left = (edges & EdgeLeft) != 0;
+        bool top = (edges & EdgeTop) != 0;
+        bool right = (edges & EdgeRight) != 0;
+        bool bottom = (edges & EdgeBottom) != 0;
+        if ((left && top) || (right && bottom)) return CursorSizeNWSE;
+        if ((right && top) || (left && bottom)) return CursorSizeNESW;
+        if (left || right) return CursorSizeWE;
+        if (top || bottom) return CursorSizeNS;
+        return CursorArrow;
+    }
+
+    /// <summary>按窗口内坐标返回系统光标：可调整大小边缘/四角使用对应双箭头，其余为箭头。</summary>
+    private IntPtr CursorForClient(int x, int y)
+    {
+        if (_pressMode == PressMode.ResizeTray) return CursorForEdges(_resizeEdges);
+        if (_scene.OpacityPopoverOpen && _chrome.Popover.Contains(x, y)) return CursorArrow;
+        int edges = HitResizeEdges(x, y);
+        return edges != 0 ? CursorForEdges(edges) : CursorArrow;
+    }
+
     private bool HitScrollbar(int x, int y)
     {
         if (_scene.MaxScroll <= 0.5f) return false;
@@ -1174,6 +1231,7 @@ internal sealed class WidgetWindow : IDisposable
         _resizeStartRows = _args.Rows;
         Win32.GetCursorPos(out _pressCursor);
         Win32.GetWindowRect(_hwnd, out _pressStartRect);
+        Win32.SetCursor(CursorForEdges(_resizeEdges));
         Win32.SetCapture(_hwnd);
         Log($"resize-start: edges={edges} cols={_resizeStartCols} rows={_resizeStartRows}");
     }
@@ -1325,21 +1383,28 @@ internal sealed class WidgetWindow : IDisposable
                     }
                     if (_dragMoved)
                     {
+                        // 互斥 + 桌面工作区边界：实时阻止进入其它托盘区域或越出桌面
                         int targetX = _pressStartRect.Left + dx;
                         int targetY = _pressStartRect.Top + dy;
-                        _curX = targetX;
-                        _curY = targetY;
-                        _curW = _pressStartRect.Width;
-                        _curH = _pressStartRect.Height;
-                        _animTargetX = targetX; _animTargetY = targetY;
-                        _animTargetW = _curW; _animTargetH = _curH;
-                        SetWindowGeometry(targetX, targetY, _curW, _curH);
+                        var (mx, my) = TrayLayoutGuard.ClampMove(
+                            _metrics, targetX, targetY, _pressStartRect.Width, _pressStartRect.Height,
+                            _curX, _curY, _hwnd);
+                        if (mx != _curX || my != _curY)
+                        {
+                            _curX = mx;
+                            _curY = my;
+                            _animTargetX = mx; _animTargetY = my;
+                            _animTargetW = _pressStartRect.Width; _animTargetH = _pressStartRect.Height;
+                            SetWindowGeometry(mx, my, _pressStartRect.Width, _pressStartRect.Height);
+                        }
+                        Win32.SetCursor(CursorArrow);
                     }
                     return;
 
                 case PressMode.ResizeTray:
                     if (!_dragMoved && Math.Abs(dx) < 2 && Math.Abs(dy) < 2) return;
                     _dragMoved = true;
+                    Win32.SetCursor(CursorForEdges(_resizeEdges));
                     ApplyResizeFromDrag(dx, dy);
                     return;
 
@@ -1391,39 +1456,18 @@ internal sealed class WidgetWindow : IDisposable
             Win32.TrackMouseEvent(ref tme);
             _trackingLeave = true;
         }
+        Win32.SetCursor(CursorForClient(x, y));
     }
 
     private void ApplyResizeFromDrag(int dx, int dy)
     {
-        int extX2 = WidgetGeometry.ExtX(_metrics) * 2;
-        int extY2 = WidgetGeometry.ExtY(_metrics) * 2;
-        int cellW = Math.Max(1, _metrics.CellWidth);
-        int cellH = Math.Max(1, _metrics.CellHeight);
-        int cols = _resizeStartCols;
-        int rows = _resizeStartRows;
-
-        if ((_resizeEdges & EdgeRight) != 0)
-            cols = (int)Math.Round((_pressStartRect.Width + dx - extX2) / (double)cellW, MidpointRounding.AwayFromZero);
-        else if ((_resizeEdges & EdgeLeft) != 0)
-            cols = (int)Math.Round((_pressStartRect.Width - dx - extX2) / (double)cellW, MidpointRounding.AwayFromZero);
-
-        if ((_resizeEdges & EdgeBottom) != 0)
-            rows = (int)Math.Round((_pressStartRect.Height + dy - extY2) / (double)cellH, MidpointRounding.AwayFromZero);
-        else if ((_resizeEdges & EdgeTop) != 0)
-            rows = (int)Math.Round((_pressStartRect.Height - dy - extY2) / (double)cellH, MidpointRounding.AwayFromZero);
-
-        cols = Math.Clamp(cols, WidgetLimits.MinColumns, WidgetLimits.MaxColumns);
-        rows = Math.Clamp(rows, WidgetLimits.MinRows, WidgetLimits.MaxRows);
-
+        var startRect = new TrayRect(_pressStartRect.Left, _pressStartRect.Top, _pressStartRect.Width, _pressStartRect.Height);
+        TrayLayoutGuard.ResolveResize(
+            _metrics, _resizeEdges, _resizeStartCols, _resizeStartRows, startRect, dx, dy, _hwnd,
+            out int cols, out int rows, out int x, out int y);
         int newW = WidgetGeometry.PanelWidth(_metrics, cols);
         int newH = WidgetGeometry.PanelHeight(_metrics, rows);
-        int nx = _pressStartRect.Left;
-        int ny = _pressStartRect.Top;
-        if ((_resizeEdges & EdgeLeft) != 0) nx = _pressStartRect.Right - newW;
-        if ((_resizeEdges & EdgeTop) != 0) ny = _pressStartRect.Bottom - newH;
-
-        var (sx, sy) = WidgetGeometry.SnapWindow(_metrics, nx, ny);
-        ApplyResize(cols, rows, sx, sy, newW, newH);
+        ApplyResize(cols, rows, x, y, newW, newH);
     }
 
     private void ApplyResize(int cols, int rows, int x, int y, int width, int height)
@@ -1556,8 +1600,9 @@ internal sealed class WidgetWindow : IDisposable
 
     private void CommitPosition(string reason)
     {
-        // 松手后吸附到桌面网格，并平滑过渡到网格位置
-        var (sx, sy) = WidgetGeometry.SnapWindow(_metrics, _curX, _curY);
+        // 松手后吸附到桌面网格，并确保仍在桌面工作区内且不与其它托盘重叠，再平滑过渡到目标位置
+        var placed = TrayLayoutGuard.ResolvePlacement(_metrics, _args.Columns, _args.Rows, _curX, _curY, _hwnd);
+        int sx = placed.X, sy = placed.Y;
         _args.X = sx;
         _args.Y = sy;
         _diag.X = sx;
@@ -1681,13 +1726,16 @@ internal sealed class WidgetWindow : IDisposable
     {
         StopAnimation();
         _uiScale = _metrics.ChromeScale(_dpiScale);
-        var (sx, sy) = WidgetGeometry.SnapWindow(_metrics, currentLeft, currentTop);
+        var placed = TrayLayoutGuard.ResolvePlacement(_metrics, _args.Columns, _args.Rows, currentLeft, currentTop, _hwnd);
+        int sx = placed.X, sy = placed.Y;
+        _args.Columns = placed.Columns;
+        _args.Rows = placed.Rows;
         _args.X = sx;
         _args.Y = sy;
         _curX = sx;
         _curY = sy;
-        _curW = WidgetGeometry.PanelWidth(_metrics, _args.Columns);
-        _curH = WidgetGeometry.PanelHeight(_metrics, _args.Rows);
+        _curW = WidgetGeometry.PanelWidth(_metrics, placed.Columns);
+        _curH = WidgetGeometry.PanelHeight(_metrics, placed.Rows);
         _animTargetX = _curX; _animTargetY = _curY; _animTargetW = _curW; _animTargetH = _curH;
         _animResizing = false;
     }

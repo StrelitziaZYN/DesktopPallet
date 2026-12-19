@@ -52,6 +52,7 @@ internal sealed class WidgetRenderer : IDisposable
     private string _titleMeasureText = "";
     private float _titleMeasureScale = -1f;
     private float _titleMeasureWidth;
+    private readonly Dictionary<string, float> _labelHeightCache = new(StringComparer.Ordinal);
 
     private readonly Dictionary<string, ID2D1Bitmap1> _bitmaps = new(StringComparer.OrdinalIgnoreCase);
 
@@ -266,6 +267,7 @@ internal sealed class WidgetRenderer : IDisposable
     private void DisposeTextFormats()
     {
         _labelFormat?.Dispose(); _labelFormat = null;
+        _labelHeightCache.Clear();
         _glyphFormat?.Dispose(); _glyphFormat = null;
         _hintFormat?.Dispose(); _hintFormat = null;
         _titleFormat?.Dispose(); _titleFormat = null;
@@ -300,6 +302,27 @@ internal sealed class WidgetRenderer : IDisposable
         return width;
     }
 
+    /// <summary>测量条目标签（按当前列宽换行）的实际排版高度，用于悬停/选中框贴齐标签底部。</summary>
+    private float MeasureLabelHeight(string text, float width)
+    {
+        if (_labelFormat == null || string.IsNullOrEmpty(text)) return 0f;
+        string key = width.ToString("0.##") + "|" + text;
+        if (_labelHeightCache.TryGetValue(key, out var cached)) return cached;
+        float height;
+        try
+        {
+            using var layout = _dwrite.CreateTextLayout(text, _labelFormat, Math.Max(1f, width), 4096f);
+            height = layout.Metrics.Height;
+        }
+        catch
+        {
+            height = 0f;
+        }
+        if (_labelHeightCache.Count > 512) _labelHeightCache.Clear();
+        _labelHeightCache[key] = height;
+        return height;
+    }
+
     private static Color4 C(byte r, byte g, byte b, byte a = 255) => new(r / 255f, g / 255f, b / 255f, a / 255f);
 
     private static void FillRound(ID2D1DeviceContext dc, System.Drawing.RectangleF rect, float radius, ID2D1Brush brush)
@@ -328,12 +351,6 @@ internal sealed class WidgetRenderer : IDisposable
         using (var bg = dc.CreateSolidColorBrush(panelColor))
         {
             dc.FillRoundedRectangle(new RoundedRectangle(panelRect, radius, radius), bg);
-        }
-        // 亚克力高光与描边（真模糊由 DWM 系统亚克力/回退的半透明磨砂提供）
-        using (var sheen = dc.CreateSolidColorBrush(s.IsLight ? C(255, 255, 255, 70) : C(255, 255, 255, 22)))
-        {
-            var sheenRect = new System.Drawing.RectangleF(panelRect.X + 1f * scale, panelRect.Y + 1f * scale, Math.Max(1f, panelRect.Width - 2f * scale), Math.Max(1f, 14f * scale));
-            dc.FillRoundedRectangle(new RoundedRectangle(sheenRect, radius, radius), sheen);
         }
         Color4 borderColor = s.IsLight ? C(0, 0, 0, 34) : C(255, 255, 255, 42);
         using (var border = dc.CreateSolidColorBrush(borderColor))
@@ -391,11 +408,25 @@ internal sealed class WidgetRenderer : IDisposable
                         float iconTop = cellY - 5.1f * scale;
                         float iconLeft = cellX + (cellW - iconSize) / 2f;
 
+                        float labelTop = iconTop + iconSize + 5.0f * scale;
+                        float labelBottomLimit = cellY + cellH - 2f * scale;
+                        float labelH = Math.Max(0f, labelBottomLimit - labelTop);
+
                         // 悬停/选中底色与图标盒、标签对齐：顶部覆盖到图标盒顶部（避免图标探出高亮底色之外），
-                        // 底部贴齐标签下边界，确保在不同图标尺寸/分辨率下层级与偏移稳定
+                        // 底部贴齐该条目实际标签排版的底部（并留少量内边距），而不是固定拉到整格底部，
+                        // 这样单行/多行标签下选中框都紧贴内容，也不会靠近下一行图标。
+                        float frameBottom = labelBottomLimit;
+                        bool highlight = index == s.SelectedIndex || index == s.HoverIndex;
+                        if (highlight && labelH > 1f)
+                        {
+                            float textH = MeasureLabelHeight(item.Name, Math.Max(1f, cellW - 4f * scale));
+                            frameBottom = textH > 0f
+                                ? Math.Min(labelBottomLimit, labelTop + textH + 4f * scale)
+                                : Math.Min(labelBottomLimit, labelTop + lineH + 4f * scale);
+                        }
                         var cellRect = new System.Drawing.RectangleF(cellX + 2f * scale, iconTop,
                             Math.Max(1f, cellW - 4f * scale),
-                            Math.Max(1f, (cellY + cellH - 2f * scale) - iconTop));
+                            Math.Max(1f, frameBottom - iconTop));
                         float cellRadius = 7f * scale;
 
                         if (index == s.SelectedIndex)
@@ -420,9 +451,6 @@ internal sealed class WidgetRenderer : IDisposable
                             dc.FillRoundedRectangle(new RoundedRectangle(phRect, 7f * scale, 7f * scale), loadingBrush);
                         }
 
-                        float labelTop = iconTop + iconSize + 5.0f * scale;
-                        float labelBottomLimit = cellY + cellH - 2f * scale;
-                        float labelH = Math.Max(0f, labelBottomLimit - labelTop);
                         if (labelH > 1f)
                         {
                             var labelRect = new Rect(cellX + 2f * scale, labelTop, cellW - 4f * scale, labelH);

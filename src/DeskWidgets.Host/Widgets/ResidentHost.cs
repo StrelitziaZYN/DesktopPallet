@@ -232,7 +232,7 @@ internal sealed class ResidentHost : IDisposable
             win.CloseRequested += OnCloseRequested;
             win.ChangePathRequested += OnChangePathRequested;
             _windows[cfg.Id] = win;
-            WriteLog($"create {cfg.Id} folder={cfg.FolderPath} cols={cfg.Columns} rows={cfg.Rows} pos={args.X},{args.Y} opacity={cfg.BackgroundOpacity:0.00} theme={themeMode}");
+            WriteLog($"create {cfg.Id} folder={cfg.FolderPath} cols={args.Columns} rows={args.Rows} pos={args.X},{args.Y} opacity={cfg.BackgroundOpacity:0.00} theme={themeMode}");
         }
         catch (Exception ex)
         {
