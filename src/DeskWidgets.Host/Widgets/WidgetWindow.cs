@@ -83,6 +83,7 @@ internal sealed class WidgetWindow : IDisposable
     private DesktopMetrics _metrics;
     private uint _dpi;
     private double _dpiScale;
+    private double _uiScale = 1.0;
     private bool _iconsOnly;
     private bool _isLight = true;
     private string _themeMode = ThemeModes.System;
@@ -153,6 +154,7 @@ internal sealed class WidgetWindow : IDisposable
         _metrics = args.Metrics;
         _dpi = args.Dpi;
         _dpiScale = _dpi / 96.0;
+        _uiScale = _metrics.ChromeScale(_dpiScale);
         _themeMode = ThemeModes.Normalize(args.ThemeMode);
     }
 
@@ -257,6 +259,7 @@ internal sealed class WidgetWindow : IDisposable
         var winDpi = Win32.GetDpiForWindow(_hwnd);
         if (winDpi > 0) _dpi = winDpi;
         _dpiScale = _dpi / 96.0;
+        _uiScale = _metrics.ChromeScale(_dpiScale);
 
         ApplyTheme();
 
@@ -404,7 +407,8 @@ internal sealed class WidgetWindow : IDisposable
         uint dpi = Win32.GetDpiForWindow(_hwnd);
         if (dpi > 0) _dpi = dpi;
         _dpiScale = _dpi / 96.0;
-        double scale = _dpiScale;
+        _uiScale = _metrics.ChromeScale(_dpiScale);
+        double scale = _uiScale;
 
         int cellW = _metrics.CellWidth;
         int cellH = _metrics.CellHeight;
@@ -416,7 +420,7 @@ internal sealed class WidgetWindow : IDisposable
         int gridH = rows * cellH;
         int targetW = gridW + extX * 2;
         int targetH = gridH + extY * 2;
-        int iconPx = (int)Math.Round(_metrics.IconSize * scale);
+        int iconPx = _metrics.DisplayIconSize(_dpiScale);
 
         if (_curW <= 0 || _curH <= 0)
         {
@@ -602,7 +606,7 @@ internal sealed class WidgetWindow : IDisposable
     /// <summary>只按当前动画窗口尺寸刷新绘制区域/裁剪/装饰，不重建条目列表。</summary>
     private void ApplyAnimatedGeometry()
     {
-        float scale = (float)_dpiScale;
+        float scale = (float)_uiScale;
         int extX = WidgetGeometry.ExtX(_metrics);
         int extY = WidgetGeometry.ExtY(_metrics);
         _scene.Scale = scale;
@@ -1676,6 +1680,7 @@ internal sealed class WidgetWindow : IDisposable
     private void ResetGeometryAfterMetricChange(int currentLeft, int currentTop)
     {
         StopAnimation();
+        _uiScale = _metrics.ChromeScale(_dpiScale);
         var (sx, sy) = WidgetGeometry.SnapWindow(_metrics, currentLeft, currentTop);
         _args.X = sx;
         _args.Y = sy;

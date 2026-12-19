@@ -20,6 +20,9 @@ internal sealed class ResidentHost : IDisposable
     private readonly WidgetDiag _diag = new();
     private TrayIcon? _tray;
     private FileSystemWatcher? _configWatcher;
+    private System.Threading.Timer? _metricsPoll;
+    private readonly object _iconSigGate = new();
+    private string _iconSig = "";
     private bool _reloading;
     private bool _disposed;
 
@@ -41,7 +44,51 @@ internal sealed class ResidentHost : IDisposable
         }
 
         StartConfigWatcher();
+        StartMetricsPoll();
         Reload();
+    }
+
+    /// <summary>轮询桌面图标尺寸注册表签名（Bags\1\Desktop\IconSize 等），桌面图标大小变化时自动重建/重排托盘。</summary>
+    private void StartMetricsPoll()
+    {
+        try
+        {
+            _iconSig = MetricsResolver.ReadDesktopIconSignature();
+            _metricsPoll = new System.Threading.Timer(OnMetricsPoll, null, 1000, 1000);
+        }
+        catch (Exception ex)
+        {
+            WriteLog("metrics-poll-init: " + ex.Message);
+        }
+    }
+
+    private void OnMetricsPoll(object? _)
+    {
+        if (_disposed) return;
+        try
+        {
+            var sig = MetricsResolver.ReadDesktopIconSignature();
+            bool changed = false;
+            lock (_iconSigGate)
+            {
+                if (!string.Equals(sig, _iconSig, StringComparison.Ordinal))
+                {
+                    _iconSig = sig;
+                    changed = true;
+                }
+            }
+            if (!changed) return;
+            WriteLog("desktop-icon-size-changed: " + sig);
+            // 稍候片刻，等 Explorer 把新的图标尺寸/间距应用到桌面视图后，再由 UI 线程重载托盘
+            Task.Delay(350).ContinueWith(_ =>
+            {
+                if (!_disposed) _tray?.PostConfigReload();
+            }, TaskScheduler.Default);
+        }
+        catch
+        {
+            // 后台轮询失败不影响宿主
+        }
     }
 
     private void ShowCreateDialog()
@@ -122,6 +169,7 @@ internal sealed class ResidentHost : IDisposable
                     var em = existing.Metrics;
                     bool structural = !existing.Matches(w.FolderPath, w.Columns, w.Rows);
                     bool metricsChanged = em.SnapToGrid != metrics.SnapToGrid
+                        || em.IconSize != metrics.IconSize
                         || em.CellWidth != metrics.CellWidth
                         || em.CellHeight != metrics.CellHeight
                         || em.GridOriginX != metrics.GridOriginX
@@ -359,6 +407,7 @@ internal sealed class ResidentHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        try { _metricsPoll?.Dispose(); } catch { }
         try
         {
             if (_configWatcher != null)

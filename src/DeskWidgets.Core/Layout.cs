@@ -25,9 +25,32 @@ public readonly record struct DesktopMetrics(
     public int CellWidth => SpacingX > 0 ? SpacingX : IconSize + 16;
     public int CellHeight => SpacingY > 0 ? SpacingY : IconSize + 24;
 
+    /// <summary>Windows 默认“中等图标”的逻辑尺寸（96 DPI 基准，与桌面 Shell Bag 的 IconSize 单位一致）。</summary>
+    public const int ReferenceIconLogical = 48;
+
     /// <summary>按整格计算的网格内尺寸。</summary>
     public int GridWidth(int columns) => Math.Max(1, columns) * CellWidth;
     public int GridHeight(int rows) => Math.Max(1, rows) * CellHeight;
+
+    /// <summary>桌面图标在本机实际显示的物理像素尺寸 = 逻辑尺寸（注册表 IconSize）× 显示器 DPI 缩放。</summary>
+    public int DisplayIconSize(double dpiScale)
+    {
+        double s = Math.Max(0.5, dpiScale);
+        int logical = IconSize > 0 ? IconSize : ReferenceIconLogical;
+        return Math.Max(1, (int)Math.Round(logical * s, MidpointRounding.AwayFromZero));
+    }
+
+    /// <summary>
+    /// 托盘 UI 的统一缩放系数：以 DPI 缩放为基础，再乘桌面图标逻辑尺寸相对 48 的比例，
+    /// 使外延按钮、标题字号、圆角与图标间距随桌面图标大小同步缩放，在不同图标尺寸与分辨率下保持视觉比例一致。
+    /// </summary>
+    public double ChromeScale(double dpiScale)
+    {
+        double s = Math.Max(0.5, dpiScale);
+        int logical = IconSize > 0 ? IconSize : ReferenceIconLogical;
+        double iconRatio = Math.Clamp(logical / (double)ReferenceIconLogical, 0.5, 2.5);
+        return Math.Clamp(s * iconRatio, 0.6, 4.0);
+    }
 
     /// <summary>位置吸附到桌面图标网格；系统未开启对齐设置时原样返回。</summary>
     public (int X, int Y) SnapPoint(int x, int y)

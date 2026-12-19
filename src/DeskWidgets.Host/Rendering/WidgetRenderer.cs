@@ -49,6 +49,9 @@ internal sealed class WidgetRenderer : IDisposable
     private IDWriteTextFormat? _popValueFormat;
     private float _formatScale = -1f;
     private float _formatIconSize = -1f;
+    private string _titleMeasureText = "";
+    private float _titleMeasureScale = -1f;
+    private float _titleMeasureWidth;
 
     private readonly Dictionary<string, ID2D1Bitmap1> _bitmaps = new(StringComparer.OrdinalIgnoreCase);
 
@@ -273,6 +276,30 @@ internal sealed class WidgetRenderer : IDisposable
         _popValueFormat?.Dispose(); _popValueFormat = null;
     }
 
+    /// <summary>测量标题文字物理宽度（用于底部居中标题自适应宽度与省略号截断）。</summary>
+    private float MeasureTitleWidth(string title, float scale)
+    {
+        if (string.IsNullOrEmpty(title) || _titleFormat == null) return 0f;
+        if (_titleMeasureScale == scale && string.Equals(_titleMeasureText, title, StringComparison.Ordinal))
+        {
+            return _titleMeasureWidth;
+        }
+        float width;
+        try
+        {
+            using var layout = _dwrite.CreateTextLayout(title, _titleFormat, 4096f, 100f);
+            width = layout.Metrics.WidthIncludingTrailingWhitespace;
+        }
+        catch
+        {
+            width = title.Length * 13f * scale;
+        }
+        _titleMeasureText = title;
+        _titleMeasureScale = scale;
+        _titleMeasureWidth = width;
+        return width;
+    }
+
     private static Color4 C(byte r, byte g, byte b, byte a = 255) => new(r / 255f, g / 255f, b / 255f, a / 255f);
 
     private static void FillRound(ID2D1DeviceContext dc, System.Drawing.RectangleF rect, float radius, ID2D1Brush brush)
@@ -328,6 +355,7 @@ internal sealed class WidgetRenderer : IDisposable
         float extY = s.ExtY;
         float gridW = s.GridWidth;
         float gridH = s.GridHeight;
+        float titleTextW = MeasureTitleWidth(s.Title, scale);
 
         // ---- 显示区（文件夹内容，裁剪在整数倍网格矩形内）----
         if (gridW > 1f && gridH > 1f)
@@ -359,8 +387,15 @@ internal sealed class WidgetRenderer : IDisposable
                         float cellY = extY + row * cellH - s.ScrollOffset;
                         if (cellY + cellH < extY - 1f || cellY > extY + gridH + 1f) continue;
 
-                        var cellRect = new System.Drawing.RectangleF(cellX + 2f * scale, cellY + 2f * scale,
-                            cellW - 4f * scale, cellH - 4f * scale);
+                        // 与 Windows 桌面图标垂直节奏一致：图标盒相对单元格略微上探，使图标字形顶部与桌面图标行对齐
+                        float iconTop = cellY - 5.1f * scale;
+                        float iconLeft = cellX + (cellW - iconSize) / 2f;
+
+                        // 悬停/选中底色与图标盒、标签对齐：顶部覆盖到图标盒顶部（避免图标探出高亮底色之外），
+                        // 底部贴齐标签下边界，确保在不同图标尺寸/分辨率下层级与偏移稳定
+                        var cellRect = new System.Drawing.RectangleF(cellX + 2f * scale, iconTop,
+                            Math.Max(1f, cellW - 4f * scale),
+                            Math.Max(1f, (cellY + cellH - 2f * scale) - iconTop));
                         float cellRadius = 7f * scale;
 
                         if (index == s.SelectedIndex)
@@ -372,10 +407,6 @@ internal sealed class WidgetRenderer : IDisposable
                         {
                             dc.FillRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), hoverBrush);
                         }
-
-                        // 与 Windows 桌面图标垂直节奏一致：图标贴齐单元格顶部（含图标自身透明边距补偿），标签紧随其后
-                        float iconTop = cellY - 5.1f * scale;
-                        float iconLeft = cellX + (cellW - iconSize) / 2f;
 
                         if (_bitmaps.TryGetValue(item.Path, out var bmp))
                         {
@@ -409,7 +440,7 @@ internal sealed class WidgetRenderer : IDisposable
             dc.PopAxisAlignedClip();
         }
 
-        var chrome = TrayChrome.Compute(w, h, scale, extX, extY, gridH);
+        var chrome = TrayChrome.Compute(w, h, scale, extX, extY, gridH, titleTextW);
 
         // ---- 右侧滚动条（内容溢出时，仅此一条自绘滚动条）----
         if (s.MaxScroll > 0.5f && chrome.ScrollTrack.Height > 1f)
@@ -442,16 +473,21 @@ internal sealed class WidgetRenderer : IDisposable
         }
 
         DrawButtonBg(chrome.Title, TrayButton.Title);
-        if (chrome.Title.Width > 20f * scale)
+        if (chrome.Title.Width > 4f * scale)
         {
-            float g = 16f * scale;
-            var glyphRect = new Rect(chrome.Title.X + 7f * scale, chrome.Title.Y, g, chrome.Title.Height);
-            dc.DrawText("\uE8B7", _titleGlyphFormat!, glyphRect, iconBrush);
-            float textX = chrome.Title.X + 7f * scale + g + 7f * scale;
-            float textW = chrome.Title.Right - 4f * scale - textX;
-            if (textW > 4f * scale)
+            // 底部居中标题：文件夹图标 + 文字作为整体水平居中；空间不足时文字缩窄并由 DWrite 省略号截断
+            float g = 16f * scale, gap = 6f * scale, padX = 7f * scale;
+            float availTextW = Math.Max(0f, chrome.Title.Width - padX * 2f - g - gap);
+            float tw = s.Title.Length > 0 && availTextW > 4f * scale
+                ? Math.Min(titleTextW > 0f ? titleTextW : availTextW, availTextW)
+                : 0f;
+            bool showText = tw > 4f * scale;
+            float contentW = showText ? g + gap + tw : g;
+            float startX = chrome.Title.X + (chrome.Title.Width - contentW) / 2f;
+            dc.DrawText("\uE8B7", _titleGlyphFormat!, new Rect(startX, chrome.Title.Y, g, chrome.Title.Height), iconBrush);
+            if (showText)
             {
-                dc.DrawText(s.Title, _titleFormat!, new Rect(textX, chrome.Title.Y, textW, chrome.Title.Height), textBrush);
+                dc.DrawText(s.Title, _titleFormat!, new Rect(startX + g + gap, chrome.Title.Y, tw, chrome.Title.Height), textBrush);
             }
         }
 
