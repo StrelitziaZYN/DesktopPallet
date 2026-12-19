@@ -463,7 +463,10 @@ internal sealed class WidgetWindow : IDisposable
         _scene.IconSize = Math.Max(1, iconPx);
         _scene.Width = Math.Max(1, _curW);
         _scene.Height = Math.Max(1, _curH);
-        _chrome = TrayChrome.Compute(_scene.Width, _scene.Height, (float)scale, extX, extY, _scene.GridHeight);
+        // 传入标题实测宽度：命中框与渲染器实际绘制的阴影框逐像素一致，
+        // 否则标题按钮会覆盖整条底部空白区，导致点击非阴影区也打开文件夹。
+        float hitTitleW = _renderer?.MeasureTitleWidth(_scene.Title, (float)scale) ?? 0f;
+        _chrome = TrayChrome.Compute(_scene.Width, _scene.Height, (float)scale, extX, extY, _scene.GridHeight, hitTitleW);
 
         // 内容 = 文件夹条目（不再有内置设置格）
         var items = new List<WidgetSceneItem>(_entries.Count);
@@ -639,7 +642,8 @@ internal sealed class WidgetWindow : IDisposable
         _scene.GridWidth = Math.Max(1, _curW - extX * 2);
         _scene.GridHeight = Math.Max(1, _curH - extY * 2);
         _scene.ScrollOffset = Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll);
-        _chrome = TrayChrome.Compute(_scene.Width, _scene.Height, scale, extX, extY, _scene.GridHeight);
+        float hitTitleW2 = _renderer?.MeasureTitleWidth(_scene.Title, scale) ?? 0f;
+        _chrome = TrayChrome.Compute(_scene.Width, _scene.Height, scale, extX, extY, _scene.GridHeight, hitTitleW2);
         _diag.X = _curX;
         _diag.Y = _curY;
         _diag.Width = _curW;
@@ -713,6 +717,9 @@ internal sealed class WidgetWindow : IDisposable
         {
             _scene.ScrollOffset = Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll);
             _renderer.Draw(_scene);
+            // 以本帧实际绘制所用的工具区布局（含标题实测宽度）作为命中检测唯一来源，
+            // 保证「仅点击阴影遮罩区域才打开文件夹」不会因首帧测量时机或尺寸动画产生偏差。
+            _chrome = _renderer.Chrome;
             _diag.RenderCount = _renderer.RenderCount;
             _diag.AvgRenderMs = _renderer.RenderCount > 0 ? Math.Round(_renderer.RenderMsTotal / _renderer.RenderCount, 2) : 0;
             if (_firstFrameMs < 0)

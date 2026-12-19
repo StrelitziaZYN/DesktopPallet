@@ -54,6 +54,13 @@ internal sealed class WidgetRenderer : IDisposable
     private float _titleMeasureWidth;
     private readonly Dictionary<string, float> _labelHeightCache = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// 最近一帧实际使用的工具区布局（含标题文字实测宽度，决定标题阴影框宽度）。
+    /// 输入命中检测必须读取这里，才能与绘制出的阴影框逐像素一致。
+    /// </summary>
+    private ChromeLayout _chrome;
+    public ChromeLayout Chrome => _chrome;
+
     private readonly Dictionary<string, ID2D1Bitmap1> _bitmaps = new(StringComparer.OrdinalIgnoreCase);
 
     public int Width { get; private set; }
@@ -235,7 +242,8 @@ internal sealed class WidgetRenderer : IDisposable
         _titleFormat.ParagraphAlignment = ParagraphAlignment.Center;
         _titleFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
 
-        _titleGlyphFormat = _dwrite.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 16f * scale);
+        // 底部三个图标（标题文件夹 / 更改路径 / 透明度）统一字号，保证视觉高度一致
+        _titleGlyphFormat = _dwrite.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 17f * scale);
         _titleGlyphFormat.WordWrapping = WordWrapping.NoWrap;
         _titleGlyphFormat.TextAlignment = TextAlignment.Center;
         _titleGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
@@ -279,7 +287,7 @@ internal sealed class WidgetRenderer : IDisposable
     }
 
     /// <summary>测量标题文字物理宽度（用于底部居中标题自适应宽度与省略号截断）。</summary>
-    private float MeasureTitleWidth(string title, float scale)
+    public float MeasureTitleWidth(string title, float scale)
     {
         if (string.IsNullOrEmpty(title) || _titleFormat == null) return 0f;
         if (_titleMeasureScale == scale && string.Equals(_titleMeasureText, title, StringComparison.Ordinal))
@@ -468,7 +476,8 @@ internal sealed class WidgetRenderer : IDisposable
             dc.PopAxisAlignedClip();
         }
 
-        var chrome = TrayChrome.Compute(w, h, scale, extX, extY, gridH, titleTextW);
+        // 存下与本帧绘制完全一致的布局（含标题实测宽度），输入命中检测必须以此为准
+        var chrome = _chrome = TrayChrome.Compute(w, h, scale, extX, extY, gridH, titleTextW);
 
         // ---- 右侧滚动条（内容溢出时，仅此一条自绘滚动条）----
         if (s.MaxScroll > 0.5f && chrome.ScrollTrack.Height > 1f)
@@ -500,22 +509,27 @@ internal sealed class WidgetRenderer : IDisposable
                 FillRound(dc, rect, btnRadius, hoverBg);
         }
 
+        // 底部三个图标（标题文件夹 / 更改路径 / 透明度）统一图标盒：同一尺寸、同一垂直中心，避免高低与大小不一。
+        float iconBox = 20f * scale;
+        // 三个底部按钮高度相同（btn），用同一公式求图标盒顶边，保证严格落在同一水平线。
+        float IconTop(System.Drawing.RectangleF r) => r.Y + (r.Height - iconBox) / 2f;
+
         DrawButtonBg(chrome.Title, TrayButton.Title);
         if (chrome.Title.Width > 4f * scale)
         {
             // 底部居中标题：文件夹图标 + 文字作为整体水平居中；空间不足时文字缩窄并由 DWrite 省略号截断
-            float g = 16f * scale, gap = 6f * scale, padX = 7f * scale;
-            float availTextW = Math.Max(0f, chrome.Title.Width - padX * 2f - g - gap);
+            float gap = 6f * scale, padX = 7f * scale;
+            float availTextW = Math.Max(0f, chrome.Title.Width - padX * 2f - iconBox - gap);
             float tw = s.Title.Length > 0 && availTextW > 4f * scale
                 ? Math.Min(titleTextW > 0f ? titleTextW : availTextW, availTextW)
                 : 0f;
             bool showText = tw > 4f * scale;
-            float contentW = showText ? g + gap + tw : g;
+            float contentW = showText ? iconBox + gap + tw : iconBox;
             float startX = chrome.Title.X + (chrome.Title.Width - contentW) / 2f;
-            dc.DrawText("\uE8B7", _titleGlyphFormat!, new Rect(startX, chrome.Title.Y, g, chrome.Title.Height), iconBrush);
+            dc.DrawText("\uE8B7", _titleGlyphFormat!, new Rect(startX, IconTop(chrome.Title), iconBox, iconBox), iconBrush);
             if (showText)
             {
-                dc.DrawText(s.Title, _titleFormat!, new Rect(startX + g + gap, chrome.Title.Y, tw, chrome.Title.Height), textBrush);
+                dc.DrawText(s.Title, _titleFormat!, new Rect(startX + iconBox + gap, chrome.Title.Y, tw, chrome.Title.Height), textBrush);
             }
         }
 
@@ -523,14 +537,15 @@ internal sealed class WidgetRenderer : IDisposable
         dc.DrawText("\uE711", _btnGlyphFormat!, new Rect(chrome.Close.X, chrome.Close.Y, chrome.Close.Width, chrome.Close.Height), iconBrush);
 
         DrawButtonBg(chrome.Path, TrayButton.Path);
-        dc.DrawText("\uE838", _btnGlyphFormat!, new Rect(chrome.Path.X - 1.5f * scale, chrome.Path.Y - 1f * scale, chrome.Path.Width, chrome.Path.Height), iconBrush);
-        dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(chrome.Path.X + 14f * scale, chrome.Path.Y + 14f * scale, 12f * scale, 12f * scale), iconBrush);
+        dc.DrawText("\uE838", _btnGlyphFormat!, new Rect(chrome.Path.X + (chrome.Path.Width - iconBox) / 2f, IconTop(chrome.Path), iconBox, iconBox), iconBrush);
+        // 角标收进主图标右下角，不越出按钮盒，避免视觉上比另外两个图标更大
+        dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(chrome.Path.X + (chrome.Path.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(chrome.Path) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f), iconBrush);
 
         DrawButtonBg(chrome.Opacity, TrayButton.Opacity);
         {
             float cx = chrome.Opacity.X + chrome.Opacity.Width / 2f;
             float cy = chrome.Opacity.Y + chrome.Opacity.Height / 2f;
-            float r = 8.5f * scale;
+            float r = iconBox / 2f;
             var circleRect = new System.Drawing.RectangleF(cx - r, cy - r, r * 2f, r * 2f);
             dc.DrawRoundedRectangle(new RoundedRectangle(circleRect, r, r), iconBrush, 1.5f * scale);
             dc.PushAxisAlignedClip(new Vortice.RawRectF(cx, cy - r, cx + r, cy + r), AntialiasMode.Aliased);
