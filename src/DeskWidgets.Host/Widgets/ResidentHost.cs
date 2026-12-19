@@ -23,6 +23,8 @@ internal sealed class ResidentHost : IDisposable
     private System.Threading.Timer? _metricsPoll;
     private readonly object _iconSigGate = new();
     private string _iconSig = "";
+    private int _reloadGeneration;
+    private int _pollTicks;
     private bool _reloading;
     private bool _disposed;
 
@@ -48,7 +50,7 @@ internal sealed class ResidentHost : IDisposable
         Reload();
     }
 
-    /// <summary>轮询桌面图标尺寸注册表签名（Bags\1\Desktop\IconSize 等），桌面图标大小变化时自动重建/重排托盘。</summary>
+    /// <summary>轮询桌面实时视图度量签名（图标尺寸/间距/视图标志），桌面图标大小变化（右键视图或 Ctrl+滚轮）时自动重建/重排托盘。</summary>
     private void StartMetricsPoll()
     {
         try
@@ -68,6 +70,7 @@ internal sealed class ResidentHost : IDisposable
         try
         {
             var sig = MetricsResolver.ReadDesktopIconSignature();
+            if (Interlocked.Increment(ref _pollTicks) == 1) WriteLog("metrics-poll-first: " + sig);
             bool changed = false;
             lock (_iconSigGate)
             {
@@ -79,10 +82,11 @@ internal sealed class ResidentHost : IDisposable
             }
             if (!changed) return;
             WriteLog("desktop-icon-size-changed: " + sig);
-            // 稍候片刻，等 Explorer 把新的图标尺寸/间距应用到桌面视图后，再由 UI 线程重载托盘
+            // 防抖：连续调整（如 Ctrl+滚轮）只保留最后一次，等 Explorer 把新尺寸/间距稳定应用后再由 UI 线程重载托盘
+            int gen = Interlocked.Increment(ref _reloadGeneration);
             Task.Delay(350).ContinueWith(_ =>
             {
-                if (!_disposed) _tray?.PostConfigReload();
+                if (!_disposed && Volatile.Read(ref _reloadGeneration) == gen) _tray?.PostConfigReload();
             }, TaskScheduler.Default);
         }
         catch

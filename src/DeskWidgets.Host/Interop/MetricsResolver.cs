@@ -139,13 +139,38 @@ internal static class MetricsResolver
         return new RegistryMetricsProbe(iconSize, fflags, $"{path}: {string.Join("; ", parts)}");
     }
 
-    /// <summary>轻量桌面图标尺寸签名（供运行期轮询）：图标逻辑尺寸 + 对齐标志。</summary>
+    /// <summary>
+    /// 轻量桌面度量签名（供运行期轮询）：优先取实时桌面 Shell 视图（IFolderView2）的图标尺寸/间距/视图标志，
+    /// 因为右键“视图 → 大/中/小图标”或 Ctrl+滚轮改尺寸时，Explorer 只把这些值保留在内存中，
+    /// 注册表 Shell Bag（Bags\1\Desktop\IconSize）要到注销/重启后才写回，不能用来实时检测。
+    /// 仅当实时视图查询失败时回退到注册表签名。
+    /// </summary>
     public static string ReadDesktopIconSignature()
     {
+        bool comInitialized = false;
+        try
+        {
+            // 轮询运行在线程池 MTA 线程上；已初始化的 STA 线程会返回 RPC_E_CHANGED_MODE，忽略即可
+            comInitialized = Win32.CoInitializeEx(IntPtr.Zero, 0x0) >= 0;
+            var live = ShellBridge.QueryDesktopViewMetrics(IntPtr.Zero);
+            if (live.Success && live.IconSize > 0)
+            {
+                return $"live:{live.IconSize}|{live.SpacingX}|{live.SpacingY}|{live.ViewMode}|{live.FolderFlags}";
+            }
+        }
+        catch
+        {
+            // 实时查询失败时回退注册表
+        }
+        finally
+        {
+            if (comInitialized) Win32.CoUninitialize();
+        }
+
         try
         {
             var reg = ReadRegistryMetrics();
-            return reg.IconSize + "|" + reg.FFlags;
+            return $"reg:{reg.IconSize}|{reg.FFlags}";
         }
         catch
         {
@@ -191,26 +216,41 @@ internal static class MetricsResolver
 
     /// <summary>
     /// 解析桌面度量：
-    /// 图标逻辑尺寸优先取注册表 Shell Bag 的 IconSize（实际显示 = 逻辑尺寸 × DPI 缩放）；
-    /// 网格间距/对齐以 Shell 实时视图（IFolderView2）为准，失败时回退 SPI 间距与注册表 FFlags 推算。
-    /// live.IconSize 仅作注册表缺失时的回退并进行对照记录。
+    /// 图标逻辑尺寸以 Shell 实时桌面视图（IFolderView2.GetViewModeAndIconSize）为准，
+    /// 这才是用户右键“视图 → 大/中/小图标”或 Ctrl+滚轮后立即生效的值；
+    /// 注册表 Shell Bag 的 IconSize 只在实时查询失败时兜底（Explorer 通常要注销后才写回，可能滞后）。
+    /// 实际显示像素 = 逻辑尺寸 × DPI 缩放。
+    /// 网格间距/对齐同样以 Shell 实时视图为准，失败时回退 SPI 间距与注册表 FFlags 推算。
     /// </summary>
     public static DesktopMetrics Resolve(uint dpi, LiveMetricsResult live, RegistryMetricsProbe reg, SpiProbe spi,
         int gridOriginX = 0, int gridOriginY = 0)
     {
         double scale = Math.Max(1.0, dpi / 96.0);
-        int iconLogical = reg.IconSize > 0
-            ? reg.IconSize
-            : (live.Success && live.IconSize > 0 ? live.IconSize : DesktopMetrics.ReferenceIconLogical);
+        int iconLogical;
+        string source;
+        if (live.Success && live.IconSize > 0)
+        {
+            iconLogical = live.IconSize;
+            source = reg.IconSize > 0 && reg.IconSize != live.IconSize
+                ? $"shell-live({live.IconSize})+registry-stale({reg.IconSize})"
+                : $"shell-live({live.IconSize})";
+        }
+        else if (reg.IconSize > 0)
+        {
+            iconLogical = reg.IconSize;
+            source = $"registry-icon({reg.IconSize})";
+        }
+        else
+        {
+            iconLogical = DesktopMetrics.ReferenceIconLogical;
+            source = "default-icon";
+        }
 
         if (live.Success)
         {
             bool snap = (live.FolderFlags & 0x5u) != 0; // FWF_AUTOARRANGE(0x1) | FWF_SNAPTOGRID(0x4)
             int spacingX = live.SpacingX > 0 ? live.SpacingX : (int)Math.Round((iconLogical + 27) * scale);
             int spacingY = live.SpacingY > 0 ? live.SpacingY : (int)Math.Round((iconLogical + 50) * scale);
-            string source = reg.IconSize > 0
-                ? (live.IconSize == reg.IconSize ? "registry-icon+shell-live" : $"registry-icon({reg.IconSize})+shell-live({live.IconSize})")
-                : "shell-live";
             return new DesktopMetrics(iconLogical, spacingX, spacingY, source, snap, gridOriginX, gridOriginY);
         }
 
