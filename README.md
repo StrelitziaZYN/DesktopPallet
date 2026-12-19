@@ -22,6 +22,10 @@
 - **开机启动**：托盘右键菜单一键开关（写入 `HKCU\...\Run`）。
 - **多显示器 / 高 DPI**：Per-Monitor V2，显示器或 DPI 变化时自动重置几何并适配。
 
+## 下载
+
+从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载单文件 `DesktopPallet.exe` 即可直接运行（Windows 10 / 11 x64）。
+
 ## 使用
 
 1. 运行 `DesktopPallet.exe`，任务栏通知区出现托盘图标。
