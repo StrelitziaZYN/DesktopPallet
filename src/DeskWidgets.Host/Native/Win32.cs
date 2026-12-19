@@ -66,6 +66,10 @@ internal static unsafe class Win32
     public const uint WM_CAPTURECHANGED = 0x0215;
     public const uint WM_DPICHANGED = 0x02E0;
     public const uint WM_THEMECHANGED = 0x031A;
+    public const uint WM_DRAWITEM = 0x002B;
+    public const uint WM_MEASUREITEM = 0x002C;
+    public const uint WM_INITMENUPOPUP = 0x0117;
+    public const uint WM_MENUCHAR = 0x0120;
     public const uint WM_CONTEXTMENU = 0x007B;
     public const uint WM_APP = 0x8000;
 

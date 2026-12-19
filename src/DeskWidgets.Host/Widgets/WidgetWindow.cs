@@ -1092,6 +1092,20 @@ internal sealed class WidgetWindow : IDisposable
             case Win32.WM_LBUTTONDBLCLK:
                 OnLButtonDblClk(lParam);
                 return IntPtr.Zero;
+            case Win32.WM_DRAWITEM:
+            case Win32.WM_MEASUREITEM:
+            case Win32.WM_INITMENUPOPUP:
+            case Win32.WM_MENUCHAR:
+                // 系统右键菜单（Shell 扩展）自绘项/子菜单消息转发
+                if (ShellContextMenu.ForwardMenuMessage(msg, wParam, lParam, out var menuResult))
+                {
+                    return menuResult;
+                }
+                return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
+            case Win32.WM_CONTEXTMENU:
+                // 键盘菜单键 / Shift+F10：按光标位置弹出与右键一致的系统菜单
+                OnRButtonUp(IntPtr.Zero);
+                return IntPtr.Zero;
             case Win32.WM_RBUTTONUP:
                 OnRButtonUp(lParam);
                 return IntPtr.Zero;
@@ -1640,6 +1654,37 @@ internal sealed class WidgetWindow : IDisposable
     {
         var (x, y) = ClientXY(lParam);
         int index = HitTestItem(x, y);
+        Win32.GetCursorPos(out var pt);
+
+        // 优先使用 Windows Shell 原生右键菜单；失败时回退到内置精简菜单
+        bool shown;
+        if (index >= 0)
+        {
+            var itemPath = _scene.Items[index].Path;
+            Log($"context-menu-item: {_scene.Items[index].Name}");
+            shown = ShellContextMenu.ShowForItem(_hwnd, itemPath, pt.X, pt.Y)
+                || ShellContextMenu.ShowForFolderBackground(_hwnd, _folderPath, pt.X, pt.Y);
+        }
+        else
+        {
+            Log("context-menu-background");
+            shown = ShellContextMenu.ShowForFolderBackground(_hwnd, _folderPath, pt.X, pt.Y)
+                || ShellContextMenu.ShowForItem(_hwnd, _folderPath, pt.X, pt.Y);
+        }
+        if (shown)
+        {
+            RequestVisibleIcons();
+            RenderNow("menu-close");
+            return;
+        }
+
+        Log("context-menu-fallback");
+        ShowFallbackMenu(index, pt);
+    }
+
+    /// <summary>系统 Shell 菜单不可用时的内置精简菜单（打开 / 在资源管理器中显示 / 刷新 / 退出）。</summary>
+    private void ShowFallbackMenu(int index, Win32.POINT pt)
+    {
         var menu = Win32.CreatePopupMenu();
         const int cmdOpenItem = 1, cmdRevealItem = 2, cmdOpenFolder = 10, cmdRefresh = 11, cmdExit = 12;
 
@@ -1654,7 +1699,6 @@ internal sealed class WidgetWindow : IDisposable
         Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
         Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)cmdExit, "退出");
 
-        Win32.GetCursorPos(out var pt);
         Win32.SetForegroundWindow(_hwnd);
         int cmd = Win32.TrackPopupMenuEx(menu, Win32.TPM_RETURNCMD | Win32.TPM_RIGHTBUTTON, pt.X, pt.Y, _hwnd, IntPtr.Zero);
         Win32.DestroyMenu(menu);

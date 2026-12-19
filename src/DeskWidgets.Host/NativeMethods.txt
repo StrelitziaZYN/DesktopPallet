@@ -11,3 +11,11 @@ IModalWindow
 IShellItem
 SIGDN
 FILEOPENDIALOGOPTIONS
+IContextMenu
+IContextMenu2
+IContextMenu3
+IShellFolder
+IShellFolderViewCB
+SHCreateShellFolderView
+SFV_CREATE
+CMINVOKECOMMANDINFOEX
