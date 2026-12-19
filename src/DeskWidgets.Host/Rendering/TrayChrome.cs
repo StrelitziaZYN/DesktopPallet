@@ -29,6 +29,12 @@ internal readonly record struct ChromeLayout(
 /// </summary>
 internal static class TrayChrome
 {
+    // 底部工具区三图标（标题文件夹 / 更改路径 / 透明度）共用的图标盒与间距系数。
+    // 布局计算与绘制必须引用同一组常量，否则可用文字宽会被多减/少减，导致文件名被截断。
+    public const float IconBoxFactor = 20f;
+    public const float IconGapFactor = 6f;
+    public const float TitlePadFactor = 7f;
+
     public static ChromeLayout Compute(float w, float h, float scale, float extX, float extY, float gridHeight, float titleTextWidth = 0f)
     {
         float s = Math.Max(0.5f, scale);
@@ -45,15 +51,18 @@ internal static class TrayChrome
         var pathRect = new RectangleF(4f * s, bottomY, btn, btn);
         var opacityRect = new RectangleF(w - 4f * s - btn, bottomY, btn, btn);
 
-        // 文件夹标题：位于底部两个按钮之间并水平居中；按实测文字宽度自适应，过窄时以省略号截断
-        float glyph = 16f * s;
-        float gap = 6f * s;
-        float padX = 7f * s;
+        // 文件夹标题：位于底部两个按钮之间并水平居中。
+        // 阴影框与触发区共用同一个 titleRect，宽度严格按内容自适应：
+        //   图标盒 + 间距 + 实测文字宽 + 左右内边距，使完整文件名可见且框贴合内容。
+        // 仅当托盘过窄（超出 maxTitleW）时才收窄，由绘制端以省略号截断。
+        float iconBox = IconBoxFactor * s;
+        float gap = IconGapFactor * s;
+        float padX = TitlePadFactor * s;
         float sideReserve = 4f * s + btn + 6f * s;
         float maxTitleW = Math.Max(0f, w - sideReserve * 2f);
         float contentW = titleTextWidth > 0.5f
-            ? glyph + gap + titleTextWidth
-            : Math.Max(0f, maxTitleW - padX * 2f);
+            ? iconBox + gap + titleTextWidth
+            : iconBox + gap;
         float titleW = Math.Clamp(contentW + padX * 2f, 0f, maxTitleW);
         var titleRect = new RectangleF((w - titleW) / 2f, bottomY, titleW, btn);
 

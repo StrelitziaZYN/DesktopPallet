@@ -510,7 +510,8 @@ internal sealed class WidgetRenderer : IDisposable
         }
 
         // 底部三个图标（标题文件夹 / 更改路径 / 透明度）统一图标盒：同一尺寸、同一垂直中心，避免高低与大小不一。
-        float iconBox = 20f * scale;
+        // 尺寸来源与 TrayChrome.Compute 共用常量，保证标题阴影框宽度与文字排版严格一致、不截断。
+        float iconBox = TrayChrome.IconBoxFactor * scale;
         // 三个底部按钮高度相同（btn），用同一公式求图标盒顶边，保证严格落在同一水平线。
         float IconTop(System.Drawing.RectangleF r) => r.Y + (r.Height - iconBox) / 2f;
 
@@ -518,7 +519,7 @@ internal sealed class WidgetRenderer : IDisposable
         if (chrome.Title.Width > 4f * scale)
         {
             // 底部居中标题：文件夹图标 + 文字作为整体水平居中；空间不足时文字缩窄并由 DWrite 省略号截断
-            float gap = 6f * scale, padX = 7f * scale;
+            float gap = TrayChrome.IconGapFactor * scale, padX = TrayChrome.TitlePadFactor * scale;
             float availTextW = Math.Max(0f, chrome.Title.Width - padX * 2f - iconBox - gap);
             float tw = s.Title.Length > 0 && availTextW > 4f * scale
                 ? Math.Min(titleTextW > 0f ? titleTextW : availTextW, availTextW)
@@ -529,7 +530,9 @@ internal sealed class WidgetRenderer : IDisposable
             dc.DrawText("\uE8B7", _titleGlyphFormat!, new Rect(startX, IconTop(chrome.Title), iconBox, iconBox), iconBrush);
             if (showText)
             {
-                dc.DrawText(s.Title, _titleFormat!, new Rect(startX + iconBox + gap, chrome.Title.Y, tw, chrome.Title.Height), textBrush);
+                // 留 1px 余量，避免实测宽度与 rect 宽度相等时浮点误差触发末字省略号截断；
+                // 右侧有 padX 内边距空间，不影响整体居中与阴影框贴合。
+                dc.DrawText(s.Title, _titleFormat!, new Rect(startX + iconBox + gap, chrome.Title.Y, tw + 1f * scale, chrome.Title.Height), textBrush);
             }
         }
 
