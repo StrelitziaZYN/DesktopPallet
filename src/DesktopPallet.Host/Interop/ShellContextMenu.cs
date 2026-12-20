@@ -181,7 +181,9 @@ internal static unsafe class ShellContextMenu
                 CMINVOKECOMMANDINFOEX info = default;
                 info.cbSize = (uint)sizeof(CMINVOKECOMMANDINFOEX);
                 info.fMask = 0;
-                info.hwnd = (HWND)hwnd;
+                // owner 传空：托盘窗口是 WorkerW 子窗口，作为 InvokeCommand 的 owner 时
+                // 某些命令（如「打开」exe / 文档关联）会被 Shell 静默丢弃。
+                info.hwnd = HWND.Null;
                 info.lpVerb = new PCSTR((byte*)(nint)(cmd - (int)CMD_FIRST));
                 info.nShow = SW_SHOWNORMAL;
                 info.ptInvoke = new System.Drawing.Point(screenX, screenY);

@@ -33,9 +33,8 @@ internal sealed unsafe class NativeWidgetComponent : IWidgetComponent
     public bool SupportsCanvas => _canvasDraw != null && (_granted & WidgetCapability.Canvas) != 0;
 
     public string IsolationTier => WidgetIsolation.InProc;
-    public string Publisher => "";
-    public string Fingerprint => "";
     public string Version => "";
+    public long MemoryBytes => 0;
 
     private NativeWidgetComponent(
         nint lib,

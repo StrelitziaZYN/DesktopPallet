@@ -61,8 +61,9 @@ internal static class ScriptHostRunner
                         msg.MemoryLimit > 0 ? msg.MemoryLimit : 16 * 1024 * 1024,
                         msg.BudgetMs > 0 ? msg.BudgetMs : 30);
                     Runtimes[msg.Id] = rt;
-                    var initResult = rt.Init();
+                    var initResult = rt.Init(msg.Env);
                     if (initResult != null && initResult.Length > 0) reply.Payload = initResult;
+                    CollectInto(rt, reply);
                     break;
                 }
                 case "unload":
@@ -80,6 +81,7 @@ internal static class ScriptHostRunner
                         throw new InvalidOperationException("widget not loaded: " + msg.Id);
                     if (!string.IsNullOrEmpty(msg.Context)) rt.UpdateContext(msg.Context);
                     reply.Payload = rt.Tick();
+                    CollectInto(rt, reply);
                     break;
                 }
                 case "command":
@@ -88,6 +90,7 @@ internal static class ScriptHostRunner
                         throw new InvalidOperationException("widget not loaded: " + msg.Id);
                     if (!string.IsNullOrEmpty(msg.Context)) rt.UpdateContext(msg.Context);
                     reply.Payload = rt.Command(msg.CommandId) ?? "";
+                    CollectInto(rt, reply);
                     break;
                 }
                 case "ping":
@@ -107,11 +110,35 @@ internal static class ScriptHostRunner
             reply.Ok = false;
             reply.Error = ex.Message;
         }
+        if (reply.Ok && msg.Op != "shutdown" && msg.Op != "unload" && msg.Op != "ping"
+            && Runtimes.TryGetValue(msg.Id, out var memRt))
+        {
+            reply.MemBytes = memRt.MemoryUsedBytes;
+        }
         if (PendingLogs.Count > 0)
         {
             reply.Log = string.Join("\n", PendingLogs);
             PendingLogs.Clear();
         }
         return reply;
+    }
+
+    /// <summary>取出脚本本次调用产生的 store 补丁与 shell 动作，拆到回复字段（JSON 片段）。</summary>
+    private static void CollectInto(ScriptRuntime rt, WidgetIpcMessage reply)
+    {
+        try
+        {
+            var json = rt.Collect();
+            if (string.IsNullOrWhiteSpace(json)) return;
+            using var doc = JsonDocument.Parse(json);
+            if (doc.RootElement.TryGetProperty("patch", out var patch) && patch.ValueKind == JsonValueKind.Object)
+                reply.StorePatch = patch.GetRawText();
+            if (doc.RootElement.TryGetProperty("effects", out var effects) && effects.ValueKind == JsonValueKind.Array)
+                reply.Effects = effects.GetRawText();
+        }
+        catch
+        {
+            // 收集失败不影响主回复
+        }
     }
 }

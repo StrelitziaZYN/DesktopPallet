@@ -1,5 +1,3 @@
-using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using System.Text;
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
@@ -7,47 +5,46 @@ using DesktopPallet.Core.Widgets;
 namespace DesktopPallet.Host.Framework;
 
 /// <summary>
-/// 组件注册中心（v3）：扫描 widgets/ 下的签名脚本包，验签、信任、哈希校验后登记。
+/// 组件注册中心（v3）：扫描 widgets/ 下的 .zip 脚本包与 &lt;id&gt;/widget.js 开发目录并登记。
 /// 注册期不执行任何脚本、不启动 Host 子进程；首次使用时由 ScriptWidgetComponent 懒加载。
 ///
-/// 安全边界：
-///   1. 包必须携带有效签名（manifest.json 原始字节 + publisher.pub 验证通过）
-///   2. 公钥指纹必须位于信任列表，或由 trustPrompt 首次提示确认
-///   3. manifest.MinCoreAbi 必须 &lt;= 当前 ABI
-///   4. 包内 widget.js 的 SHA-256 必须与 manifest.EntrySha256 一致
-///   5. 入口必须是 .js 脚本；v2 原生 DLL 包一律拒绝
+/// 安全口径：widgets/ 目录内即视为操作者自行安装的本地内容，不做签名/信任校验；
+/// 约束由运行期的能力门控（manifest 显式声明 + hostContext 授予）与 Core 作用域校验提供。
+/// 加载只做必要的形式检查：
+///   1. manifest.Id 非空
+///   2. manifest.MinCoreAbi &lt;= 当前 ABI
+///   3. 入口必须是 .js 脚本且存在（v2 原生 DLL 包拒绝）
 /// </summary>
 internal sealed class WidgetRegistry : IDisposable
 {
+    private sealed class PackageTemplate
+    {
+        public required WidgetPackageManifest Manifest { get; init; }
+        public required string Script { get; init; }
+    }
+
     private readonly Dictionary<string, IWidgetComponent> _components = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, PackageTemplate> _templates = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _errors = new();
     private readonly WidgetHostContext _hostContext;
     private readonly Action<string> _log;
     private readonly string _appDirectory;
     private readonly string _widgetsRoot;
-    private readonly bool _allowUnsigned;
-    private readonly WidgetTrustStore? _trustStore;
-    private readonly Func<string, string, bool>? _trustPrompt;
     private bool _disposed;
 
     public IReadOnlyDictionary<string, IWidgetComponent> Components => _components;
     public IReadOnlyList<string> LoadErrors => _errors;
     public string WidgetsRoot => _widgetsRoot;
 
-    public WidgetRegistry(string appDirectory, WidgetHostContext hostContext, Action<string>? log = null,
-        bool allowUnsigned = false, WidgetTrustStore? trustStore = null,
-        Func<string, string, bool>? trustPrompt = null)
+    public WidgetRegistry(string appDirectory, WidgetHostContext hostContext, Action<string>? log = null)
     {
         _appDirectory = appDirectory;
         _hostContext = hostContext;
         _log = log ?? (_ => { });
         _widgetsRoot = Path.Combine(appDirectory, WidgetAbi.WidgetsDirectory);
-        _allowUnsigned = allowUnsigned;
-        _trustStore = trustStore;
-        _trustPrompt = trustPrompt;
     }
 
-    /// <summary>扫描 widgets/ 下的签名脚本包并登记（不执行脚本、不启动 Host）。</summary>
+    /// <summary>扫描 widgets/ 下的 .zip 包与开发目录并登记（不执行脚本、不启动 Host）。</summary>
     public int DiscoverAndLoad()
     {
         _errors.Clear();
@@ -63,14 +60,12 @@ internal sealed class WidgetRegistry : IDisposable
             LoadPackage(pkg);
         }
 
-        // 开发模式：加载 widgets/<id>/widget.js 裸脚本目录
-        if (_allowUnsigned)
+        // 开发目录形态：widgets/<id>/widget.js（跳过 config 配置目录），始终加载
+        foreach (var dir in Directory.EnumerateDirectories(_widgetsRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
-            foreach (var dir in Directory.EnumerateDirectories(_widgetsRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
-            {
-                var scriptPath = Path.Combine(dir, "widget.js");
-                if (File.Exists(scriptPath)) LoadDevDirectory(dir, scriptPath);
-            }
+            if (string.Equals(Path.GetFileName(dir), "config", StringComparison.OrdinalIgnoreCase)) continue;
+            var scriptPath = Path.Combine(dir, "widget.js");
+            if (File.Exists(scriptPath)) LoadDevDirectory(dir, scriptPath);
         }
         return _components.Count;
     }
@@ -93,13 +88,6 @@ internal sealed class WidgetRegistry : IDisposable
                 _log($"package {name} rejected: minCoreAbi {manifest.MinCoreAbi}");
                 return;
             }
-            if (!contents.VerifySignature())
-            {
-                _errors.Add($"{name}: signature invalid");
-                _log($"package {name} rejected: invalid signature");
-                return;
-            }
-            if (!EnsureTrusted(contents, manifest, name)) return;
 
             string entry = manifest.Entry;
             if (!entry.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
@@ -114,16 +102,14 @@ internal sealed class WidgetRegistry : IDisposable
                 _errors.Add($"{name}: missing entry {entry}");
                 return;
             }
-            string actualSha = Convert.ToHexString(SHA256.HashData(entryBytes)).ToLowerInvariant();
-            if (!string.Equals(actualSha, manifest.EntrySha256, StringComparison.OrdinalIgnoreCase))
-            {
-                _errors.Add($"{name}: script hash mismatch");
-                _log($"package {name} rejected: entry hash mismatch");
-                return;
-            }
 
             string script = Encoding.UTF8.GetString(entryBytes);
-            var component = ScriptWidgetComponent.TryCreate(manifest, script, _hostContext, contents.Fingerprint, _log);
+            _templates[manifest.Id] = new PackageTemplate
+            {
+                Manifest = manifest,
+                Script = script,
+            };
+            var component = ScriptWidgetComponent.TryCreate(manifest, script, _hostContext, _log);
             if (component == null) return;
             RegisterComponent(component, packagePath);
         }
@@ -136,45 +122,69 @@ internal sealed class WidgetRegistry : IDisposable
 
     private void LoadDevDirectory(string dir, string scriptPath)
     {
-        string id = Path.GetFileName(dir);
-        var manifest = new WidgetPackageManifest
-        {
-            Id = id,
-            Name = id,
-            Version = "0.0.0-dev",
-            Kind = "generic",
-            Entry = "widget.js",
-            MinCoreAbi = WidgetAbi.MinSupportedVersion,
-            Capabilities = WidgetCapability.Render | WidgetCapability.Interact | WidgetCapability.Timer
-                | WidgetCapability.Theme | WidgetCapability.System,
-        };
+        string dirName = Path.GetFileName(dir);
         try
         {
-            var component = ScriptWidgetComponent.TryCreate(manifest, File.ReadAllText(scriptPath), _hostContext, "", _log);
+            WidgetPackageManifest manifest;
+            string manifestPath = Path.Combine(dir, "manifest.json");
+            if (File.Exists(manifestPath))
+            {
+                var json = File.ReadAllText(manifestPath);
+                manifest = System.Text.Json.JsonSerializer.Deserialize(json, PackageJsonContext.Default.WidgetPackageManifest)
+                    ?? throw new InvalidDataException("manifest.json invalid");
+                if (string.IsNullOrWhiteSpace(manifest.Id)) manifest.Id = dirName;
+                if (string.IsNullOrWhiteSpace(manifest.Name)) manifest.Name = manifest.Id;
+                manifest.Entry = "widget.js";
+            }
+            else
+            {
+                manifest = new WidgetPackageManifest
+                {
+                    Id = dirName,
+                    Name = dirName,
+                    Version = "0.0.0-dev",
+                    Kind = "generic",
+                    Entry = "widget.js",
+                    MinCoreAbi = WidgetAbi.MinSupportedVersion,
+                    Capabilities = WidgetCapability.Render | WidgetCapability.Interact | WidgetCapability.Timer
+                        | WidgetCapability.Theme | WidgetCapability.System,
+                };
+            }
+            if (manifest.MinCoreAbi > WidgetAbi.Version)
+            {
+                _errors.Add($"{dirName}: requires core ABI {manifest.MinCoreAbi} > {WidgetAbi.Version}");
+                _log($"dev widget {dirName} rejected: minCoreAbi {manifest.MinCoreAbi}");
+                return;
+            }
+
+            string script = File.ReadAllText(scriptPath);
+            _templates[manifest.Id] = new PackageTemplate { Manifest = manifest, Script = script };
+            var component = ScriptWidgetComponent.TryCreate(manifest, script, _hostContext, _log);
             if (component != null) RegisterComponent(component, scriptPath);
         }
         catch (Exception ex)
         {
-            _errors.Add($"{id}: {ex.Message}");
-            _log($"dev widget {id} load error: {ex.Message}");
+            _errors.Add($"{dirName}: {ex.Message}");
+            _log($"dev widget {dirName} load error: {ex.Message}");
         }
     }
 
-    private bool EnsureTrusted(WidgetPackageContents contents, WidgetPackageManifest manifest, string name)
+    /// <summary>为一个配置实例创建独立组件（每实例独立 runtime/作用域/存储文件）。</summary>
+    public ScriptWidgetComponent? CreateInstance(WidgetConfig cfg, Action<string> log, Action<WidgetEffect>? onEffect = null)
     {
-        bool trusted = _trustStore?.IsTrusted(contents.PublicKeyBase64) == true;
-        if (trusted) return true;
-
-        if (_trustPrompt != null && _trustPrompt(contents.Fingerprint, manifest.Publisher ?? ""))
+        if (!_templates.TryGetValue(cfg.WidgetId, out var tpl)) return null;
+        var instance = new WidgetInstanceConfig
         {
-            _trustStore?.AddTrusted(contents.PublicKeyBase64, manifest.Publisher ?? "");
-            _log($"trusted publisher on first use: {contents.Fingerprint} ({manifest.Publisher})");
-            return true;
-        }
-
-        _errors.Add($"{name}: untrusted publisher {contents.Fingerprint} ({manifest.Publisher}); use --trust-key to trust it");
-        _log($"package {name} rejected: untrusted publisher {contents.Fingerprint}");
-        return false;
+            InstanceId = cfg.Id,
+            FolderPath = cfg.FolderPath ?? "",
+            DisplayName = cfg.DisplayName ?? "",
+            Columns = cfg.Columns,
+            Rows = cfg.Rows,
+            Opacity = cfg.BackgroundOpacity,
+        };
+        var cmp = ScriptWidgetComponent.TryCreateInstance(tpl.Manifest, tpl.Script, _hostContext, instance, log);
+        if (cmp != null && onEffect != null) cmp.EffectRequested += onEffect;
+        return cmp;
     }
 
     private void RegisterComponent(IWidgetComponent component, string source)
@@ -192,6 +202,8 @@ internal sealed class WidgetRegistry : IDisposable
 
     public bool TryGet(string id, out IWidgetComponent component) => _components.TryGetValue(id, out component!);
 
+    public bool HasPackage(string id) => _templates.ContainsKey(id);
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -201,5 +213,6 @@ internal sealed class WidgetRegistry : IDisposable
             try { c.Dispose(); } catch { }
         }
         _components.Clear();
+        _templates.Clear();
     }
 }

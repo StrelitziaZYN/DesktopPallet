@@ -18,8 +18,9 @@ public static class WidgetAbi
     /// <summary>
     /// 当前 ABI 版本。core 接受 [MinSupportedVersion, Version] 区间内的 widget：
     /// v2 新增可选导出 dpw_canvas_draw（内容区自绘）；v1 组件（仅 display-list）继续按原路径运行。
+    /// v3 新增帧字段 Target/Action/TitleCommandId/EmptyText 与 File/Shell/FileOps 能力位（脚本组件）。
     /// </summary>
-    public const int Version = 2;
+    public const int Version = 3;
 
     /// <summary>core 仍兼容的最低 ABI 版本。</summary>
     public const int MinSupportedVersion = 1;
@@ -88,6 +89,21 @@ public enum WidgetCapability : int
     /// 由 Core 侧执行采集、节流，脚本无系统句柄。敏感能力，需用户同意。
     /// </summary>
     Performance = 1 << 9,
+    /// <summary>
+    /// 只读文件作用域（ABI 3）：Core 枚举实例 folderPath 一层并注入 dp.fsData；
+    /// 脚本经 dp.fs.list() 读取快照，不能指定路径、不读文件内容。敏感能力，须 manifest 显式声明。
+    /// </summary>
+    File = 1 << 10,
+    /// <summary>
+    /// Shell 动作（ABI 3）：dp.shell.open(ref) / openFolder() / pickFolder() 只在用户手势（onCommand）中执行；
+    /// Core 校验 ref 必须精确命中当前作用域一级条目。敏感能力，须 manifest 显式声明。
+    /// </summary>
+    Shell = 1 << 11,
+    /// <summary>
+    /// 文件拖放语义（ABI 3，无脚本 API）：仅由 Core 在用户拖放手势中执行真实移动文件（拖出到桌面/其它托盘、
+    /// 资源管理器拖入）；沿用 FileMover 重名 (2) 规则。敏感能力，须 manifest 显式声明。
+    /// </summary>
+    FileOps = 1 << 12,
 }
 
 /// <summary>
@@ -95,7 +111,7 @@ public enum WidgetCapability : int
 ///
 /// 现行模型：所有外部组件一律运行在 AppContainer 子进程中（独立进程 + Job Object + AppContainer SID）。
 /// 历史取值 sandbox / strict 仅作兼容别名保留，语义与 appcontainer 相同；
-/// inproc 仅供宿主内置受信组件使用，第三方签名包声明 inproc 会被拒绝。
+/// inproc 仅供宿主内置受信组件使用，脚本包声明 inproc 会被拒绝。
 /// </summary>
 public static class WidgetIsolation
 {

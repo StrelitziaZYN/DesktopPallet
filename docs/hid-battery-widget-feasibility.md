@@ -33,7 +33,7 @@ v3 三层边界（见 `docs/widget-architecture-v3.md`）：
 
 - **Core**：包管理、渲染、能力执行器、窗口/托盘；**唯一能碰系统资源的地方**。
 - **Host**：全局单例 QuickJS 子进程，只跑 `widget.js`，注入只读 `dp` 快照，无任何系统句柄。
-- **Widget**：`manifest.json + widget.js + assets/` 签名包，只产出 display-list 帧（`title / icon / slots / items`）。
+- **Widget**：`manifest.json + widget.js + assets/` 组件包（`.zip`，V2.0 起无签名），只产出 display-list 帧（`title / icon / slots / items`）。
 
 HID Battery Hub 的能力绝大部分落在"敏感面"：
 
@@ -51,7 +51,7 @@ HID Battery Hub 的能力绝大部分落在"敏感面"：
 | 协议解析（MCHOSE v2/classic、Flydigi） | Core | ✅ 可行 | 每个协议约 100~130 行 Python，C# 重写量相当（约 400 行） |
 | 用户自装 Python 协议插件 / AI 接入包 | Core（需重新设计） | ⚠️ 需变通 | QuickJS/Host 不能跑 Python，也没有文件/HID 访问。建议：能力位先只开放"声明式 JSON profile"（匹配 VID/PID/usage_page + 偏移 + 缩放/异或/校验类型枚举），覆盖大多数只读协议；代码级自定义协议留作后续"C# 内置"或 Core 侧受限脚本（不建议） |
 | 设备电量 / 充电 / 连接方式展示 | Widget | ✅ 可行 | display-list 现有能力（图标+两行文字/进度条，以及 `layout:"text"` 文本卡片）；多设备一屏用网格 + 滚动，设置页排序/开关可复用本次"双击切换"模式 |
-| 设备图标（用户上传 PNG） | Core 资源 | ⚠️ 部分 | 当前 widget 图标只支持 Core 的字形别名表；要做自定义图标需给 Core 增加 `assets` 资源加载（widget 包内引用 + 签名校验），或先用设备类型字形（鼠标/键盘/耳机/手柄）近似 |
+| 设备图标（用户上传 PNG） | Core 资源 | ⚠️ 部分 | 当前 widget 图标只支持 Core 的字形别名表；要做自定义图标需给 Core 增加 `assets` 资源加载（widget 包内引用 + 资源加载），或先用设备类型字形（鼠标/键盘/耳机/手柄）近似 |
 | 电量历史记录（30 天）与曲线 | Core 存储 + Widget 展示 | ⚠️ 简化 | 存储可放 `%LOCALAPPDATA%\DesktopPallet\`（JSON 或 Core 内置 SQLite）；曲线图需 Canvas 能力（v3 首批未开放）或降级为"最近 24h 最高/最低/当前 + 趋势箭头"的文字摘要 |
 | 剩余时间 / 满电最长可用估算 | Widget（纯计算） | ✅ 可行 | `predict/endurance` 逻辑（中位数斜率、充放电分段）可移植到 `widget.js`，数据由 Core 注入历史样本摘要（样本量大时做降采样） |
 | 低电量提醒 / 托盘图标 | Core | ✅ 可行（新增能力） | Core 侧已有托盘/窗口体系，可加"通知"能力或壳层气泡；壁纸告警阈值配置由 widget 设置页回传 → Core 存储 |
@@ -85,7 +85,7 @@ HID Battery Hub 的能力绝大部分落在"敏感面"：
 - **阻塞与超时**：原项目特意用线程 + 15s 硬超时应对设备休眠/接收器半掉线；Core 执行器必须异步轮询，不能拖慢渲染/窗口消息循环。
 - **设备独占**：厂商驱动（G HUB 等）可能独占接口，读取失败要静默重试并保留上次值；这点原项目已有成熟做法，可直接照搬语义。
 - **能力模型扩展**：`Battery` 属敏感能力（能枚举 HID 设备），必须走 manifest 声明 + Host 授予交集 + 用户确认，并在 v3 文档 §6.1 能力表登记。
-- **插件生态不可平移**：`protocols/*.py` 的动态 `exec` 模型与 v3 签名包模型冲突，不能直接搬运——这是"全量"最大的缺口。建议明确接受"内置协议 + 声明式 profile"的收敛方案。
+- **插件生态不可平移**：`protocols/*.py` 的动态 `exec` 模型与 v3 脚本包模型冲突，不能直接搬运——这是"全量"最大的缺口。建议明确接受"内置协议 + 声明式 profile"的收敛方案。
 - **图表/图标**：曲线图依赖 Canvas（未开放）或降级；自定义 PNG 图标需要 Core 资源加载扩展。这两项不影响 Phase 1。
 
 ## 7. 工作量粗估
@@ -93,7 +93,7 @@ HID Battery Hub 的能力绝大部分落在"敏感面"：
 | 项目 | 估算 |
 |---|---|
 | Core `BatteryProbe`（HID P/Invoke + 3 协议 + 超时调度） | 约 600~800 行 C#，1~2 个工作日 |
-| `Battery` 能力位 + 上下文注入 + 打包签名配置 | 约 100 行 |
+| `Battery` 能力位 + 上下文注入 + 打包配置 | 约 100 行 |
 | `device-battery` widget（展示 + 设置 + 双击开关 + 排序） | 约 300 行 JS，复用本次 `system-resource` 模式 |
 | Phase 2 历史 + 续航 | 约 400~600 行（Core 存储 + JS 计算） |
 | Phase 3 提醒 + 协议配置 | 视 UI 范围另估 |

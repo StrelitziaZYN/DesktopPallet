@@ -15,6 +15,18 @@ internal struct JsValue
     public long Tag;
 }
 
+/// <summary>QuickJS JS_ComputeMemoryUsage 输出（与 quickjs.h 的 JSMemoryUsage 布局一致）。</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct JsMemoryUsage
+{
+    public long MallocSize, MallocLimit, MemoryUsedSize, MallocCount, MemoryUsedCount;
+    public long AtomCount, AtomSize, StrCount, StrSize, ObjCount, ObjSize;
+    public long PropCount, PropSize, ShapeCount, ShapeSize;
+    public long JsFuncCount, JsFuncSize, JsFuncCodeSize, JsFuncPc2lineCount, JsFuncPc2lineSize;
+    public long CFuncCount, ArrayCount, FastArrayCount, FastArrayElements;
+    public long BinaryObjectCount, BinaryObjectSize;
+}
+
 /// <summary>QuickJS 原生绑定。所有指针均为 IntPtr，字符串用 UTF-8 非托管内存传递。</summary>
 internal static class QuickJs
 {
@@ -35,6 +47,9 @@ internal static class QuickJs
 
     [DllImport("quickjs", EntryPoint = "JS_SetInterruptHandler")]
     internal static extern void SetInterruptHandler(IntPtr rt, IntPtr handler, IntPtr opaque);
+
+    [DllImport("quickjs", EntryPoint = "JS_ComputeMemoryUsage")]
+    internal static extern void ComputeMemoryUsage(IntPtr rt, out JsMemoryUsage usage);
 
     [DllImport("quickjs", EntryPoint = "JS_NewContext")]
     internal static extern IntPtr NewContext(IntPtr rt);

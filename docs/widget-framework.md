@@ -6,7 +6,7 @@
 
 把"托盘化"外壳（窗口嵌入、桌面网格对齐、几何互斥、渲染、主题、配置热更新、生命周期）留在 **Core**，把具体内容下沉到 **Widget**，两者之间由 **Host** 做脚本执行与权限管控。
 
-受 NativeAOT 单文件发布约束，主程序无法方便地托管任意运行时扩展；第三方组件因此以**脚本包**形式提供：签名分发（`.dpwpkg`，ECDSA P-256）、放入 `widgets/` 即生效、无需安装，脚本逻辑运行在 Host 子进程的 QuickJS runtime 中，core 只负责装载决策、渲染与受控系统操作。
+受 NativeAOT 单文件发布约束，主程序无法方便地托管任意运行时扩展；第三方组件因此以**脚本包**形式提供：`.zip` 包（`manifest.json` + `widget.js` + 可选 `assets/`）或开发目录，放入 `widgets/` 即生效、无需安装（V2.0 起不做签名/信任校验，操作者自行承担放入内容的风险），脚本逻辑运行在 Host 子进程的 QuickJS runtime 中，core 只负责装载决策、渲染与受控系统操作。
 
 ## 2. 分层与边界
 
@@ -26,9 +26,8 @@
 └───────────────┬───────────────────────────────┘
                 │ 仅注入获准的冻结桥对象 dp.*
 ┌───────────────▼───────────────────────────────┐
-│ widget 包 = widgets/<id>.dpwpkg                │
-│   manifest.json / widget.js / publisher.pub    │
-│   signature.txt / assets/（可选）               │
+│ widget 包 = widgets/<id>.zip                    │
+│   manifest.json / widget.js / assets/（可选）   │
 └───────────────────────────────────────────────┘
 ```
 
@@ -36,7 +35,7 @@
 
 | 层 | 负责 | 不负责 |
 | --- | --- | --- |
-| Core · 框架 | 发现、验签、信任、装卸决策、能力执行器、Host 生命周期 | 执行第三方代码、解析脚本、解释权限策略 |
+| Core · 框架 | 发现、装载决策、能力执行器、Host 生命周期 | 执行第三方代码、解析脚本、解释权限策略 |
 | Core · 宿主 | 托盘窗口、几何、渲染、配置、输入、图标 | 组件内部逻辑 |
 | Host | 运行脚本、逐调用门控、限额与熔断、审计日志 | 窗口句柄、渲染、直接系统调用、保存配置 |
 | Widget | 产出内容帧、处理命令 | 任何 ambient authority（未注入即不存在） |
@@ -54,8 +53,8 @@
 
 ## 4. 注册与加载机制
 
-1. `WidgetRegistry.DiscoverAndLoad()` 扫描 `widgets/*.dpwpkg`。
-2. 对每个包：读 `manifest.json` → 校验 `minCoreAbi` → ECDSA P-256 验签（`manifest.json` 原始字节 + `publisher.pub`）→ 公钥指纹信任检查（未知发布者由 `trustPrompt` 弹出确认框，或 `--trust-key` 预先写入 `trusted-keys.json`）→ 校验 `widget.js` 的 SHA-256（`entrySha256`）→ 解包到 `%LocalAppData%\DesktopPallet\widget-cache\<id>-<version>-<sha12>\`。
+1. `WidgetRegistry.DiscoverAndLoad()` 扫描 `widgets/*.zip` 与开发目录 `widgets/<id>/widget.js`（跳过 `config/`）。
+2. 对每个包：读 `manifest.json` → 校验 `id` 非空与 `minCoreAbi` → 检查入口为存在的 `.js` → 登记 manifest 与脚本文本。不做签名/信任/哈希校验，也不做解包缓存。
 3. 按 `Descriptor.Id` 去重注册；任一环节失败即记录错误并跳过，不影响其它组件。**此阶段只登记，不启动 Host、不执行脚本。**
 4. 配置中出现外部组件时，Core 懒启动单个 Host 子进程（`DesktopPallet.exe --host --pipe <name>`，加入 Job Object：`KILL_ON_JOB_CLOSE`、单进程上限），逐个下发 `load`，Host 为每个组件建立独立 QuickJS runtime。
 5. 宿主持有 registry 生命周期，退出时统一 `Dispose()`（通知 Host `unload` 并关闭，Job 回收进程）；Host 崩溃由 Core 重启并按配置重载。
@@ -63,7 +62,7 @@
 ## 5. 组件协作关系
 
 ```
-Core 启动 → registry.DiscoverAndLoad()（验签/信任/校验，不执行任何组件代码）
+Core 启动 → registry.DiscoverAndLoad()（读取 manifest 与校验形式，不执行任何组件代码）
           → 每个包: 登记描述符（Host 未启动时零进程零占用）
 常驻期    → 宿主按配置 Kind/WidgetId 创建托盘窗口
           → Host 懒启动后，Core 按 IntervalMs 发 tick → Host 调 onTick() → 回 frame
@@ -82,8 +81,8 @@ Core 启动 → registry.DiscoverAndLoad()（验签/信任/校验，不执行任
 
 1. 编写 `manifest.json`：`id`、`kind:"local-service"`、`capabilities`（如 `Render`、`Interact`、`Timer`、`System`、`Theme`）、`intervalMs`、建议行列数。
 2. 编写 `widget.js`：`onTick()` 用 `dp.sys.services()` 拼出服务状态帧；`onCommand()` 处理点击。
-3. 打包为签名 `.dpwpkg`（见 §8），放入 `widgets/`。
-4. `--trust-key` 信任发布者公钥后运行 `--list-widgets` 验证加载；无需改 Core 代码、无需安装。
+3. 打包为 `.zip`（见 §8），放入 `widgets/`。
+4. 运行 `--list-widgets` 验证加载；无需改 Core 代码、无需安装、无需签名或信任配置。
 5. 在 `config.json` 增加条目：`"kind":"local-service"`、`"widgetId":"<descriptor.Id>"`（其余列/行/位置/透明度同文件夹托盘），需要时配置 `File`/`Network` 作用域。
 6. 运行宿主即可显示；四边工具区、透明度、关闭按钮由 Core 框架统一提供，组件只产出内容帧。
 
@@ -106,48 +105,39 @@ Core 启动 → registry.DiscoverAndLoad()（验签/信任/校验，不执行任
 - 组件 ABI 带版本号（`minCoreAbi`），未来升级时 Core 可保留旧分支兼容加载。
 - JSON 字段向后兼容（未知字段忽略），组件与 Core 可独立演进。
 - v2 → v3 包格式不兼容：`widget.dll`/`dllSha256`/`isolation` 字段废弃，需按脚本模型重新打包；旧包被明确拒绝并记录原因。
+- V2.0 起组件包为普通无签名 `.zip`（旧 `.dpwpkg` 不再扫描）；旧 manifest 中的 `publisher`/`entrySha256` 字段在读取时被忽略。
 
 ## 8. 构建与打包组件
 
 1. 准备组件目录：`manifest.json` + `widget.js` + 可选 `assets/`。
 
-2. 生成发布者密钥（ECDSA P-256，延续 v2）：
+2. 打包为 `.zip`（无签名，V2.0 起无需密钥）：
 
 ```powershell
-DesktopPallet.exe --make-key publish/keys
-```
-
-3. 打包为签名 `.dpwpkg`（v3 参数形态，以迁移实现为准）：
-
-```powershell
-DesktopPallet.exe --pack --dir publish/widget-sample --entry widget.js `
-  --key publish/keys/publisher.key --pub publish/keys/publisher.pub `
-  --out widgets/system-resource.dpwpkg --id sample.system-resource --name "系统资源" `
-  --kind system-resource --version 1.0.0 --publisher "Your Name" `
+DesktopPallet.exe --pack --dir publish/widget-v3 --entry widget.js `
+  --out widgets/system-resource.zip --id sample.system-resource --name "系统资源" `
+  --kind system-resource --version 1.3.0 --caps 831 --min-abi 3 `
   --columns 3 --rows 3 --interval 2000
 ```
 
-4. 信任发布者公钥并验证加载：
+3. 验证加载：
 
 ```powershell
-DesktopPallet.exe --trust-key publish/keys/publisher.pub --publisher "Your Name"
 DesktopPallet.exe --list-widgets
 ```
 
 **构建前置条件**：NativeAOT 链接需要 Visual Studio 2022 Build Tools 与 Windows SDK，并使用已初始化 LIB/PATH 的 MSVC 环境（见根目录 README 的"构建"章节）；QuickJS 以静态库方式链接进主程序。
 
-## 9. 封闭组件包（.dpwpkg）与信任模型
+## 9. 组件包（.zip）与安全口径
 
-包内布局：`manifest.json`、`publisher.pub`（SPKI Base64）、`signature.txt`、`widget.js`、可选 `assets/`。
+包内布局：`manifest.json`、`widget.js`、可选 `assets/`；旧包中的 `publisher.pub`/`signature.txt` 会被忽略。
 
-校验链（任一失败即拒绝并记录）：
-1. `manifest.minCoreAbi <= 当前 Core 版本`
-2. 用包内公钥验证 `manifest.json` 原始字节的 ECDSA P-256/SHA-256 签名
-3. 公钥 SHA-256 指纹（前 32 hex，8 组）在 `%LocalAppData%\DesktopPallet\trusted-keys.json` 中
-   - 首次未知发布者：宿驻模式弹出 MessageBox 显示指纹与发布者，用户确认后写入信任列表；诊断命令不弹，需 `--trust-key`
-4. `widget.js` 的 SHA-256 与 `manifest.entrySha256` 一致
+V2.0 起不做签名/信任校验，`widgets/` 目录内即视为操作者自行安装的本地内容（操作者自行承担风险）。加载只做必要的形式检查：
+1. `manifest.id` 非空
+2. `manifest.minCoreAbi <= 当前 Core ABI`
+3. 入口为 `.js` 脚本且包内存在
 
-开发模式：`--allow-unsigned`（或环境变量 `DESKPALLET_ALLOW_UNSIGNED=1`）仅允许加载开发目录中的未签名脚本包，**不跳过已签名包的验签**。签名保证"来源可信 + 未被篡改"，不等于权限受限；权限约束由第 10 节的能力门控提供。
+安全边界完全由运行期提供（见第 10 节）：能力门控（manifest 显式声明 + Host 授予）、作用域校验（`ref` 必须精确命中实例 `folderPath` 一级条目）、手势门（`onTick` 只产帧，效果仅允许用户手势命令触发）与审计日志（`host.log` 的 `[audit]` 行）。软件层面保证组件不越过 Core/Host 提供的接口。开发目录 `widgets/<id>/widget.js` 始终加载（有 `manifest.json` 则读取，否则用默认值）。
 
 ## 10. 执行与权限（Host 子进程 + QuickJS）
 

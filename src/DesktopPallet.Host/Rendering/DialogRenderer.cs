@@ -307,7 +307,7 @@ internal sealed class DialogRenderer : IDisposable
         rt.EndDraw();
     }
 
-    /// <summary>组件管理界面：已检测组件列表（双击切换启用/关闭）+ 底部状态栏。</summary>
+    /// <summary>组件管理界面：左侧组件列表（开关 + 增加托盘）+ 右侧实例管理区（状态/资源/快速关闭）+ 底部状态栏。</summary>
     public void DrawManager(DialogScene owner, WidgetManagerScene m)
     {
         var rt = _rt;
@@ -324,7 +324,9 @@ internal sealed class DialogRenderer : IDisposable
         Color4 listBorder = light ? C(0, 0, 0, 34) : C(255, 255, 255, 40);
         Color4 accent = C(owner.AccentR, owner.AccentG, owner.AccentB);
         Color4 accentTint = light ? C(owner.AccentR, owner.AccentG, owner.AccentB, 28) : C(owner.AccentR, owner.AccentG, owner.AccentB, 48);
+        Color4 accentSoft = light ? C(owner.AccentR, owner.AccentG, owner.AccentB, 46) : C(owner.AccentR, owner.AccentG, owner.AccentB, 72);
         Color4 hoverTint = light ? C(0, 0, 0, 12) : C(255, 255, 255, 20);
+        Color4 controlBg = light ? C(255, 255, 255) : C(0x33, 0x33, 0x33);
 
         rt.BeginDraw();
         rt.Clear(bg);
@@ -332,39 +334,71 @@ internal sealed class DialogRenderer : IDisposable
         using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
         using var accentBrush = rt.CreateSolidColorBrush(accent);
         using var accentTintBrush = rt.CreateSolidColorBrush(accentTint);
+        using var accentSoftBrush = rt.CreateSolidColorBrush(accentSoft);
         using var hoverBrush = rt.CreateSolidColorBrush(hoverTint);
         using var listBgBrush = rt.CreateSolidColorBrush(listBg);
         using var listBorderBrush = rt.CreateSolidColorBrush(listBorder);
         using var whiteBrush = rt.CreateSolidColorBrush(C(255, 255, 255));
+        using var controlBgBrush = rt.CreateSolidColorBrush(controlBg);
+        using var trackOffBrush = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 40) : C(255, 255, 255, 52));
+        using var knobOffBrush = rt.CreateSolidColorBrush(light ? C(255, 255, 255) : C(0xD0, 0xD4, 0xDC));
 
+        // ---- 栏目标题 ----
         if (_labelFormat != null)
         {
-            var header = new RectangleF(layout.ListBox.X + 2f * sc, layout.ListBox.Y - 20f * sc, layout.ListBox.Width, 18f * sc);
-            rt.DrawText("已检测到的组件", _labelFormat, R(header), secondaryBrush);
+            var h1 = new RectangleF(layout.ComponentBox.X + 2f * sc, layout.ComponentBox.Y - 20f * sc, layout.ComponentBox.Width, 18f * sc);
+            rt.DrawText("已检测到的组件", _labelFormat, R(h1), secondaryBrush);
+            string rightHeader = m.Runtime.Length > 0 ? "实例管理 · " + m.Runtime : "实例管理";
+            var h2 = new RectangleF(layout.InstanceBox.X + 2f * sc, layout.InstanceBox.Y - 20f * sc, layout.InstanceBox.Width, 18f * sc);
+            rt.DrawText(rightHeader, _labelFormat, R(h2), secondaryBrush);
         }
 
         float radius = 8f * sc;
-        var boxRR = new RoundedRectangle(layout.ListBox, radius, radius);
-        rt.FillRoundedRectangle(boxRR, listBgBrush);
-        rt.DrawRoundedRectangle(boxRR, listBorderBrush, 1f * sc);
+        var compRR = new RoundedRectangle(layout.ComponentBox, radius, radius);
+        rt.FillRoundedRectangle(compRR, listBgBrush);
+        rt.DrawRoundedRectangle(compRR, listBorderBrush, 1f * sc);
+        var instRR = new RoundedRectangle(layout.InstanceBox, radius, radius);
+        rt.FillRoundedRectangle(instRR, listBgBrush);
+        rt.DrawRoundedRectangle(instRR, listBorderBrush, 1f * sc);
 
+        void DrawScrollbar(RectangleF box, int total, int visible, int scroll)
+        {
+            if (total <= visible) return;
+            float trackW = 3f * sc;
+            float trackX = box.Right - 7f * sc;
+            float trackY = box.Y + 8f * sc;
+            float trackH = box.Height - 16f * sc;
+            using var tb = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 26) : C(255, 255, 255, 30));
+            using var thb = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 105) : C(255, 255, 255, 155));
+            var trackRect = new RectangleF(trackX, trackY, trackW, trackH);
+            rt.FillRoundedRectangle(new RoundedRectangle(trackRect, trackW / 2f, trackW / 2f), tb);
+            float thumbH = Math.Max(20f * sc, trackH * visible / total);
+            int maxScroll = Math.Max(1, total - visible);
+            float frac = Math.Clamp(scroll / (float)maxScroll, 0f, 1f);
+            var thumbRect = new RectangleF(trackX, trackY + (trackH - thumbH) * frac, trackW, thumbH);
+            rt.FillRoundedRectangle(new RoundedRectangle(thumbRect, trackW / 2f, trackW / 2f), thb);
+        }
+
+        // ================= 左栏：组件列表 =================
         var items = m.Items;
         int total = items.Count;
         if (total == 0)
         {
             if (_hintFormat != null)
             {
-                rt.DrawText(m.EmptyText, _hintFormat, R(layout.ListBox), secondaryBrush);
+                var pad = new RectangleF(layout.ComponentBox.X + 12f * sc, layout.ComponentBox.Y + 12f * sc,
+                    Math.Max(1f, layout.ComponentBox.Width - 24f * sc), 18f * sc);
+                rt.DrawText(m.EmptyText, _hintFormat, R(pad), secondaryBrush);
             }
         }
         else
         {
-            for (int r = 0; r < layout.VisibleRows; r++)
+            for (int r = 0; r < layout.VisibleComponentRows; r++)
             {
                 int idx = m.ScrollRow + r;
                 if (idx >= total) break;
                 var item = items[idx];
-                var rowRect = WidgetManagerLayoutCalc.RowRect(layout, r, sc);
+                var rowRect = WidgetManagerLayoutCalc.RowRect(layout.ComponentBox, layout, r, sc);
                 float rowRadius = 6f * sc;
                 if (idx == m.SelectedIndex)
                 {
@@ -375,54 +409,145 @@ internal sealed class DialogRenderer : IDisposable
                     rt.FillRoundedRectangle(new RoundedRectangle(rowRect, rowRadius, rowRadius), hoverBrush);
                 }
 
-                float badgeW = 58f * sc, badgeH = 22f * sc;
-                var badge = new RectangleF(rowRect.Right - badgeW - 10f * sc,
-                    rowRect.Y + (rowRect.Height - badgeH) / 2f, badgeW, badgeH);
-                float badgeR = badgeH / 2f;
                 float textX = rowRect.X + 12f * sc;
-                float textW = Math.Max(10f, badge.X - textX - 8f * sc);
-
+                float textW = WidgetManagerLayoutCalc.ComponentTextWidth(rowRect, sc);
                 if (_rowNameFormat != null)
                 {
                     rt.DrawText(item.Name, _rowNameFormat,
-                        new Rect(textX, rowRect.Y + 7f * sc, textW, 20f * sc), textBrush);
+                        new Rect(textX, rowRect.Y + 6f * sc, textW, 20f * sc), textBrush);
                 }
                 if (_rowSubFormat != null)
                 {
-                    string sub = item.Id + " · " + item.IsolationTier + (item.Version.Length > 0 ? " · v" + item.Version : "");
+                    string ver = item.Version.Length > 0 ? "v" + item.Version : "v?";
+                    string tier = item.IsolationTier.ToLowerInvariant() switch
+                    {
+                        "inproc" => "内置",
+                        "quickjs-vm" => "QuickJS",
+                        _ => item.IsolationTier,
+                    };
+                    string sub = $"{ver} · {tier} · 实例 {item.RunningCount}/{item.InstanceCount}";
                     rt.DrawText(sub, _rowSubFormat,
-                        new Rect(textX, rowRect.Y + 27f * sc, textW, 18f * sc), secondaryBrush);
+                        new Rect(textX, rowRect.Y + 28f * sc, textW, 16f * sc), secondaryBrush);
                 }
 
+                // 启用开关（点击切换该组件所有实例的显隐）
+                var sw = WidgetManagerLayoutCalc.SwitchRect(rowRect, sc);
+                bool swHover = m.HoverControl == WidgetManagerScene.ControlSwitch && m.HoverControlIndex == idx;
+                float swR = sw.Height / 2f;
                 if (item.Enabled)
                 {
+                    if (swHover)
+                    {
+                        Color4 hoverAccent = Mix(accent, C(255, 255, 255), 0.12f);
+                        using var hb = rt.CreateSolidColorBrush(hoverAccent);
+                        rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), hb);
+                    }
+                    else
+                    {
+                        rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), accentBrush);
+                    }
+                }
+                else
+                {
+                    using var off = rt.CreateSolidColorBrush(swHover ? (light ? C(0, 0, 0, 58) : C(255, 255, 255, 74))
+                        : (light ? C(0, 0, 0, 40) : C(255, 255, 255, 52)));
+                    rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), off);
+                }
+                float knobR = (sw.Height - 6f * sc) / 2f;
+                float knobCy = sw.Y + sw.Height / 2f;
+                float knobCx = item.Enabled ? sw.Right - 3f * sc - knobR : sw.X + 3f * sc + knobR;
+                var knobRect = new RectangleF(knobCx - knobR, knobCy - knobR, knobR * 2f, knobR * 2f);
+                rt.FillRoundedRectangle(new RoundedRectangle(knobRect, knobR, knobR), item.Enabled ? whiteBrush : knobOffBrush);
+
+                // 「增加托盘」：每次点击为组件新增一个实例并立即启动
+                var add = WidgetManagerLayoutCalc.AddRect(rowRect, sc);
+                bool addHover = m.HoverControl == WidgetManagerScene.ControlAdd && m.HoverControlIndex == idx;
+                if (addHover) rt.FillRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), accentSoftBrush);
+                else rt.FillRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), controlBgBrush);
+                rt.DrawRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), addHover ? accentBrush : listBorderBrush, 1f * sc);
+                if (_badgeFormat != null)
+                {
+                    rt.DrawText("增加托盘", _badgeFormat, R(add), addHover ? accentBrush : textBrush);
+                }
+            }
+            DrawScrollbar(layout.ComponentBox, total, layout.VisibleComponentRows, m.ScrollRow);
+        }
+
+        // ================= 右栏：实例管理 =================
+        var insts = m.Instances;
+        int instTotal = insts.Count;
+        if (instTotal == 0)
+        {
+            if (_hintFormat != null)
+            {
+                var pad = new RectangleF(layout.InstanceBox.X + 12f * sc, layout.InstanceBox.Y + 12f * sc,
+                    Math.Max(1f, layout.InstanceBox.Width - 24f * sc), 18f * sc);
+                rt.DrawText(m.InstanceEmptyText, _hintFormat, R(pad), secondaryBrush);
+            }
+        }
+        else
+        {
+            for (int r = 0; r < layout.VisibleInstanceRows; r++)
+            {
+                int idx = m.InstanceScrollRow + r;
+                if (idx >= instTotal) break;
+                var inst = insts[idx];
+                var rowRect = WidgetManagerLayoutCalc.RowRect(layout.InstanceBox, layout, r, sc);
+                float rowRadius = 6f * sc;
+                if (idx == m.InstanceHover)
+                {
+                    rt.FillRoundedRectangle(new RoundedRectangle(rowRect, rowRadius, rowRadius), hoverBrush);
+                }
+
+                float textX = rowRect.X + 12f * sc;
+                float textW = WidgetManagerLayoutCalc.InstanceTextWidth(rowRect, sc);
+                if (_rowNameFormat != null)
+                {
+                    rt.DrawText(inst.Name, _rowNameFormat,
+                        new Rect(textX, rowRect.Y + 6f * sc, textW, 20f * sc), textBrush);
+                }
+                if (_rowSubFormat != null)
+                {
+                    rt.DrawText(inst.Detail, _rowSubFormat,
+                        new Rect(textX, rowRect.Y + 26f * sc, textW, 16f * sc), secondaryBrush);
+                    rt.DrawText(inst.Resource, _rowSubFormat,
+                        new Rect(textX, rowRect.Y + 42f * sc, textW, 16f * sc), secondaryBrush);
+                }
+
+                // 状态标签：运行中（强调色）/ 已关闭（描边）
+                var badge = WidgetManagerLayoutCalc.StateBadgeRect(rowRect, sc);
+                float badgeR = badge.Height / 2f;
+                if (inst.Running)
+                {
                     rt.FillRoundedRectangle(new RoundedRectangle(badge, badgeR, badgeR), accentBrush);
-                    if (_badgeFormat != null) rt.DrawText("已启用", _badgeFormat, R(badge), whiteBrush);
+                    if (_badgeFormat != null) rt.DrawText("运行中", _badgeFormat, R(badge), whiteBrush);
                 }
                 else
                 {
                     rt.DrawRoundedRectangle(new RoundedRectangle(badge, badgeR, badgeR), listBorderBrush, 1f * sc);
                     if (_badgeFormat != null) rt.DrawText("已关闭", _badgeFormat, R(badge), secondaryBrush);
                 }
-            }
 
-            // 滚动指示条（内容超出时）
-            if (total > layout.VisibleRows)
-            {
-                float trackW = 3f * sc;
-                float trackX = layout.ListBox.Right - 7f * sc;
-                float trackY = layout.ListBox.Y + 8f * sc;
-                float trackH = layout.ListBox.Height - 16f * sc;
-                using var trackBrush = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 26) : C(255, 255, 255, 30));
-                using var thumbBrush = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 105) : C(255, 255, 255, 155));
-                var trackRect = new RectangleF(trackX, trackY, trackW, trackH);
-                rt.FillRoundedRectangle(new RoundedRectangle(trackRect, trackW / 2f, trackW / 2f), trackBrush);
-                float thumbH = Math.Max(20f * sc, trackH * layout.VisibleRows / total);
-                int maxScroll = Math.Max(1, total - layout.VisibleRows);
-                float frac = Math.Clamp(m.ScrollRow / (float)maxScroll, 0f, 1f);
-                var thumbRect = new RectangleF(trackX, trackY + (trackH - thumbH) * frac, trackW, thumbH);
-                rt.FillRoundedRectangle(new RoundedRectangle(thumbRect, trackW / 2f, trackW / 2f), thumbBrush);
+                // 快速关闭 / 重新启动
+                var action = WidgetManagerLayoutCalc.ActionRect(rowRect, sc);
+                bool actHover = m.HoverControl == WidgetManagerScene.ControlInstanceAction && m.HoverControlIndex == idx;
+                if (actHover)
+                {
+                    Color4 hbColor = light ? C(0, 0, 0, 18) : C(255, 255, 255, 34);
+                    using var hb = rt.CreateSolidColorBrush(hbColor);
+                    rt.FillRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), hb);
+                }
+                else
+                {
+                    rt.FillRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), controlBgBrush);
+                }
+                rt.DrawRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), listBorderBrush, 1f * sc);
+                if (_badgeFormat != null)
+                {
+                    rt.DrawText(inst.Running ? "关闭" : "启动", _badgeFormat, R(action), textBrush);
+                }
             }
+            DrawScrollbar(layout.InstanceBox, instTotal, layout.VisibleInstanceRows, m.InstanceScrollRow);
         }
 
         if (_hintFormat != null)

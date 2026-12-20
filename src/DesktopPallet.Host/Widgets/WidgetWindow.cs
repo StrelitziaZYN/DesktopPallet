@@ -52,7 +52,9 @@ internal sealed class WidgetWindow : IDisposable
     private const uint TIMER_AUTOEXIT = 2;
     private const uint TIMER_ANIMATION = 3;
     private const uint TIMER_WIDGET = 4;
+    private const uint TIMER_SCROLL = 5;
     private const int AnimationIntervalMs = 15;
+    private const double ScrollAnimationMs = 180.0;
 
     private const int EdgeLeft = 1;
     private const int EdgeTop = 2;
@@ -127,6 +129,8 @@ internal sealed class WidgetWindow : IDisposable
     private bool _isLight = true;
     private string _themeMode = ThemeModes.System;
     private List<FolderEntry> _entries = new();
+    /// <summary>外部组件作用域（folderPath）当前一层枚举快照，用于 target 校验与图标/元数据复用。</summary>
+    private List<FolderEntry> _scopeEntries = new();
     private FileSystemWatcher? _watcher;
     private int _refreshPending;
     private long _debounceStartTick;
@@ -157,6 +161,12 @@ internal sealed class WidgetWindow : IDisposable
     private bool _animResizing;
     private long _animLastTick;
 
+    // 滚动动画：视觉偏移从 _scrollFrom 缓动到 _scrollTarget（目标恒为整格，结束后精确对齐网格）
+    private bool _scrollAnimating;
+    private float _scrollFrom;
+    private float _scrollTarget;
+    private long _scrollStartTick;
+
     private string _mode = "";
     private IntPtr _embedParent;
     private bool _disposed;
@@ -173,6 +183,14 @@ internal sealed class WidgetWindow : IDisposable
     public string ExternalWidgetId => _external?.Descriptor.Id ?? "";
     public bool RendererReady => _renderer != null;
     public string RendererError => _rendererError;
+
+    // ---- 外部组件能力判定（ABI 3）----
+    private bool ExternalShell => _external != null && (_external.Descriptor.Capabilities & WidgetCapability.Shell) != 0;
+    private bool ExternalFileOps => _external != null && (_external.Descriptor.Capabilities & WidgetCapability.FileOps) != 0;
+    /// <summary>外部组件是否以 folderPath 为文件作用域（File 能力且配置了文件夹路径）。</summary>
+    private bool ExternalUsesScope => _external != null
+        && (_external.Descriptor.Capabilities & WidgetCapability.File) != 0
+        && !string.IsNullOrWhiteSpace(_folderPath);
 
     /// <summary>拖动结束后的屏幕坐标（供宿主写回配置）。</summary>
     public event Action<string, int, int>? PositionCommitted;
@@ -212,12 +230,13 @@ internal sealed class WidgetWindow : IDisposable
             && _args.Rows == rows;
     }
 
-    /// <summary>外部组件实例是否与配置一致（类型/组件 Id/列行）。</summary>
-    public bool MatchesExternal(string kind, string widgetId, int columns, int rows)
+    /// <summary>外部组件实例是否与配置一致（类型/组件 Id/作用域文件夹/列行）。</summary>
+    public bool MatchesExternal(string kind, string widgetId, string folderPath, int columns, int rows)
     {
         return _external != null
             && string.Equals(_args.Kind, kind, StringComparison.OrdinalIgnoreCase)
             && string.Equals(_external.Descriptor.Id, widgetId, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(_folderPath, folderPath ?? "", StringComparison.OrdinalIgnoreCase)
             && _args.Columns == columns
             && _args.Rows == rows;
     }
@@ -334,8 +353,9 @@ internal sealed class WidgetWindow : IDisposable
         Log($"embed: mode={mode}; {detail}");
         Log($"grid: snap={_metrics.SnapToGrid}; origin={_metrics.GridOriginX},{_metrics.GridOriginY}; cell={_metrics.CellWidth}x{_metrics.CellHeight}; ext={WidgetGeometry.ExtX(_metrics)}x{WidgetGeometry.ExtY(_metrics)}; pos={_args.X},{_args.Y}");
 
-        if (_external == null)
+        if (_external == null || (ExternalFileOps && !string.IsNullOrWhiteSpace(_folderPath)))
         {
+            // 内置文件夹托盘，或声明 FileOps 的外部文件夹类组件：接受资源管理器拖入
             try { Win32.DragAcceptFiles(_hwnd, true); } catch { }
         }
 
@@ -349,6 +369,8 @@ internal sealed class WidgetWindow : IDisposable
         {
             RefreshExternal();
             StartExternalTimer();
+            // File 能力 + 有效 folderPath：监听目录变化，防抖后自动触发一次 tick 拉新帧
+            if (ExternalUsesScope) StartWatcher();
         }
         else
         {
@@ -576,14 +598,31 @@ internal sealed class WidgetWindow : IDisposable
         else if (_external != null)
         {
             var frameItems = _externalFrame?.Items ?? new List<WidgetFrameItem>();
+            Dictionary<string, FolderEntry>? scopeMap = null;
+            if (ExternalUsesScope)
+            {
+                scopeMap = new Dictionary<string, FolderEntry>(StringComparer.Ordinal);
+                foreach (var e in _scopeEntries) scopeMap[e.Name] = e;
+            }
             items = new List<WidgetSceneItem>(frameItems.Count);
             for (int i = 0; i < frameItems.Count; i++)
             {
                 var fi = frameItems[i];
+                FolderEntry? scopeEntry = null;
+                if (scopeMap != null && !string.IsNullOrEmpty(fi.Target)
+                    && scopeMap.TryGetValue(fi.Target, out var matched))
+                {
+                    scopeEntry = matched;
+                }
                 items.Add(new WidgetSceneItem
                 {
                     Name = fi.Text ?? "",
-                    Path = "widget:" + i,
+                    // target 合法时映射为真实路径（图标/选中/Shell 菜单/拖放管线直接复用）；否则为普通展示项
+                    Path = scopeEntry != null ? scopeEntry.FullPath : "widget:" + i,
+                    IsDirectory = scopeEntry?.IsDirectory ?? false,
+                    Entry = scopeEntry,
+                    HasTarget = scopeEntry != null,
+                    Action = fi.Action ?? "",
                     SubText = fi.SubText ?? "",
                     IconKey = fi.Icon ?? "",
                     Value = fi.Value,
@@ -592,25 +631,43 @@ internal sealed class WidgetWindow : IDisposable
                 });
             }
             _scene.IsEmpty = items.Count == 0;
-            _scene.EmptyText = "组件暂无内容";
+            string empty = _externalFrame?.EmptyText ?? "";
+            _scene.EmptyText = string.IsNullOrWhiteSpace(empty) ? "组件暂无内容" : empty;
         }
         else
         {
             items = new List<WidgetSceneItem>(_entries.Count);
             foreach (var e in _entries)
             {
-                items.Add(new WidgetSceneItem { Name = e.Name, Path = e.FullPath, IsDirectory = e.IsDirectory });
+                items.Add(new WidgetSceneItem { Name = e.Name, Path = e.FullPath, IsDirectory = e.IsDirectory, Entry = e });
             }
             _scene.IsEmpty = _entries.Count == 0;
             _scene.EmptyText = "此文件夹为空";
         }
         _scene.Items = items;
+        _diag.EntryCount = items.Count;
 
         int total = items.Count;
         int rowCount = total == 0 ? 0 : (total + cols - 1) / cols;
         float contentH = rowCount * cellH;
-        _scene.MaxScroll = Math.Max(0f, contentH - gridH);
-        _scene.ScrollOffset = Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll);
+        // 滚动范围按目标行数计算（而非动画中的临时高度），始终是整格高度，滚动偏移按整格吸附
+        _scene.MaxScroll = Math.Max(0f, contentH - rows * cellH);
+        if (_scrollAnimating)
+        {
+            // 滚动动画进行中：保留中间偏移，仅把起止点夹回新的滚动范围（目标本身仍为整格）
+            _scrollTarget = SnapScroll(Math.Clamp(_scrollTarget, 0f, _scene.MaxScroll));
+            _scrollFrom = Math.Clamp(_scrollFrom, 0f, _scene.MaxScroll);
+            _scene.ScrollOffset = Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll);
+            if (Math.Abs(_scrollTarget - _scene.ScrollOffset) < 0.5f)
+            {
+                _scene.ScrollOffset = _scrollTarget;
+                StopScrollAnimation();
+            }
+        }
+        else
+        {
+            _scene.ScrollOffset = SnapScroll(_scene.ScrollOffset);
+        }
         // 周期刷新时保留悬停项（条目数/顺序未变时悬浮高亮与 tooltip 不应闪烁消失）
         _scene.HoverIndex = prevHover >= 0 && prevHover < items.Count ? prevHover : -1;
         if (_selectedPath.Length > 0)
@@ -771,7 +828,9 @@ internal sealed class WidgetWindow : IDisposable
         _scene.Height = Math.Max(1, _curH);
         _scene.GridWidth = Math.Max(1, _curW - extX * 2);
         _scene.GridHeight = Math.Max(1, _curH - extY * 2);
-        _scene.ScrollOffset = Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll);
+        _scene.ScrollOffset = _scrollAnimating
+            ? Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll)
+            : SnapScroll(_scene.ScrollOffset);
         float hitTitleW2 = _renderer?.MeasureTitleWidth(_scene.Title, scale) ?? 0f;
         _chrome = TrayChrome.Compute(_scene.Width, _scene.Height, scale, extX, extY, _scene.GridHeight, hitTitleW2);
         _diag.X = _curX;
@@ -845,7 +904,10 @@ internal sealed class WidgetWindow : IDisposable
         if (_renderer == null || _disposed) return;
         try
         {
-            _scene.ScrollOffset = Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll);
+            // 滚动动画期间保留中间偏移（结束后精确停在整格目标）；静止时保证整格对齐
+            _scene.ScrollOffset = _scrollAnimating
+                ? Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll)
+                : SnapScroll(_scene.ScrollOffset);
             _renderer.Draw(_scene);
             // 以本帧实际绘制所用的工具区布局（含标题实测宽度）作为命中检测唯一来源，
             // 保证「仅点击阴影遮罩区域才打开文件夹」不会因首帧测量时机或尺寸动画产生偏差。
@@ -904,6 +966,15 @@ internal sealed class WidgetWindow : IDisposable
         }
         try
         {
+            if (ExternalUsesScope) _scopeEntries = FolderReader.Read(_folderPath).ToList();
+        }
+        catch (Exception ex)
+        {
+            _scopeEntries = new List<FolderEntry>();
+            _diag.Errors.Add("read-scope: " + ex.Message);
+        }
+        try
+        {
             var frame = _external.GetFrame();
             if (frame != null) _externalFrame = frame;
         }
@@ -913,6 +984,7 @@ internal sealed class WidgetWindow : IDisposable
         }
         EnsureCanvasFor(_args.Columns, _args.Rows);
         UpdateLayout();
+        RequestVisibleIcons();
     }
 
     /// <summary>
@@ -1030,20 +1102,22 @@ internal sealed class WidgetWindow : IDisposable
 
     private void RequestVisibleIcons()
     {
-        if (_entries.Count == 0) return;
         int cols = Math.Max(1, _args.Columns);
         float cellH = _metrics.CellHeight;
         float gridH = _scene.GridHeight;
-        int totalRows = (_entries.Count + cols - 1) / cols;
+        int total = _external != null ? _scene.Items.Count : _entries.Count;
+        if (total == 0) return;
+        int totalRows = (total + cols - 1) / cols;
         int firstRow = Math.Max(0, (int)Math.Floor(_scene.ScrollOffset / cellH));
-        int lastRow = Math.Min(totalRows - 1, (int)Math.Floor((_scene.ScrollOffset + gridH) / cellH));
+        int lastRow = Math.Min(totalRows - 1, (int)Math.Floor(Math.Max(0f, _scene.ScrollOffset + gridH - 0.5f) / cellH));
         for (int row = firstRow; row <= lastRow; row++)
         {
             for (int col = 0; col < cols; col++)
             {
                 int index = row * cols + col;
-                if (index >= _entries.Count) break;
-                RequestIcon(_entries[index]);
+                if (index >= total) break;
+                FolderEntry? entry = _external != null ? _scene.Items[index].Entry : _entries[index];
+                if (entry != null) RequestIcon(entry);
             }
         }
     }
@@ -1083,6 +1157,17 @@ internal sealed class WidgetWindow : IDisposable
             else if (update.Kind == ShellImageKind.ThumbnailOnly)
             {
                 var entry = _entries.Find(e => string.Equals(e.FullPath, update.Path, StringComparison.OrdinalIgnoreCase));
+                if (entry == null)
+                {
+                    foreach (var item in _scene.Items)
+                    {
+                        if (item.Entry != null && string.Equals(item.Entry.FullPath, update.Path, StringComparison.OrdinalIgnoreCase))
+                        {
+                            entry = item.Entry;
+                            break;
+                        }
+                    }
+                }
                 if (entry != null)
                 {
                     _diag.IconsRequested++;
@@ -1167,7 +1252,13 @@ internal sealed class WidgetWindow : IDisposable
     {
         try
         {
-            Win32.ShellExecuteW(_hwnd, "open", path, null, null, Win32.SW_SHOWNORMAL);
+            // 关键：owner 传 IntPtr.Zero。托盘窗口是 WorkerW 子窗口，把它作为 owner 传给 ShellExecute
+            // 时，exe 提权 / 文档关联等 Shell 目标可能被静默丢弃（表现为双击或右键「打开」无反应）。
+            var ret = Win32.ShellExecuteW(IntPtr.Zero, "open", path, null, null, Win32.SW_SHOWNORMAL);
+            if (ret.ToInt64() <= 32)
+            {
+                Log($"shellexecute-fail: {path} ret={ret.ToInt64()}");
+            }
         }
         catch (Exception ex)
         {
@@ -1208,6 +1299,7 @@ internal sealed class WidgetWindow : IDisposable
         {
             var w = kv.Value;
             if (w._disposed || !Win32.IsWindowVisible(w._hwnd)) continue;
+            if (string.IsNullOrWhiteSpace(w._folderPath)) continue; // 非文件夹类组件不接受文件拖入
             Win32.GetWindowRect(w._hwnd, out var r);
             if (pt.X >= r.Left && pt.X < r.Right && pt.Y >= r.Top && pt.Y < r.Bottom)
             {
@@ -1230,6 +1322,11 @@ internal sealed class WidgetWindow : IDisposable
             return;
         }
         string destFolder = target != null ? target._folderPath : DesktopCatalog.DesktopDirectory;
+        if (string.IsNullOrWhiteSpace(destFolder))
+        {
+            Log("drag-cancel: no-folder");
+            return;
+        }
         bool moved = FileMover.MoveInto(source, destFolder, out var dest, out var err);
         if (moved)
         {
@@ -1249,9 +1346,9 @@ internal sealed class WidgetWindow : IDisposable
 
     private void OnDropFiles(IntPtr hDrop)
     {
-        if (_external != null)
+        // 外部组件仅当声明 FileOps 且配置了文件夹作用域时才接受拖入（移入作用域根目录）
+        if (_external != null && !(ExternalFileOps && !string.IsNullOrWhiteSpace(_folderPath)))
         {
-            // 能力门：外部组件不接受文件夹拖入语义（拖放是文件夹托盘专属能力）
             try { Win32.DragFinish(hDrop); } catch { }
             Log("drop-ignored: external widget");
             return;
@@ -1315,11 +1412,11 @@ internal sealed class WidgetWindow : IDisposable
                 {
                     Win32.KillTimer(_hwnd, (UIntPtr)TIMER_REFRESH);
                     double latency = (Stopwatch.GetTimestamp() - _debounceStartTick) * 1000.0 / Stopwatch.Frequency;
-                    RefreshFolder();
+                    RefreshContent();
                     _diag.RefreshCount++;
                     _diag.LastRefreshLatencyMs = Math.Round(latency, 1);
                     Interlocked.Exchange(ref _refreshPending, 0);
-                    Log($"refresh: entries={_entries.Count}; latency={latency:0}ms");
+                    Log($"refresh: entries={_scene.Items.Count}; latency={latency:0}ms");
                     RenderNow("refresh");
                 }
                 else if (id == TIMER_AUTOEXIT)
@@ -1331,6 +1428,10 @@ internal sealed class WidgetWindow : IDisposable
                 else if (id == TIMER_ANIMATION)
                 {
                     OnAnimationTick();
+                }
+                else if (id == TIMER_SCROLL)
+                {
+                    OnScrollTick();
                 }
                 else if (id == TIMER_WIDGET)
                 {
@@ -1362,6 +1463,8 @@ internal sealed class WidgetWindow : IDisposable
                 return IntPtr.Zero;
             case Win32.WM_MOUSELEAVE:
                 _trackingLeave = false;
+                _scene.PointerX = -1;
+                _scene.PointerY = -1;
                 if (_scene.HoverIndex != -1 || _scene.HoverButton != TrayButton.None)
                 {
                     _scene.HoverIndex = -1;
@@ -1446,6 +1549,12 @@ internal sealed class WidgetWindow : IDisposable
         if (col < 0 || col >= _scene.Columns || row < 0) return -1;
         int index = row * _scene.Columns + col;
         if (index < 0 || index >= _scene.Items.Count) return -1;
+        // Core 交互规则：外部组件中没有任何点击/拖动效果（无 target 且无命令）的纯展示项不做交互
+        if (_external != null)
+        {
+            var it = _scene.Items[index];
+            if (!it.HasTarget && string.IsNullOrWhiteSpace(it.CommandId)) return -1;
+        }
         return index;
     }
 
@@ -1487,11 +1596,17 @@ internal sealed class WidgetWindow : IDisposable
         return CursorArrow;
     }
 
-    /// <summary>外框按钮命中；左上角槽位仅在 widget 声明显示时参与命中（否则不响应）。</summary>
+    /// <summary>
+    /// 外框按钮命中；左上角槽位仅在 widget 声明显示且带命令时参与命中；
+    /// 外部组件标题仅在其声明了非空 TitleCommandId 时参与命中（无效果位置不做交互、不显示悬停反馈）。
+    /// </summary>
     private int HitChromeButton(int x, int y)
     {
         int btn = TrayChrome.HitButton(_chrome, x, y);
-        if (btn == TrayButton.TopLeft && !_scene.TopLeftVisible) return TrayButton.None;
+        if (btn == TrayButton.TopLeft && (!_scene.TopLeftVisible || string.IsNullOrWhiteSpace(_scene.TopLeftCmd)))
+            return TrayButton.None;
+        if (btn == TrayButton.Title && _external != null && string.IsNullOrWhiteSpace(_externalFrame?.TitleCommandId))
+            return TrayButton.None;
         return btn;
     }
 
@@ -1503,15 +1618,77 @@ internal sealed class WidgetWindow : IDisposable
         return x >= r.X - pad && x <= r.Right + pad && y >= r.Y && y <= r.Bottom;
     }
 
-    private void SetScrollFromTrack(float frac)
+    /// <summary>
+    /// 滚动规则（Core 图形规则）：滚动偏移始终是单元格高度的整数倍，每次滚动固定一个整格，
+    /// 保证视口内单元格完整且与桌面网格对齐。
+    /// </summary>
+    private float SnapScroll(float offset)
     {
         float max = _scene.MaxScroll;
+        if (max <= 0f) return 0f;
+        float step = Math.Max(1, _metrics.CellHeight);
+        float snapped = (float)Math.Round(offset / step, MidpointRounding.AwayFromZero) * step;
+        return Math.Clamp(snapped, 0f, max);
+    }
+
+    private void SetScrollFromTrack(float frac)
+    {
+        var max = _scene.MaxScroll;
         if (max <= 0f) return;
-        float newOffset = Math.Clamp(frac * max, 0f, max);
+        // 拖动滚动条跟手：取消进行中的滚轮动画并立即定位到整格位置
+        StopScrollAnimation();
+        float newOffset = SnapScroll(frac * max);
         if (Math.Abs(newOffset - _scene.ScrollOffset) < 0.5f) return;
         _scene.ScrollOffset = newOffset;
         RequestVisibleIcons();
         RenderNow("scroll");
+    }
+
+    /// <summary>滚动动画入口：目标恒为整格偏移，视觉上从当前位置缓动过去，结束后精确对齐网格。</summary>
+    private void StartScrollTo(float target)
+    {
+        target = SnapScroll(target);
+        float cur = _scene.ScrollOffset;
+        if (Math.Abs(target - cur) < 0.5f)
+        {
+            StopScrollAnimation();
+            _scene.ScrollOffset = target;
+            return;
+        }
+        _scrollFrom = cur;
+        _scrollTarget = target;
+        _scrollStartTick = Stopwatch.GetTimestamp();
+        if (!_scrollAnimating)
+        {
+            _scrollAnimating = true;
+            Win32.SetTimer(_hwnd, (UIntPtr)TIMER_SCROLL, AnimationIntervalMs, IntPtr.Zero);
+        }
+    }
+
+    private void StopScrollAnimation()
+    {
+        if (!_scrollAnimating) return;
+        _scrollAnimating = false;
+        Win32.KillTimer(_hwnd, (UIntPtr)TIMER_SCROLL);
+    }
+
+    private void OnScrollTick()
+    {
+        if (!_scrollAnimating) return;
+        double elapsedMs = (Stopwatch.GetTimestamp() - _scrollStartTick) * 1000.0 / Stopwatch.Frequency;
+        double t = Math.Clamp(elapsedMs / ScrollAnimationMs, 0.0, 1.0);
+        if (t >= 1.0)
+        {
+            _scene.ScrollOffset = _scrollTarget;
+            StopScrollAnimation();
+        }
+        else
+        {
+            double eased = 1.0 - Math.Pow(1.0 - t, 3.0); // ease-out cubic
+            _scene.ScrollOffset = (float)(_scrollFrom + (_scrollTarget - _scrollFrom) * eased);
+        }
+        RequestVisibleIcons();
+        RenderNow("scroll-anim");
     }
 
     private void FinishAnimationNow()
@@ -1650,15 +1827,31 @@ internal sealed class WidgetWindow : IDisposable
         {
             if (_external != null)
             {
-                // 外部组件条目：单击选中，松手未拖动时回传 CommandId（不做文件夹拖放语义）
-                _selectedPath = _scene.Items[index].Path;
+                var extItem = _scene.Items[index];
+                if (extItem.HasTarget)
+                {
+                    // 带合法 target 的条目：复用文件夹选中/拖放管线（拖出 = FileOps 真实移动；双击由 Action 决定）
+                    _selectedPath = extItem.Path;
+                    _scene.SelectedIndex = index;
+                    _pressedIndex = index;
+                    _dragSourcePath = ExternalFileOps ? extItem.Path : "";
+                    _pressMode = PressMode.DragItem;
+                    _dragMoved = false;
+                    Win32.GetCursorPos(out _pressCursor);
+                    Win32.SetCapture(_hwnd);
+                    Log($"select-target: {extItem.Name}");
+                    RenderNow("select");
+                    return;
+                }
+                // 普通展示项：单击选中，松手未拖动时回传 CommandId（拖出排序）
+                _selectedPath = extItem.Path;
                 _scene.SelectedIndex = index;
                 _pressedIndex = index;
                 _pressMode = PressMode.WidgetItem;
                 _dragMoved = false;
                 Win32.GetCursorPos(out _pressCursor);
                 Win32.SetCapture(_hwnd);
-                Log($"widget-select: {_scene.Items[index].Name}");
+                Log($"widget-select: {extItem.Name}");
                 RenderNow("widget-select");
                 return;
             }
@@ -1749,6 +1942,7 @@ internal sealed class WidgetWindow : IDisposable
                     return;
 
                 case PressMode.DragItem:
+                    if (string.IsNullOrEmpty(_dragSourcePath)) return; // 未授予 FileOps 的 target 条目只选中不拖动
                     if (!_dragMoved && (Math.Abs(dx) > Math.Max(4, threshold) || Math.Abs(dy) > Math.Max(4, threshold)))
                     {
                         _dragMoved = true;
@@ -1800,10 +1994,21 @@ internal sealed class WidgetWindow : IDisposable
         bool overPopover = _scene.OpacityPopoverOpen && _chrome.Popover.Contains(x, y);
         int hb = overPopover ? TrayButton.None : HitChromeButton(x, y);
         int hi = overPopover || _canvasMode ? -1 : HitTestItem(x, y);
-        if (hb != _scene.HoverButton || hi != _scene.HoverIndex)
+        bool hoverChanged = hb != _scene.HoverButton || hi != _scene.HoverIndex;
+        bool pointerMoved = _scene.PointerX != x || _scene.PointerY != y;
+        if (hoverChanged)
         {
             _scene.HoverButton = hb;
             _scene.HoverIndex = hi;
+        }
+        _scene.PointerX = x;
+        _scene.PointerY = y;
+        // 仅在悬停项确实带有 tooltip 时跟随鼠标重绘（tooltip 锚定光标），其余移动不重绘
+        bool tipVisible = _scene.PointerX >= 0 && (
+            (hi >= 0 && hi < _scene.Items.Count && !string.IsNullOrEmpty(_scene.Items[hi].Tooltip))
+            || (hb == TrayButton.TopLeft && _scene.TopLeftVisible && !string.IsNullOrEmpty(_scene.TopLeftTooltip)));
+        if (hoverChanged || (pointerMoved && tipVisible))
+        {
             RenderNow("hover");
         }
 
@@ -1990,7 +2195,16 @@ internal sealed class WidgetWindow : IDisposable
             case TrayButton.Title:
                 if (_external != null)
                 {
-                    Log("widget-title: no folder");
+                    string titleCmd = _externalFrame?.TitleCommandId ?? "";
+                    if (!string.IsNullOrWhiteSpace(titleCmd))
+                    {
+                        Log($"widget-title-command: {titleCmd}");
+                        InvokeWidgetCommand(titleCmd);
+                    }
+                    else
+                    {
+                        Log("widget-title: no command");
+                    }
                     break;
                 }
                 Log("open-folder");
@@ -2069,6 +2283,13 @@ internal sealed class WidgetWindow : IDisposable
             int idx = _canvasMode ? -1 : HitTestItem(x, y);
             if (idx >= 0)
             {
+                var item = _scene.Items[idx];
+                if (item.HasTarget && string.Equals(item.Action, "open", StringComparison.OrdinalIgnoreCase) && ExternalShell)
+                {
+                    Log($"open-target: {item.Name}");
+                    ShellOpen(item.Path);
+                    return;
+                }
                 Log($"widget-dblclick: {idx}");
                 InvokeWidgetItem(idx);
             }
@@ -2085,10 +2306,10 @@ internal sealed class WidgetWindow : IDisposable
 
     private void OnRButtonUp(IntPtr lParam)
     {
-        if (_external != null)
+        if (_external != null && !ExternalShell)
         {
-            // 能力门：Shell 原生菜单是文件夹托盘专属，外部组件不弹
-            Log("context-menu-ignored: external widget");
+            // 能力门：Shell 原生菜单需要 Shell 能力位（文档：带 target 的条目/背景由 Core 直接弹）
+            Log("context-menu-ignored: external widget without Shell");
             return;
         }
         var (x, y) = ClientXY(lParam);
@@ -2097,6 +2318,36 @@ internal sealed class WidgetWindow : IDisposable
 
         // 优先使用 Windows Shell 原生右键菜单；失败时回退到内置精简菜单
         bool shown;
+        if (_external != null)
+        {
+            string targetPath = "";
+            bool hasFile = index >= 0 && _scene.Items[index].HasTarget;
+            if (hasFile) targetPath = _scene.Items[index].Path;
+            if (hasFile)
+            {
+                Log($"context-menu-item: {_scene.Items[index].Name}");
+                shown = ShellContextMenu.ShowForItem(_hwnd, targetPath, pt.X, pt.Y)
+                    || ShellContextMenu.ShowForFolderBackground(_hwnd, _folderPath, pt.X, pt.Y);
+            }
+            else if (!string.IsNullOrWhiteSpace(_folderPath) && Directory.Exists(_folderPath))
+            {
+                Log("context-menu-background");
+                shown = ShellContextMenu.ShowForFolderBackground(_hwnd, _folderPath, pt.X, pt.Y)
+                    || ShellContextMenu.ShowForItem(_hwnd, _folderPath, pt.X, pt.Y);
+            }
+            else
+            {
+                shown = false;
+            }
+            if (shown)
+            {
+                RequestVisibleIcons();
+                RenderNow("menu-close");
+                return;
+            }
+            ShowFallbackMenu(index, pt);
+            return;
+        }
         if (index >= 0)
         {
             var itemPath = _scene.Items[index].Path;
@@ -2127,7 +2378,9 @@ internal sealed class WidgetWindow : IDisposable
         var menu = Win32.CreatePopupMenu();
         const int cmdOpenItem = 1, cmdRevealItem = 2, cmdOpenFolder = 10, cmdRefresh = 11, cmdExit = 12;
 
-        if (index >= 0)
+        bool hasFile = index >= 0 && index < _scene.Items.Count
+            && (_external == null || _scene.Items[index].HasTarget);
+        if (hasFile)
         {
             Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)cmdOpenItem, "打开");
             Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)cmdRevealItem, "在资源管理器中显示");
@@ -2145,14 +2398,14 @@ internal sealed class WidgetWindow : IDisposable
 
         switch (cmd)
         {
-            case cmdOpenItem when index >= 0:
+            case cmdOpenItem when hasFile:
                 ShellOpen(_scene.Items[index].Path);
                 break;
-            case cmdRevealItem when index >= 0:
-                Win32.ShellExecuteW(_hwnd, "open", "explorer.exe", $"/select,\"{_scene.Items[index].Path}\"", null, Win32.SW_SHOWNORMAL);
+            case cmdRevealItem when hasFile:
+                Win32.ShellExecuteW(IntPtr.Zero, "open", "explorer.exe", $"/select,\"{_scene.Items[index].Path}\"", null, Win32.SW_SHOWNORMAL);
                 break;
             case cmdOpenFolder:
-                OpenFolder();
+                if (!string.IsNullOrWhiteSpace(_folderPath)) OpenFolder();
                 break;
             case cmdRefresh:
                 RefreshNow();
@@ -2168,12 +2421,18 @@ internal sealed class WidgetWindow : IDisposable
         long wp = wParam.ToInt64();
         int delta = (short)((wp >> 16) & 0xFFFF);
         if (delta == 0 || _scene.MaxScroll <= 0f) return;
-        float step = _metrics.CellHeight * 0.75f;
-        float newOffset = Math.Clamp(_scene.ScrollOffset - delta / 120f * step, 0f, _scene.MaxScroll);
-        if (Math.Abs(newOffset - _scene.ScrollOffset) < 0.01f) return;
-        _scene.ScrollOffset = newOffset;
-        RequestVisibleIcons();
-        RenderNow("wheel");
+        // 固定每次滚动一个单元格（整格）：从当前滚动目标继续累加，视觉上平滑滚动过去
+        float step = Math.Max(1, _metrics.CellHeight);
+        float basePos = _scrollAnimating ? _scrollTarget : _scene.ScrollOffset;
+        float target = SnapScroll(basePos + (delta > 0 ? -step : step));
+        if (Math.Abs(target - basePos) < 0.5f) return;
+        // 滚动后原悬停条目位置已变：清空条目悬停，避免 tooltip/高亮停留在旧条目上（下次鼠标移动重新命中）
+        if (_scene.HoverIndex >= 0)
+        {
+            _scene.HoverIndex = -1;
+            RenderNow("scroll-clear-hover");
+        }
+        StartScrollTo(target);
     }
 
     private void OnDpiChanged(IntPtr wParam, IntPtr lParam)

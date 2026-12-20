@@ -42,15 +42,15 @@ internal static class TrayChrome
         float s = Math.Max(0.5f, scale);
         float btn = 32f * s;
 
-        // 右上角关闭按钮
+        // 右上角关闭按钮：右边缘与底部「透明度」按钮严格对齐（同一右内边距）
         float topPad = Math.Max(2f * s, (extY - btn) / 2f);
-        float closeX = w - 7f * s - btn;
+        float closeX = w - 4f * s - btn;
         var closeRect = new RectangleF(closeX, topPad, btn, btn);
 
-        // 左上角槽位按钮（widget 通过 frame.Slots 声明；与关闭按钮镜像对齐）
-        var topLeftRect = new RectangleF(7f * s, topPad, btn, btn);
+        // 左上角槽位按钮（widget 通过 frame.Slots 声明；左边缘与底部「更改路径/设置」按钮严格对齐）
+        var topLeftRect = new RectangleF(4f * s, topPad, btn, btn);
 
-        // 底部工具带：左下更改路径、右下透明度
+        // 底部工具带：左下更改路径、右下透明度；上下工具带使用相同的内边距与按钮尺寸
         float bottomPad = Math.Max(2f * s, (extY - btn) / 2f);
         float bottomY = h - bottomPad - btn;
         var pathRect = new RectangleF(4f * s, bottomY, btn, btn);

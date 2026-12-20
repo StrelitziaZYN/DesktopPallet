@@ -1,11 +1,39 @@
-// DesktopPallet v3 示例组件：系统资源监视器（display-list）
+// DesktopPallet V2.0 示例组件：系统资源监视器（display-list）
 // 约定：IIFE 返回 { init, onTick, onCommand }；dp 为宿主注入的只读能力快照。
+// V1.3：顺序与显隐通过 dp.store 持久化到实例配置（config\widgets\sample.system-resource\<实例id>.json），
+// 重启后由 init 恢复；新增监控项按默认顺序合并。
 (function () {
-  // 顺序状态与显示开关在 widget 闭包内维护（Core 只透传命令，不碰数据）。
-  var order = null;           // 首次拿到快照后初始化（含动态磁盘项）
+  // 顺序状态与显示开关在 widget 闭包内维护，变更时写入 dp.store（Core 原子落盘）。
+  var order = null;           // 首次拿到快照后初始化（含动态磁盘项）；可从 dp.store 恢复
   var enabled = {};           // id -> false 表示隐藏；未设置视为显示
   var inSettings = false;
   var lastToggle = { key: "", t: 0 }; // 双击检测（设置页内切换显示/隐藏）
+
+  function loadState() {
+    if (typeof dp === "undefined" || !dp.store) return;
+    var o = dp.store.get("order");
+    if (Object.prototype.toString.call(o) === "[object Array]") {
+      var arr = [];
+      for (var i = 0; i < o.length; i++) {
+        if (typeof o[i] === "string" && arr.indexOf(o[i]) < 0) arr.push(o[i]);
+      }
+      if (arr.length > 0) order = arr;
+    }
+    var e = dp.store.get("enabled");
+    if (e && typeof e === "object" && Object.prototype.toString.call(e) !== "[object Array]") {
+      var clean = {};
+      for (var k in e) {
+        if (Object.prototype.hasOwnProperty.call(e, k) && typeof e[k] === "boolean") clean[k] = e[k];
+      }
+      enabled = clean;
+    }
+  }
+
+  function saveState() {
+    if (typeof dp === "undefined" || !dp.store) return;
+    if (order) dp.store.set("order", order);
+    dp.store.set("enabled", enabled);
+  }
 
   function isEnabled(id) {
     return enabled[id] !== false;
@@ -117,24 +145,28 @@
     return arr;
   }
 
+  function defaultOrder(m) {
+    var arr = ["cpu", "mem", "gpu"];
+    for (var i = 0; i < m.disks.length; i++) arr.push("disk:" + m.disks[i].mount);
+    arr.push("net", "volume", "battery", "uptime");
+    return arr;
+  }
+
   function ensureOrder(m) {
+    var defaults = defaultOrder(m);
     if (!order) {
-      order = ["cpu", "mem", "gpu"];
-      for (var i = 0; i < m.disks.length; i++) order.push("disk:" + m.disks[i].mount);
-      order.push("net", "volume", "battery", "uptime");
+      order = defaults.slice();
     } else {
-      for (var j = 0; j < m.disks.length; j++) {
-        var id = "disk:" + m.disks[j].mount;
-        if (order.indexOf(id) < 0) {
-          // 新磁盘插在现有磁盘项之后，避免打乱其他项顺序
-          var at = -1;
-          for (var k = 0; k < order.length; k++) {
-            if (order[k].indexOf("disk:") === 0) at = k;
-          }
-          if (at >= 0) order.splice(at + 1, 0, id);
-          else order.push(id);
-        }
+      // 保留已保存的相对顺序（丢弃已不存在的项，如已移除的磁盘），新出现的项按默认位置追加
+      var saved = order;
+      var merged = [];
+      for (var i = 0; i < saved.length; i++) {
+        if (defaults.indexOf(saved[i]) >= 0 && merged.indexOf(saved[i]) < 0) merged.push(saved[i]);
       }
+      for (var j = 0; j < defaults.length; j++) {
+        if (merged.indexOf(defaults[j]) < 0) merged.push(defaults[j]);
+      }
+      order = merged;
     }
     return order;
   }
@@ -201,8 +233,9 @@
   }
 
   return {
-    init: function (ctx) {
-      // 可在此读取 ctx.config 恢复自定义顺序与开关；当前用默认值
+    init: function (env) {
+      // 读取上次保存的顺序与显隐（重启/开机后恢复）；无存储能力时保持默认值
+      loadState();
     },
 
     onTick: function () {
@@ -220,6 +253,7 @@
         if (order && !isNaN(from) && !isNaN(to) && from >= 0 && to >= 0 && from < order.length && to < order.length && from !== to) {
           var moved = order.splice(from, 1)[0];
           order.splice(to, 0, moved);
+          saveState();
         }
         return inSettings ? settingsFrame() : normalFrame("顺序已更新");
       }
@@ -245,6 +279,7 @@
           enabled[key] = enabled[key] === false ? true : false;
           lastToggle.key = "";
           lastToggle.t = 0;
+          saveState();
           return settingsFrame();
         }
         lastToggle.key = key;

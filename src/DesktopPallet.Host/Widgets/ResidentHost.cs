@@ -11,7 +11,7 @@ namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
 /// 常驻宿主：配置驱动的托盘集合 + 单托盘（任务栏）图标 + 配置热同步。
-/// 任务栏菜单仅四项：创建托盘（弹出 Run 风格对话框）、开机启动、主题（深色/浅色/跟随系统）、退出；
+/// 任务栏菜单：组件管理（各组件可开关/增加托盘，右侧实例管理）、开机启动、主题（深色/浅色/跟随系统）、退出；
 /// 托盘内设置（路径/透明度/尺寸/关闭/拖放）全部由托盘自身外延工具区与直接操作承担。
 /// </summary>
 internal sealed class ResidentHost : IDisposable
@@ -38,7 +38,6 @@ internal sealed class ResidentHost : IDisposable
         try
         {
             _tray = new TrayIcon("Desktop Pallet");
-            _tray.CreateTrayRequested += ShowCreateDialog;
             _tray.WidgetManagerRequested += ShowWidgetManager;
             _tray.BootToggleRequested += OnBootToggleRequested;
             _tray.ThemeRequested += OnThemeRequested;
@@ -50,9 +49,48 @@ internal sealed class ResidentHost : IDisposable
             WriteLog("tray-init: " + ex.Message);
         }
 
+        MigrateFolderTraysToWidget();
         StartConfigWatcher();
         StartMetricsPoll();
         Reload();
+    }
+
+    /// <summary>
+    /// 旧内置文件夹托盘（kind=folder）一次性自动迁移为 dp.folder-tray 组件实例：
+    /// 仅当组件包已加载且完整授予 File/Shell/FileOps 能力时迁移；包缺失时保持内置实现运行。
+    /// </summary>
+    private void MigrateFolderTraysToWidget()
+    {
+        try
+        {
+            if (_registry == null || !_registry.HasPackage("dp.folder-tray") || !_registry.TryGet("dp.folder-tray", out var comp))
+                return;
+            var caps = comp.Descriptor.Capabilities;
+            var needed = WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps;
+            if ((caps & needed) != needed)
+            {
+                WriteLog($"migrate-skip: folder-tray caps incomplete ({caps})");
+                return;
+            }
+            var cfg = _store.Load();
+            int migrated = 0;
+            foreach (var w in cfg.Widgets)
+            {
+                if (!w.IsFolder || string.IsNullOrWhiteSpace(w.FolderPath)) continue;
+                w.Kind = "folder-tray";
+                w.WidgetId = "dp.folder-tray";
+                migrated++;
+            }
+            if (migrated > 0)
+            {
+                _store.Save(cfg);
+                WriteLog($"migrate folder -> dp.folder-tray: {migrated} instance(s)");
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("migrate-folder-fail: " + ex.Message);
+        }
     }
 
     /// <summary>轮询桌面实时视图度量签名（图标尺寸/间距/视图标志），桌面图标大小变化（右键视图或 Ctrl+滚轮）时自动重建/重排托盘。</summary>
@@ -100,19 +138,7 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    private void ShowCreateDialog()
-    {
-        try
-        {
-            DialogWindow.Open(DialogMode.CreateTray, null, quitOnDestroy: false, onSaved: OnDialogSaved);
-        }
-        catch (Exception ex)
-        {
-            WriteLog("create-dialog-fail: " + ex.Message);
-        }
-    }
-
-    /// <summary>任务栏菜单「组件管理…」：列出已检测到的组件，双击启用/关闭。</summary>
+    /// <summary>任务栏菜单「组件管理…」：列出已检测到的组件，支持开关、增加托盘与实例管理。</summary>
     private void ShowWidgetManager()
     {
         try
@@ -128,9 +154,190 @@ internal sealed class ResidentHost : IDisposable
     private WidgetManagerContext BuildManagerContext() => new()
     {
         LoadItems = LoadManagerItems,
+        LoadInstances = LoadManagerInstances,
         Toggle = ToggleManagerItem,
+        AddInstance = AddManagerInstance,
+        CloseInstance = CloseManagerInstance,
+        StartInstance = StartManagerInstance,
+        RuntimeSummary = GetRuntimeSummary,
         RejectedCount = () => _registry?.LoadErrors.Count ?? 0,
     };
+
+    /// <summary>组件管理右侧实例列表：列出该组件的全部配置实例（含已关闭）及其运行状态与占用资源。</summary>
+    private IReadOnlyList<WidgetManagerInstance> LoadManagerInstances(string widgetId)
+    {
+        var result = new List<WidgetManagerInstance>();
+        try
+        {
+            var cfg = _store.Load();
+            foreach (var w in cfg.Widgets)
+            {
+                if (w.IsFolder || !string.Equals(w.WidgetId, widgetId, StringComparison.OrdinalIgnoreCase)) continue;
+                bool running = w.Visible && _windows.TryGetValue(w.Id, out var win);
+                long memBytes = 0;
+                if (running && _windows.TryGetValue(w.Id, out var rw) && rw.External != null)
+                {
+                    try { memBytes = rw.External.MemoryBytes; } catch { }
+                }
+                string name = !string.IsNullOrWhiteSpace(w.DisplayName)
+                    ? w.DisplayName
+                    : (!string.IsNullOrWhiteSpace(w.FolderPath) ? Path.GetFileName(w.FolderPath.TrimEnd('\\', '/')) : "实例");
+                if (string.IsNullOrWhiteSpace(name)) name = "实例";
+                string detail = !string.IsNullOrWhiteSpace(w.FolderPath)
+                    ? w.FolderPath
+                    : "实例 " + (w.Id.Length > 8 ? w.Id[..8] : w.Id);
+                string resource = running
+                    ? $"内存 {FormatBytes(memBytes)} · {w.Columns}×{w.Rows} · 脚本 runtime"
+                    : $"{w.Columns}×{w.Rows} · 配置保留（可重新启动）";
+                result.Add(new WidgetManagerInstance
+                {
+                    Id = w.Id,
+                    Name = name,
+                    Detail = detail,
+                    Resource = resource,
+                    Running = running,
+                });
+            }
+        }
+        catch (Exception ex)
+        {
+            WriteLog("manager-instances: " + ex.Message);
+        }
+        return result;
+    }
+
+    /// <summary>为组件新增一个实例并立即启动（每次调用生成新的实例 id，独立 runtime 与配置文件）。</summary>
+    private bool AddManagerInstance(WidgetManagerItem item, string? folderPath)
+    {
+        try
+        {
+            var cfg = _store.Load();
+            bool needsFolder = string.Equals(item.Kind, "folder-tray", StringComparison.OrdinalIgnoreCase);
+            if (needsFolder)
+            {
+                if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
+                {
+                    WriteLog($"widget-add-instance {item.Id}: folder required/missing");
+                    return false;
+                }
+                var dup = cfg.Widgets.FirstOrDefault(w =>
+                    !w.IsFolder
+                    && string.Equals(w.WidgetId, item.Id, StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(w.FolderPath, folderPath, StringComparison.OrdinalIgnoreCase));
+                if (dup != null)
+                {
+                    if (!dup.Visible)
+                    {
+                        dup.Visible = true;
+                        _store.Save(cfg);
+                        Reload();
+                    }
+                    WriteLog($"widget-add-instance {item.Id}: existing {dup.Id} reused");
+                    return true;
+                }
+            }
+            var entry = new WidgetConfig
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                Kind = item.Kind,
+                WidgetId = item.Id,
+                FolderPath = needsFolder ? folderPath! : "",
+                DisplayName = needsFolder
+                    ? FolderNameOf(folderPath!)
+                    : item.Name,
+                Columns = item.Columns,
+                Rows = item.Rows,
+                Visible = true,
+                BackgroundOpacity = WidgetLimits.DefaultBackgroundOpacity,
+            };
+            if (string.IsNullOrWhiteSpace(entry.DisplayName)) entry.DisplayName = item.Name;
+            var (x, y) = FindFreeSlot(cfg, entry.Columns, entry.Rows);
+            entry.X = x;
+            entry.Y = y;
+            cfg.Widgets.Add(entry);
+            _store.Save(cfg);
+            WriteLog($"widget-add-instance {item.Id} -> {entry.Id} pos={x},{y} {entry.Columns}x{entry.Rows}");
+            Reload();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("widget-add-instance-fail: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>快速关闭实例：置 Visible=false 并移除窗口/实例 runtime（配置与实例存储文件保留，可再启动）。</summary>
+    private bool CloseManagerInstance(string instanceId)
+    {
+        try
+        {
+            var cfg = _store.Load();
+            var w = cfg.Widgets.FirstOrDefault(x => string.Equals(x.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+            if (w == null) return false;
+            if (!w.Visible) return true;
+            w.Visible = false;
+            _store.Save(cfg);
+            WriteLog($"widget-instance-close {instanceId}");
+            Reload();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("widget-instance-close-fail: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>重新启动已关闭的实例（Visible=true 并按配置原位置重建窗口）。</summary>
+    private bool StartManagerInstance(string instanceId)
+    {
+        try
+        {
+            var cfg = _store.Load();
+            var w = cfg.Widgets.FirstOrDefault(x => string.Equals(x.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+            if (w == null) return false;
+            if (w.Visible && _windows.ContainsKey(instanceId)) return true;
+            w.Visible = true;
+            _store.Save(cfg);
+            WriteLog($"widget-instance-start {instanceId}");
+            Reload();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("widget-instance-start-fail: " + ex.Message);
+            return false;
+        }
+    }
+
+    private static string GetRuntimeSummary()
+    {
+        try
+        {
+            long ws = ScriptHostClient.Shared?.ProcessWorkingSetBytes ?? 0;
+            if (ws <= 0) return "";
+            return $"脚本宿主占用 {FormatBytes(ws)}";
+        }
+        catch
+        {
+            return "";
+        }
+    }
+
+    private static string FormatBytes(long bytes)
+    {
+        if (bytes <= 0) return "0 KB";
+        double kb = bytes / 1024.0;
+        return kb >= 1024.0 ? $"{kb / 1024.0:0.0} MB" : $"{kb:0.0} KB";
+    }
+
+    private static string FolderNameOf(string path)
+    {
+        string trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string name = Path.GetFileName(trimmed);
+        return string.IsNullOrWhiteSpace(name) ? path : name;
+    }
 
     /// <summary>列表数据来自注册表（已加载组件），启用状态对照 config 中同 WidgetId 的非 folder 条目。</summary>
     private IReadOnlyList<WidgetManagerItem> LoadManagerItems()
@@ -141,7 +348,10 @@ internal sealed class ResidentHost : IDisposable
         foreach (var kv in _registry.Components)
         {
             var d = kv.Value.Descriptor;
-            var entry = cfg.Widgets.FirstOrDefault(w => !w.IsFolder && string.Equals(w.WidgetId, kv.Key, StringComparison.OrdinalIgnoreCase));
+            var entries = cfg.Widgets
+                .Where(w => !w.IsFolder && string.Equals(w.WidgetId, kv.Key, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var entry = entries.FirstOrDefault(w => w.Visible) ?? entries.FirstOrDefault();
             items.Add(new WidgetManagerItem
             {
                 Id = kv.Key,
@@ -149,11 +359,11 @@ internal sealed class ResidentHost : IDisposable
                 Kind = d.Kind,
                 Version = kv.Value.Version,
                 IsolationTier = kv.Value.IsolationTier,
-                Publisher = kv.Value.Publisher,
-                Fingerprint = kv.Value.Fingerprint,
-                Enabled = entry?.Visible ?? false,
+                Enabled = entries.Any(w => w.Visible),
                 Columns = entry?.Columns ?? (d.Columns > 0 ? d.Columns : WidgetLimits.DefaultColumns),
                 Rows = entry?.Rows ?? (d.Rows > 0 ? d.Rows : WidgetLimits.DefaultRows),
+                InstanceCount = entries.Count,
+                RunningCount = entries.Count(w => w.Visible && _windows.ContainsKey(w.Id)),
             });
         }
         return items
@@ -172,23 +382,31 @@ internal sealed class ResidentHost : IDisposable
         try
         {
             var cfg = _store.Load();
-            var entry = cfg.Widgets.FirstOrDefault(w => !w.IsFolder && string.Equals(w.WidgetId, item.Id, StringComparison.OrdinalIgnoreCase));
-            if (entry != null && entry.Visible)
+            var entries = cfg.Widgets
+                .Where(w => !w.IsFolder && string.Equals(w.WidgetId, item.Id, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (entries.Any(w => w.Visible))
             {
-                entry.Visible = false;
+                foreach (var e in entries) e.Visible = false;
                 _store.Save(cfg);
-                WriteLog($"widget-disable {item.Id}");
+                WriteLog($"widget-disable {item.Id} ({entries.Count})");
                 Reload();
                 return false;
             }
 
-            if (entry != null)
+            if (entries.Count > 0)
             {
-                entry.Visible = true;
+                foreach (var e in entries) e.Visible = true;
+            }
+            else if (string.Equals(item.Kind, "folder-tray", StringComparison.OrdinalIgnoreCase))
+            {
+                // 文件夹托盘实例必须绑定文件夹：通过托盘菜单「创建托盘」创建，组件管理器不凭空建空实例
+                WriteLog("widget-enable-skip folder-tray: create via tray menu");
+                return false;
             }
             else
             {
-                entry = new WidgetConfig
+                var entry = new WidgetConfig
                 {
                     Kind = item.Kind,
                     WidgetId = item.Id,
@@ -204,7 +422,7 @@ internal sealed class ResidentHost : IDisposable
                 cfg.Widgets.Add(entry);
             }
             _store.Save(cfg);
-            WriteLog($"widget-enable {item.Id} -> {entry.Columns}x{entry.Rows} pos={entry.X},{entry.Y}");
+            WriteLog($"widget-enable {item.Id} ({entries.Count})");
             Reload();
             return true;
         }
@@ -275,8 +493,8 @@ internal sealed class ResidentHost : IDisposable
     {
         try
         {
-            Directory.CreateDirectory(ConfigPaths.RootDirectory);
-            _configWatcher = new FileSystemWatcher(ConfigPaths.RootDirectory, "config.json")
+            Directory.CreateDirectory(ConfigPaths.ConfigDirectory);
+            _configWatcher = new FileSystemWatcher(ConfigPaths.ConfigDirectory, "config.json")
             {
                 NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime,
                 IncludeSubdirectories = false,
@@ -321,10 +539,16 @@ internal sealed class ResidentHost : IDisposable
                 }
                 else
                 {
-                    // 外部组件托盘：按 Kind/WidgetId 从已加载组件注册表解析（不存在则跳过，不崩溃）
+                    // 外部组件托盘：按 Kind/WidgetId 从已加载组件注册表解析（不存在则跳过，不崩溃）；
+                    // 文件夹类组件（folder-tray）要求作用域目录存在，缺失时跳过并记日志
                     if (_registry == null || string.IsNullOrWhiteSpace(w.WidgetId) || !_registry.TryGet(w.WidgetId, out _))
                     {
                         WriteLog($"skip {w.Id}: external widget not found kind={w.Kind} id={w.WidgetId}");
+                        continue;
+                    }
+                    if (!string.IsNullOrWhiteSpace(w.FolderPath) && !Directory.Exists(w.FolderPath))
+                    {
+                        WriteLog($"skip {w.Id}: folder missing {w.FolderPath}");
                         continue;
                     }
                     wanted.Add(w);
@@ -344,7 +568,7 @@ internal sealed class ResidentHost : IDisposable
                     var em = existing.Metrics;
                     bool structural = w.IsFolder
                         ? !existing.Matches(w.FolderPath, w.Columns, w.Rows)
-                        : !existing.MatchesExternal(w.Kind, w.WidgetId, w.Columns, w.Rows);
+                        : !existing.MatchesExternal(w.Kind, w.WidgetId, w.FolderPath, w.Columns, w.Rows);
                     bool metricsChanged = em.SnapToGrid != metrics.SnapToGrid
                         || em.IconSize != metrics.IconSize
                         || em.CellWidth != metrics.CellWidth
@@ -384,7 +608,14 @@ internal sealed class ResidentHost : IDisposable
             IWidgetComponent? external = null;
             if (!cfg.IsFolder)
             {
-                if (_registry == null || !_registry.TryGet(cfg.WidgetId, out external))
+                if (_registry == null)
+                {
+                    WriteLog($"create-fail {cfg.Id}: widget registry missing kind={cfg.Kind}");
+                    return;
+                }
+                // 每实例独立组件：独立 Host runtime、独立作用域与存储文件
+                external = _registry.CreateInstance(cfg, WriteLog, OnWidgetEffect);
+                if (external == null)
                 {
                     WriteLog($"create-fail {cfg.Id}: widget missing id={cfg.WidgetId}");
                     return;
@@ -439,12 +670,12 @@ internal sealed class ResidentHost : IDisposable
             WriteLog($"remove-fail {id}: {ex.Message}");
         }
         WriteLog("remove " + id);
-        // 无其它窗口再使用同一组件时回收沙箱工作进程（懒启动：下次取帧/绘制自动重启）
-        if (external != null && !_windows.Values.Any(w => ReferenceEquals(w.External, external)))
+        // 每实例独立组件：窗口回收时卸载并释放该实例的 runtime（不影响同包其它实例）
+        if (external != null)
         {
             try
             {
-                external.StopWorker();
+                external.Dispose();
                 WriteLog($"stop-worker {external.Descriptor.Id}");
             }
             catch (Exception ex)
@@ -452,6 +683,26 @@ internal sealed class ResidentHost : IDisposable
                 WriteLog($"stop-worker-fail {external.Descriptor.Id}: {ex.Message}");
             }
         }
+    }
+
+    /// <summary>脚本效果（dp.shell）：当前仅 pickFolder 需要宿主 UI 弹窗；open/openFolder 已由组件校验后执行。</summary>
+    private void OnWidgetEffect(WidgetEffect effect)
+    {
+        if (string.Equals(effect.Type, "pickFolder", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                DialogWindow.Open(DialogMode.ChangePath,
+                    string.IsNullOrEmpty(effect.InstanceId) ? null : effect.InstanceId,
+                    quitOnDestroy: false, onSaved: OnDialogSaved);
+            }
+            catch (Exception ex)
+            {
+                WriteLog("pick-folder-dialog-fail: " + ex.Message);
+            }
+            return;
+        }
+        WriteLog($"widget-effect-unhandled: {effect.Type}");
     }
 
     private void OnPositionCommitted(string id, int x, int y)
@@ -598,7 +849,7 @@ internal sealed class ResidentHost : IDisposable
         try
         {
             Directory.CreateDirectory(ConfigPaths.RootDirectory);
-            File.AppendAllText(Path.Combine(ConfigPaths.RootDirectory, "host.log"),
+            File.AppendAllText(ConfigPaths.HostLogFile,
                 $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}{Environment.NewLine}");
         }
         catch

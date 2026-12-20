@@ -3,10 +3,14 @@ using System.Runtime.InteropServices;
 namespace DesktopPallet.Core.Widgets;
 
 /// <summary>
-/// 一个 widget 的 QuickJS 执行环境。脚本约定为 IIFE 返回导出对象：
-///   (function(){ return { init(ctx), onTick(ctx) -> frame, onCommand(id, ctx) -> frame? }; })()
-/// ctx 是宿主注入的只读上下文（dp.sys / dp.theme / dp.metrics 等能力数据），
-/// 脚本无法直接访问系统；tick 时由宿主把最新快照注入 globalThis.dp。
+/// 一个 widget 实例的 QuickJS 执行环境。脚本约定为 IIFE 返回导出对象：
+///   (function(){ return { init(env), onTick() -> frame, onCommand(id) -> frame? }; })()
+/// ctx 是宿主注入的只读上下文（dp.caps / dp.sys / dp.theme / dp.metrics / dp.storeData / dp.fsData 等），
+/// 脚本无法直接访问系统；tick/command 时由宿主把最新快照注入 globalThis.dp。
+///
+/// 持久化与效果：脚本侧 dp.store 维护内存快照并记录变更补丁，dp.shell 记录动作意图；
+/// 每次调用结束后由 Collect() 一次性取出（补丁 + 动作），随 IPC 回复交回 Core 校验落盘/执行，
+/// 不做脚本→Core 的反向 IPC（单管道串行会死锁）。
 /// </summary>
 public sealed class ScriptRuntime : IDisposable
 {
@@ -20,8 +24,6 @@ public sealed class ScriptRuntime : IDisposable
     private readonly JsValue _init;
     private readonly int _budgetMs;
     private bool _disposed;
-    private JsValue _dpRef;      // 当前注入的 dp 对象引用（每次更新前释放旧值）
-    private bool _hasDpRef;
 
     // Host 单线程串行处理请求，中断回调用静态 deadline 即可（AOT 下避免 GCHandle 转型）。
     private static long _currentDeadline = long.MaxValue;
@@ -29,6 +31,73 @@ public sealed class ScriptRuntime : IDisposable
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
     private static int OnInterrupt(IntPtr opaque)
         => Environment.TickCount64 >= _currentDeadline ? 1 : 0;
+
+    /// <summary>dp 桥接：每次注入上下文后重新包装 dp.store / dp.fs / dp.shell / dp.perf，并定义收集函数。</summary>
+    private const string BridgeBootstrap = """
+        (function(){
+          var S = globalThis.__dpState || (globalThis.__dpState = { store: {}, pending: {}, effects: [] });
+          function clone(v){ return JSON.parse(JSON.stringify(v)); }
+          if (typeof dp === 'undefined' || !dp) return;
+          var caps = dp.caps || {};
+          if (caps.storage) {
+            S.store = {};
+            if (dp.storeData) {
+              for (var k in dp.storeData) {
+                if (Object.prototype.hasOwnProperty.call(dp.storeData, k) && k !== 'schemaVersion') S.store[k] = clone(dp.storeData[k]);
+            }
+          }
+          dp.store = {
+            get: function(key){
+              key = String(key);
+              return Object.prototype.hasOwnProperty.call(S.store, key) ? clone(S.store[key]) : undefined;
+            },
+            set: function(key, value){
+              key = String(key);
+              if (key === 'schemaVersion') return;
+              var json = JSON.stringify(value);
+              if (json === undefined) return;
+              var v = JSON.parse(json);
+              S.store[key] = v;
+              S.pending[key] = v;
+            },
+            remove: function(key){
+              key = String(key);
+              if (key === 'schemaVersion') return;
+              delete S.store[key];
+              S.pending[key] = null;
+            },
+            keys: function(){
+              var r = [];
+              for (var k in S.store) if (Object.prototype.hasOwnProperty.call(S.store, k)) r.push(k);
+              return r;
+            }
+          };
+        }
+        if (caps.perf && dp.perfData) {
+          var pd = dp.perfData;
+          dp.perf = { snapshot: function(){ return pd; } };
+        }
+        if (caps.file) {
+          dp.fs = {
+            list: function(){
+              return clone(dp.fsData || { rootName: '', entries: [], truncated: false });
+            }
+          };
+        }
+        if (caps.shell) {
+          dp.shell = {
+            open: function(ref){ S.effects.push({ type: 'open', ref: String(ref == null ? '' : ref) }); },
+            openFolder: function(){ S.effects.push({ type: 'openFolder' }); },
+            pickFolder: function(){ S.effects.push({ type: 'pickFolder' }); }
+          };
+        }
+        globalThis.__dpCollect = function(){
+          var p = S.pending; S.pending = {};
+          var e = S.effects; S.effects = [];
+          return JSON.stringify({ patch: p, effects: e });
+        };
+        })()
+        """;
 
     public ScriptRuntime(string script, string contextJson, int memoryLimitBytes, int budgetMs)
     {
@@ -91,21 +160,14 @@ public sealed class ScriptRuntime : IDisposable
         }
         finally { QuickJs.Free(json); QuickJs.Free(file); }
 
-        // Performance 能力：Core 已把节流后的系统快照放入 dp.perfData，
-        // 这里包一层 dp.perf.snapshot() 函数，脚本以"主动调用"形态读取，
-        // 不做脚本→Core 的反向 IPC（单管道串行会死锁）。
-        InstallPerfBridge();
+        InstallBridges();
     }
 
-    private void InstallPerfBridge()
+    private void InstallBridges()
     {
-        const string bootstrap =
-            "(function(){if(typeof dp!=='undefined'&&dp&&dp.perfData){" +
-            "var d=dp.perfData;dp.perf={snapshot:function(){return d;}};" +
-            "}})()";
-        var result = Eval(bootstrap, "<dp-perf-bridge>");
+        var result = Eval(BridgeBootstrap, "<dp-bridge>");
         if (QuickJs.IsException(result))
-            throw new InvalidOperationException("perf bridge error: " + QuickJs.ConsumeException(_ctx));
+            throw new InvalidOperationException("dp bridge error: " + QuickJs.ConsumeException(_ctx));
         QuickJs.FreeValue(_ctx, result);
     }
 
@@ -120,10 +182,25 @@ public sealed class ScriptRuntime : IDisposable
 
     public void UpdateContext(string contextJson) => InjectContext(contextJson);
 
-    public string? Init()
+    /// <summary>调用脚本 init(env)；envJson 为实例环境 JSON（{} 表示空环境）。</summary>
+    public string? Init(string? envJson = null)
     {
         if (!IsFunction(_init)) return null;
-        return CallExport(_init, Array.Empty<string>());
+        if (string.IsNullOrWhiteSpace(envJson)) envJson = "{}";
+        var json = QuickJs.AllocUtf8(envJson, out nuint len);
+        var file = QuickJs.AllocUtf8("<dp-env>", out _);
+        JsValue envValue;
+        try
+        {
+            envValue = QuickJs.ParseJson(_ctx, json, len, file);
+            if (QuickJs.IsException(envValue))
+            {
+                QuickJs.ConsumeException(_ctx);
+                envValue = QuickJs.NewInt32(0);
+            }
+        }
+        finally { QuickJs.Free(json); QuickJs.Free(file); }
+        return CallExportValues(_init, new[] { envValue });
     }
 
     public string Tick()
@@ -136,6 +213,27 @@ public sealed class ScriptRuntime : IDisposable
     {
         if (!IsFunction(_onCommand)) return null;
         return CallExport(_onCommand, new[] { id });
+    }
+
+    /// <summary>取出本次调用产生的存储补丁与效果队列，并清空队列。</summary>
+    public string Collect()
+    {
+        const string fallback = "{\"patch\":{},\"effects\":[]}";
+        var result = Eval("(globalThis.__dpCollect ? globalThis.__dpCollect() : '{\"patch\":{},\"effects\":[]}')", "<dp-collect>");
+        if (QuickJs.IsException(result))
+        {
+            QuickJs.ConsumeException(_ctx);
+            return fallback;
+        }
+        try
+        {
+            string s = QuickJs.ReadString(_ctx, result);
+            return string.IsNullOrEmpty(s) ? fallback : s;
+        }
+        finally
+        {
+            QuickJs.FreeValue(_ctx, result);
+        }
     }
 
     private string? CallExport(JsValue fn, string[] args)
@@ -155,18 +253,7 @@ public sealed class ScriptRuntime : IDisposable
         }
         try
         {
-            var result = QuickJs.Call(_ctx, fn, QuickJs.Undefined(), args.Length, argv);
-            if (QuickJs.IsException(result))
-                throw new InvalidOperationException("script call error: " + QuickJs.ConsumeException(_ctx));
-            try
-            {
-                var json = QuickJs.JsonStringify(_ctx, result, QuickJs.Undefined(), QuickJs.Undefined());
-                if (QuickJs.IsException(json))
-                    throw new InvalidOperationException("json stringify error: " + QuickJs.ConsumeException(_ctx));
-                try { return QuickJs.ReadString(_ctx, json); }
-                finally { QuickJs.FreeValue(_ctx, json); }
-            }
-            finally { QuickJs.FreeValue(_ctx, result); }
+            return CallAndStringify(fn, args.Length, argv);
         }
         finally
         {
@@ -174,6 +261,40 @@ public sealed class ScriptRuntime : IDisposable
             if (argv != IntPtr.Zero) Marshal.FreeHGlobal(argv);
             _currentDeadline = long.MaxValue;
         }
+    }
+
+    private string? CallExportValues(JsValue fn, JsValue[] args)
+    {
+        _currentDeadline = Environment.TickCount64 + _budgetMs;
+        int size = Marshal.SizeOf<JsValue>();
+        var argv = Marshal.AllocHGlobal(Math.Max(1, args.Length) * size);
+        try
+        {
+            for (int i = 0; i < args.Length; i++)
+                Marshal.StructureToPtr(args[i], IntPtr.Add(argv, i * size), false);
+            return CallAndStringify(fn, args.Length, argv);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(argv);
+            _currentDeadline = long.MaxValue;
+        }
+    }
+
+    private string? CallAndStringify(JsValue fn, int argc, IntPtr argv)
+    {
+        var result = QuickJs.Call(_ctx, fn, QuickJs.Undefined(), argc, argv);
+        if (QuickJs.IsException(result))
+            throw new InvalidOperationException("script call error: " + QuickJs.ConsumeException(_ctx));
+        try
+        {
+            var json = QuickJs.JsonStringify(_ctx, result, QuickJs.Undefined(), QuickJs.Undefined());
+            if (QuickJs.IsException(json))
+                throw new InvalidOperationException("json stringify error: " + QuickJs.ConsumeException(_ctx));
+            try { return QuickJs.ReadString(_ctx, json); }
+            finally { QuickJs.FreeValue(_ctx, json); }
+        }
+        finally { QuickJs.FreeValue(_ctx, result); }
     }
 
     private JsValue FromString(string value)
@@ -185,6 +306,24 @@ public sealed class ScriptRuntime : IDisposable
 
     [DllImport("quickjs", EntryPoint = "JS_NewStringLen")]
     private static extern JsValue NewStringLen(IntPtr ctx, IntPtr str, nuint len);
+
+    /// <summary>该实例 QuickJS runtime 当前实际分配的内存（字节），用于组件管理的实例资源展示。</summary>
+    public long MemoryUsedBytes
+    {
+        get
+        {
+            if (_disposed || _rt == IntPtr.Zero) return 0;
+            try
+            {
+                QuickJs.ComputeMemoryUsage(_rt, out var usage);
+                return usage.MallocSize > 0 ? usage.MallocSize : usage.MemoryUsedSize;
+            }
+            catch
+            {
+                return 0;
+            }
+        }
+    }
 
     public void Dispose()
     {

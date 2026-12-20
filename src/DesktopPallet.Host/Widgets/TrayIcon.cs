@@ -6,7 +6,7 @@ namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
 /// 应用级单托盘（任务栏通知区域）图标：
-/// 左键单击 / 右键打开菜单；菜单项：创建托盘、组件管理、开机启动（勾选）、主题（深色/浅色/跟随系统）、退出。
+/// 左键单击 / 右键打开菜单；菜单项：组件管理（含新增托盘实例）、开机启动（勾选）、主题（深色/浅色/跟随系统）、退出。
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
@@ -15,7 +15,6 @@ internal sealed class TrayIcon : IDisposable
     private const uint WM_APP_CONFIG = Win32.WM_APP + 30;
     private const uint TIMER_CONFIG_DEBOUNCE = 5;
     private const uint TrayId = 1;
-    private const int CmdCreateTray = 100;
     private const int CmdBoot = 101;
     private const int CmdWidgetManager = 102;
     private const int CmdExit = 103;
@@ -35,8 +34,7 @@ internal sealed class TrayIcon : IDisposable
     private bool _added;
     private readonly string _tip;
 
-    public event Action? CreateTrayRequested;
-    /// <summary>打开组件管理界面（已检测到的组件列表，双击启用/关闭）。</summary>
+    /// <summary>打开组件管理界面（组件开关、增加托盘、实例管理）。</summary>
     public event Action? WidgetManagerRequested;
     /// <summary>开机启动勾选切换（参数为切换后的目标状态）。</summary>
     public event Action<bool>? BootToggleRequested;
@@ -170,7 +168,7 @@ internal sealed class TrayIcon : IDisposable
         string theme = ThemeModes.Normalize(ThemeMode);
         uint checkedFlag = Win32.MF_CHECKED;
 
-        Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdCreateTray, "创建托盘");
+        // 「创建托盘」与「组件管理」合并为单一入口：组件管理中可为各组件「增加托盘」。
         Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdWidgetManager, "组件管理…");
         Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
         Win32.AppendMenuW(menu, Win32.MF_STRING | (BootEnabled ? checkedFlag : 0), (UIntPtr)CmdBoot, "开机启动");
@@ -190,7 +188,6 @@ internal sealed class TrayIcon : IDisposable
 
         switch (cmd)
         {
-            case CmdCreateTray: CreateTrayRequested?.Invoke(); break;
             case CmdWidgetManager: WidgetManagerRequested?.Invoke(); break;
             case CmdBoot: BootToggleRequested?.Invoke(!BootEnabled); break;
             case CmdThemeDark: ThemeRequested?.Invoke(ThemeModes.Dark); break;

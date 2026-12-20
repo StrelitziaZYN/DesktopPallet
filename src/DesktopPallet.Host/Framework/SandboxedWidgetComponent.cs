@@ -14,7 +14,7 @@ namespace DesktopPallet.Host.Framework;
 ///
 /// 隔离：统一 AppContainer（按组件专属 SID），网络仅在清单声明且宿主授予 Network 能力时附加 internetClient。
 ///
-/// 懒启动：构造时仅依据签名清单建立描述符，不创建子进程；
+/// 懒启动：构造时仅依据包清单建立描述符，不创建子进程；
 /// 只有首次取帧/交互/绘制时才真正启动隔离进程，未被配置使用的组件零资源占用；
 /// StopWorker 可在关闭组件时回收子进程，再次使用时自动重启。
 /// </summary>
@@ -25,8 +25,6 @@ internal sealed class SandboxedWidgetComponent : IWidgetComponent
     private readonly WidgetPackageManifest _manifest;
     private readonly string _appContainerSid;
     private readonly bool _networkGranted;
-    private readonly string _fingerprint;
-    private readonly string _publisher;
     private readonly Action<string>? _log;
     private readonly object _gate = new();
     private Process? _process;
@@ -44,9 +42,8 @@ internal sealed class SandboxedWidgetComponent : IWidgetComponent
     }
 
     public string IsolationTier => WidgetIsolation.AppContainer;
-    public string Publisher => _publisher;
-    public string Fingerprint => _fingerprint;
     public string Version => _manifest.Version;
+    public long MemoryBytes => 0;
 
     public bool SupportsCanvas
     {
@@ -60,14 +57,12 @@ internal sealed class SandboxedWidgetComponent : IWidgetComponent
     }
 
     private SandboxedWidgetComponent(string dllPath, WidgetHostContext hostContext, WidgetPackageManifest manifest,
-        string appContainerSid, string fingerprint, string publisher, Action<string>? log)
+        string appContainerSid, Action<string>? log)
     {
         _dllPath = dllPath;
         _hostContext = hostContext;
         _manifest = manifest;
         _appContainerSid = appContainerSid;
-        _fingerprint = fingerprint;
-        _publisher = publisher;
         _log = log;
         // 网络：清单声明 + 宿主授予，二者缺一不可（未声明即零网络出口）
         _networkGranted = (manifest.Capabilities & WidgetCapability.Network) != 0
@@ -76,7 +71,7 @@ internal sealed class SandboxedWidgetComponent : IWidgetComponent
     }
 
     public static SandboxedWidgetComponent? TryCreate(string dllPath, WidgetHostContext hostContext,
-        WidgetPackageManifest manifest, string fingerprint, string publisher, Action<string>? log = null)
+        WidgetPackageManifest manifest, Action<string>? log = null)
     {
         try
         {
@@ -85,7 +80,7 @@ internal sealed class SandboxedWidgetComponent : IWidgetComponent
                 log?.Invoke($"appcontainer unavailable for {manifest.Id}: {sidError}");
                 return null;
             }
-            return new SandboxedWidgetComponent(dllPath, hostContext, manifest, sid, fingerprint, publisher, log);
+            return new SandboxedWidgetComponent(dllPath, hostContext, manifest, sid, log);
         }
         catch (Exception ex)
         {

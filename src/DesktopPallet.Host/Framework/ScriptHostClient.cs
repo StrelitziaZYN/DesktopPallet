@@ -6,17 +6,35 @@ using DesktopPallet.Host.Native;
 
 namespace DesktopPallet.Host.Framework;
 
+/// <summary>一次脚本调用（tick/command）的完整回复：帧/结果数据 + store 补丁 + shell 动作。</summary>
+internal sealed class ScriptHostReply
+{
+    public string Payload { get; init; } = "";
+    public string StorePatch { get; init; } = "";
+    public string Effects { get; init; } = "";
+    public long MemBytes { get; init; }
+}
+
 /// <summary>
-/// Core 侧 ScriptHost 子进程管理器（全局单例）：懒启动一个 --host 进程托管所有脚本组件，
-/// 通过命名管道收发 load/unload/tick/command/shutdown；Host 崩溃后自动重启并重建已加载组件。
+/// Core 侧 ScriptHost 子进程管理器（全局单例）：懒启动一个 --host 进程托管所有脚本组件实例，
+/// 通过命名管道收发 load/unload/tick/command/shutdown；Host 崩溃后自动重启并重建已加载实例。
 /// 进程受 Job Object 约束（KILL_ON_JOB_CLOSE + 单进程 + 256MB 内存），父进程退出即整树终止。
 /// </summary>
 internal sealed class ScriptHostClient : IDisposable
 {
+    private sealed class LoadedScript
+    {
+        public string Script = "";
+        public string Context = "";
+        public string Env = "";
+        public int Memory;
+        public int Budget;
+    }
+
     private readonly object _gate = new();
     private readonly string _exePath;
     private readonly Action<string> _log;
-    private readonly Dictionary<string, (string script, string context, int memory, int budget)> _loaded = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, LoadedScript> _loaded = new(StringComparer.OrdinalIgnoreCase);
     private Process? _process;
     private NamedPipeServerStream? _pipe;
     private IntPtr _job;
@@ -69,10 +87,11 @@ internal sealed class ScriptHostClient : IDisposable
             if (!connect.Wait(10_000)) throw new TimeoutException("script host pipe connect timeout");
 
             _log($"script-host started pid={_process.Id} restarts={_restarts}");
-            // 重建已加载组件
+            // 重建已加载实例（每个实例独立 runtime）
             foreach (var kv in _loaded.ToArray())
             {
-                LoadLocked(kv.Key, kv.Value.script, kv.Value.context, kv.Value.memory, kv.Value.budget);
+                var rec = kv.Value;
+                LoadLocked(kv.Key, rec.Script, rec.Context, rec.Env, rec.Memory, rec.Budget);
             }
             return true;
         }
@@ -115,11 +134,11 @@ internal sealed class ScriptHostClient : IDisposable
         }
     }
 
-    private void LoadLocked(string id, string script, string context, int memory, int budget)
+    private void LoadLocked(string id, string script, string context, string env, int memory, int budget)
     {
         var msg = new WidgetIpcMessage
         {
-            Op = "load", Id = id, Script = script, Context = context,
+            Op = "load", Id = id, Script = script, Context = context, Env = env,
             MemoryLimit = memory, BudgetMs = budget,
         };
         var reply = SendLocked(msg);
@@ -149,16 +168,16 @@ internal sealed class ScriptHostClient : IDisposable
         }
     }
 
-    public bool Load(string id, string script, string context, int memory, int budget)
+    public bool Load(string id, string script, string context, string env, int memory, int budget)
     {
         lock (_gate)
         {
             if (_disposed) return false;
-            _loaded[id] = (script, context, memory, budget);
+            _loaded[id] = new LoadedScript { Script = script, Context = context, Env = env, Memory = memory, Budget = budget };
             try
             {
                 if (!EnsureStartedLocked()) return false;
-                LoadLocked(id, script, context, memory, budget);
+                LoadLocked(id, script, context, env, memory, budget);
                 return true;
             }
             catch (Exception ex)
@@ -179,35 +198,57 @@ internal sealed class ScriptHostClient : IDisposable
         }
     }
 
-    public string? Tick(string id, string context)
+    public ScriptHostReply? Tick(string id, string context)
     {
         lock (_gate)
         {
             if (!EnsureStartedLocked()) return null;
-            if (_loaded.TryGetValue(id, out var rec)) _loaded[id] = (rec.script, context, rec.memory, rec.budget);
+            if (_loaded.TryGetValue(id, out var rec)) rec.Context = context;
             var reply = SendLocked(new WidgetIpcMessage { Op = "tick", Id = id, Context = context });
             if (reply == null || !reply.Ok)
             {
                 _log($"script-host tick {id} error: {reply?.Error ?? "no reply"}");
                 return null;
             }
-            return reply.Payload;
+            return new ScriptHostReply { Payload = reply.Payload, StorePatch = reply.StorePatch, Effects = reply.Effects, MemBytes = reply.MemBytes };
         }
     }
 
-    public string? Command(string id, string commandId, string context)
+    public ScriptHostReply? Command(string id, string commandId, string context)
     {
         lock (_gate)
         {
-            if ((_loaded[id].script).Length == 0) return null;
+            if (!_loaded.TryGetValue(id, out var rec) || rec.Script.Length == 0) return null;
             if (!EnsureStartedLocked()) return null;
+            rec.Context = context;
             var reply = SendLocked(new WidgetIpcMessage { Op = "command", Id = id, CommandId = commandId, Context = context });
             if (reply == null || !reply.Ok)
             {
                 _log($"script-host command {id} error: {reply?.Error ?? "no reply"}");
                 return null;
             }
-            return reply.Payload;
+            return new ScriptHostReply { Payload = reply.Payload, StorePatch = reply.StorePatch, Effects = reply.Effects, MemBytes = reply.MemBytes };
+        }
+    }
+
+    /// <summary>当前脚本宿主子进程的工作集（字节）；未启动或已退出时为 0。</summary>
+    public long ProcessWorkingSetBytes
+    {
+        get
+        {
+            lock (_gate)
+            {
+                try
+                {
+                    if (_process == null || _process.HasExited) return 0;
+                    _process.Refresh();
+                    return _process.WorkingSet64;
+                }
+                catch
+                {
+                    return 0;
+                }
+            }
         }
     }
 

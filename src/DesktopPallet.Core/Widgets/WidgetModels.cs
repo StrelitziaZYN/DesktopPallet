@@ -70,6 +70,12 @@ public sealed class WidgetFrame
     /// </summary>
     public List<WidgetFrameSlot> Slots { get; set; } = new();
 
+    /// <summary>非空时点击标题栏向 widget 回传该命令（例如文件夹托盘用 "openFolder"）。</summary>
+    public string TitleCommandId { get; set; } = "";
+
+    /// <summary>空列表文案（可选）；为空时外部组件显示「组件暂无内容」。</summary>
+    public string EmptyText { get; set; } = "";
+
     /// <summary>帧序号，core 可用于去重/节流。</summary>
     public long Sequence { get; set; }
 }
@@ -103,6 +109,18 @@ public sealed class WidgetFrameItem
     /// <summary>悬停提示（可选）：内容区条目在鼠标悬浮时以浮动提示显示详细信息，界面只展示关键数值。</summary>
     public string Tooltip { get; set; } = "";
     /// <summary>
+    /// 作用域内条目引用（ABI 3，来自 dp.fs.list() 的 ref）。合法时 Core 将场景条目映射为真实路径，
+    /// 复用图标/缩略图、悬停选中、Shell 菜单与文件拖放管线；不合法/缺失则按普通展示项处理。
+    /// </summary>
+    public string Target { get; set; } = "";
+
+    /// <summary>
+    /// 声明式双击动作（ABI 3）：v1 仅 "open"（Core 在 Shell 能力下打开 target 对应真实路径）。
+    /// 无 Action 且有 CommandId 的条目维持单击回调语义。
+    /// </summary>
+    public string Action { get; set; } = "";
+
+    /// <summary>
     /// 预留排版提示字段（保留兼容）：当前渲染端统一走“图标 - 名称 - 数据”网格，
     /// 进度条仅由 Value 是否 >= 0 决定，不解析纯文字布局。
     /// </summary>
@@ -121,7 +139,7 @@ public static class WidgetLayoutSpec
     /// <summary>规范允许的图标别名（与渲染端 GlyphForIcon 对应）。</summary>
     public static readonly string[] AllowedIcons =
     {
-        "back", "chevron", "cpu", "mem", "gpu", "disk", "net", "time", "volume", "battery", "perf", "settings", "service", "gear"
+        "back", "chevron", "cpu", "mem", "gpu", "disk", "net", "time", "volume", "battery", "perf", "settings", "service", "gear", "folder"
     };
 
     public static bool IsDeclarableSlot(string slot)

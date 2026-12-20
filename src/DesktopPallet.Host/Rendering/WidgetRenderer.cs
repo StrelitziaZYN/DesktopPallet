@@ -380,6 +380,7 @@ internal sealed class WidgetRenderer : IDisposable
         "gpu" or "graphics" or "video" => "\uE950",
         "battery" or "power" => "\uE83F",
         "volume" or "sound" or "audio" => "\uE767",
+        "folder" or "directory" => "\uE8B7",
         _ => "\uE8B7",
     };
 
@@ -533,12 +534,12 @@ internal sealed class WidgetRenderer : IDisposable
                         float labelH = Math.Max(0f, labelBottomLimit - labelTop);
                         float subH = 10.5f * scale * 1.35f;
 
-                        // 悬停/选中底色与图标盒、标签对齐：顶部覆盖到图标盒顶部（避免图标探出高亮底色之外），
+                        // 悬停底色与图标盒、标签对齐：顶部覆盖到图标盒顶部（避免图标探出高亮底色之外），
                         // 底部贴齐该条目实际标签排版的底部（并留少量内边距），而不是固定拉到整格底部，
-                        // 这样单行/多行标签下选中框都紧贴内容，也不会靠近下一行图标。
+                        // 这样单行/多行标签下悬停框都紧贴内容，也不会靠近下一行图标。
+                        // 规则：条目不再绘制“选中框”，仅保留悬停底色与拖动排序落点提示。
                         float frameBottom = labelBottomLimit;
-                        bool highlight = index == s.SelectedIndex || index == s.HoverIndex;
-                        if (highlight && labelH > 1f)
+                        if (index == s.HoverIndex && labelH > 1f)
                         {
                             float textH = MeasureLabelHeight(item.Name, Math.Max(1f, cellW - 4f * scale));
                             frameBottom = textH > 0f
@@ -555,11 +556,6 @@ internal sealed class WidgetRenderer : IDisposable
                             // 拖动排序落点：虚化高亮边框，提示松手后移动到此处
                             dc.FillRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), selBrush);
                             dc.DrawRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), selBorderBrush, 2f * scale);
-                        }
-                        else if (index == s.SelectedIndex)
-                        {
-                            dc.FillRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), selBrush);
-                            dc.DrawRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), selBorderBrush, 1f * scale);
                         }
                         else if (index == s.HoverIndex)
                         {
@@ -720,9 +716,10 @@ internal sealed class WidgetRenderer : IDisposable
 
         DrawButtonBg(chrome.Opacity, TrayButton.Opacity);
         {
+            // 透明度图标（半填充圆）与设置齿轮图标视觉尺寸对齐：齿轮字形约 17px，圆圈直径取 16×scale
             float cx = chrome.Opacity.X + chrome.Opacity.Width / 2f;
             float cy = chrome.Opacity.Y + chrome.Opacity.Height / 2f;
-            float r = iconBox / 2f;
+            float r = iconBox * 0.4f;
             var circleRect = new System.Drawing.RectangleF(cx - r, cy - r, r * 2f, r * 2f);
             dc.DrawRoundedRectangle(new RoundedRectangle(circleRect, r, r), iconBrush, 1.5f * scale);
             dc.PushAxisAlignedClip(new Vortice.RawRectF(cx, cy - r, cx + r, cy + r), AntialiasMode.Aliased);
@@ -813,10 +810,23 @@ internal sealed class WidgetRenderer : IDisposable
                 float textH = Math.Max(14f * scale, layout.Metrics.Height);
                 float boxW = Math.Min(w - 8f * scale, textW + padX * 2f);
                 float boxH = textH + padY * 2f;
-                float boxX = Math.Clamp(tipCx - boxW / 2f, 4f * scale, Math.Max(4f * scale, w - boxW - 4f * scale));
-                float boxY = tipBottom + 4f * scale;
-                if (boxY + boxH > h - 4f * scale) boxY = tipTop - boxH - 4f * scale;
-                boxY = Math.Clamp(boxY, 4f * scale, Math.Max(4f * scale, h - boxH - 4f * scale));
+                float boxX, boxY;
+                if (s.PointerX >= 0 && s.PointerY >= 0)
+                {
+                    // 以鼠标为锚点：提示框位于光标正上方 10×scale 处，水平居中于光标并夹在窗口内；上方空间不足时落到下方
+                    float gap = 10f * scale;
+                    boxX = Math.Clamp(s.PointerX - boxW / 2f, 4f * scale, Math.Max(4f * scale, w - boxW - 4f * scale));
+                    boxY = s.PointerY - boxH - gap;
+                    if (boxY < 4f * scale) boxY = s.PointerY + gap;
+                    boxY = Math.Clamp(boxY, 4f * scale, Math.Max(4f * scale, h - boxH - 4f * scale));
+                }
+                else
+                {
+                    boxX = Math.Clamp(tipCx - boxW / 2f, 4f * scale, Math.Max(4f * scale, w - boxW - 4f * scale));
+                    boxY = tipBottom + 4f * scale;
+                    if (boxY + boxH > h - 4f * scale) boxY = tipTop - boxH - 4f * scale;
+                    boxY = Math.Clamp(boxY, 4f * scale, Math.Max(4f * scale, h - boxH - 4f * scale));
+                }
                 using var tipShadow = dc.CreateSolidColorBrush(C(0, 0, 0, (byte)(s.IsLight ? 46 : 80)));
                 FillRound(dc, new System.Drawing.RectangleF(boxX - 1f * scale, boxY + 2f * scale, boxW + 2f * scale, boxH + 1f * scale), 7f * scale, tipShadow);
                 var tipRect = new System.Drawing.RectangleF(boxX, boxY, boxW, boxH);

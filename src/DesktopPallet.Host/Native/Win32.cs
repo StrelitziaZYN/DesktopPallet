@@ -903,9 +903,11 @@ internal static unsafe class Win32
         if (hJob != IntPtr.Zero) CloseHandle(hJob);
     }
 
-    // ---------------- 信任提示对话框 ----------------
+    // ---------------- 消息框 ----------------
 
+    public const uint MB_OK = 0x00000000;
     public const uint MB_YESNO = 0x00000004;
+    public const uint MB_ICONERROR = 0x00000010;
     public const uint MB_ICONWARNING = 0x00000030;
     public const uint MB_TOPMOST = 0x00040000;
     public const int IDYES = 6;

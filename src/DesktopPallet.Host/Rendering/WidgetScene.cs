@@ -8,6 +8,12 @@ internal sealed class WidgetSceneItem
     public string Name { get; init; } = "";
     public string Path { get; init; } = "";
     public bool IsDirectory { get; init; }
+    /// <summary>作用域内真实条目元数据（内置文件夹托盘 / 外部组件带合法 target）；普通展示项为 null。</summary>
+    public FolderEntry? Entry { get; init; }
+    /// <summary>外部组件条目是否带合法 target（映射为真实路径，复用图标/选中/Shell 菜单/拖放）。</summary>
+    public bool HasTarget { get; init; }
+    /// <summary>外部组件声明式双击动作（当前仅 "open"）。</summary>
+    public string Action { get; init; } = "";
 
     // ---- 外部组件（WidgetFrame）扩展字段；文件夹托盘保持默认值，绘制行为不变 ----
     public string SubText { get; init; } = "";
@@ -68,6 +74,9 @@ internal sealed class WidgetScene
     public float MaxScroll { get; set; }
     public int HoverIndex { get; set; } = -1;
     public int SelectedIndex { get; set; } = -1;
+    /// <summary>最近一次鼠标在窗口客户区的位置（物理像素）；tooltip 以鼠标为锚点显示紧凑距离。</summary>
+    public int PointerX { get; set; } = -1;
+    public int PointerY { get; set; } = -1;
     /// <summary>外部组件条目拖动排序：源索引与目标索引（-1 表示未在拖动）。Core 只做命中检测，顺序由 widget 维护。</summary>
     public int DragFromIndex { get; set; } = -1;
     public int DragToIndex { get; set; } = -1;

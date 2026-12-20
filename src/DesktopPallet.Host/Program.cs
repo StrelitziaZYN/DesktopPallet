@@ -31,11 +31,6 @@ internal static class Program
                 catch { return 9; }
             }
 
-            if (args.Length >= 2 && args[0] == "--make-key")
-            {
-                return MakePublisherKey(args[1]);
-            }
-
             if (args.Length >= 2 && args[0] == "--pack")
             {
                 return PackWidget(args);
@@ -43,26 +38,24 @@ internal static class Program
 
             if (args.Length >= 2 && args[0] == "--purge-widget")
             {
-                // v3：删除组件数据与缓存目录（不再涉及 ACL/AppContainer 撤销）
-                string id = Path.GetFileName(args[1]);
-                string dataDir = Path.Combine(ConfigPaths.RootDirectory, "widget-data", id);
+                if (!TryEnsureConfigReady(showDialog: false)) return 4;
+                // v3：删除组件实例配置与缓存目录（兼容清理旧 widget-data）
+                string rawId = Path.GetFileName(args[1]);
+                string cfgDir = ConfigPaths.WidgetConfigDirectory(rawId);
+                string dataDir = Path.Combine(ConfigPaths.RootDirectory, "widget-data", ConfigPaths.SafeDirName(rawId));
                 string cacheRoot = Path.Combine(ConfigPaths.RootDirectory, "widget-cache");
                 int removed = 0;
+                try { if (Directory.Exists(cfgDir)) { Directory.Delete(cfgDir, true); removed++; } } catch { }
                 try { if (Directory.Exists(dataDir)) { Directory.Delete(dataDir, true); removed++; } } catch { }
                 try
                 {
                     if (Directory.Exists(cacheRoot))
-                        foreach (var d in Directory.EnumerateDirectories(cacheRoot).Where(d => Path.GetFileName(d).StartsWith(id + "-", StringComparison.OrdinalIgnoreCase)))
+                        foreach (var d in Directory.EnumerateDirectories(cacheRoot).Where(d => Path.GetFileName(d).StartsWith(rawId + "-", StringComparison.OrdinalIgnoreCase)))
                         { Directory.Delete(d, true); removed++; }
                 }
                 catch { }
-                Console.WriteLine($"purged widget '{id}': {removed} director(y/ies) removed");
+                Console.WriteLine($"purged widget '{rawId}': {removed} director(y/ies) removed");
                 return 0;
-            }
-
-            if (args.Length >= 2 && args[0] == "--trust-key")
-            {
-                return TrustKey(args);
             }
 
             if (args.Length >= 2 && args[0] == "--launch")
@@ -124,12 +117,12 @@ internal static class Program
 
             if (args.Length >= 1 && args[0] == "--list-widgets")
             {
+                if (!TryEnsureConfigReady(showDialog: false)) return 4;
                 // 诊断：列出同目录 widgets/ 下发现并加载的所有外部组件，验证"放入即加载"。
-                bool allowUnsigned = args.Contains("--allow-unsigned") || AllowUnsignedEnv;
                 using var probeHost = ScriptHostClient.Initialize(
                     Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DesktopPallet.exe"),
                     msg => AppendHostLog(msg));
-                using var probeRegistry = CreateRegistry(allowUnsigned, promptTrust: false);
+                using var probeRegistry = CreateRegistry();
                 int count = probeRegistry.DiscoverAndLoad();
                 Console.WriteLine($"widgets root: {probeRegistry.WidgetsRoot}");
                 Console.WriteLine($"loaded: {count}");
@@ -197,7 +190,7 @@ internal static class Program
             }
 
             // 默认 / --resident：常驻宿主
-            return RunResident(args.Contains("--allow-unsigned") || AllowUnsignedEnv);
+            return RunResident();
         }
         finally
         {
@@ -330,14 +323,6 @@ internal static class Program
                 try
                 {
                     tray = new TrayIcon("Desktop Pallet");
-                    tray.CreateTrayRequested += () =>
-                    {
-                        if (!noManager)
-                        {
-                            try { DialogWindow.Open(DialogMode.CreateTray, null, false, null); }
-                            catch { }
-                        }
-                    };
                     tray.BootToggleRequested += on => { if (diag.Events.Count < 200) diag.Events.Add($"boot-toggle: {on}"); };
                     tray.ThemeRequested += mode => { if (diag.Events.Count < 200) diag.Events.Add($"theme-requested: {mode}"); };
                     tray.ExitRequested += () => Win32.PostQuitMessage(0);
@@ -386,14 +371,15 @@ internal static class Program
         return exitCode;
     }
 
-    private static int RunResident(bool allowUnsigned)
+    private static int RunResident()
     {
+        if (!TryEnsureConfigReady(showDialog: true)) return 4;
         // v3 装配：先初始化 ScriptHost 管理器（懒启动子进程），再发现并登记脚本组件。
         // 组件注册表由宿主消费：按配置 Kind/WidgetId 创建对应托盘窗口。
         using var scriptHost = ScriptHostClient.Initialize(
             Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DesktopPallet.exe"),
             msg => AppendHostLog(msg));
-        using var registry = CreateRegistry(allowUnsigned, promptTrust: true);
+        using var registry = CreateRegistry();
         registry.DiscoverAndLoad();
 
         var host = new ResidentHost(ProcessWatch, registry);
@@ -417,15 +403,42 @@ internal static class Program
         catch { }
     }
 
-    private static bool AllowUnsignedEnv =>
-        string.Equals(Environment.GetEnvironmentVariable("DESKPALLET_ALLOW_UNSIGNED"), "1", StringComparison.Ordinal);
+    /// <summary>
+    /// 入口防护：探测程序目录可写、迁移旧配置并生成默认 config.json。
+    /// 程序目录不可写时直接报错退出（不做 LocalAppData 回退）。
+    /// </summary>
+    private static bool TryEnsureConfigReady(bool showDialog)
+    {
+        try
+        {
+            ConfigPaths.EnsureInitialized();
+            return true;
+        }
+        catch (ConfigAccessException ex)
+        {
+            if (showDialog)
+            {
+                try
+                {
+                    Win32.MessageBoxW(IntPtr.Zero, ex.Message, "DesktopPallet 启动失败",
+                        Win32.MB_OK | Win32.MB_ICONERROR | Win32.MB_TOPMOST);
+                }
+                catch { }
+            }
+            else
+            {
+                try { Console.Error.WriteLine(ex.Message); } catch { }
+            }
+            return false;
+        }
+    }
 
     /// <summary>
     /// 构造组件注册表。宿主能力按 capability-gate 原则授予：
-    /// 渲染/交互/定时/主题/度量/自绘画布/本地存储默认授予；网络（Network）需组件在签名清单中显式声明
-    /// （未声明即不授予，AppContainer 子进程零网络出口）。
+    /// 渲染/交互/定时/主题/度量/自绘画布/本地存储默认授予；敏感能力（File/Shell/FileOps）仅当 manifest 显式声明才授予；
+    /// Network/Canvas 不授予。
     /// </summary>
-    private static WidgetRegistry CreateRegistry(bool allowUnsigned = false, bool promptTrust = false)
+    private static WidgetRegistry CreateRegistry()
     {
         var hostContext = new WidgetHostContext
         {
@@ -434,7 +447,7 @@ internal static class Program
             Theme = ThemeModes.System,
             DpiScale = Win32.GetDpiForSystem() / 96.0,
             // v3：基础能力 + System 只读 + Performance（系统快照，组件须在 manifest 显式声明）；
-            // Network/Canvas/File 不授予（门控保留但默认关闭）
+            // File/Shell/FileOps 为敏感能力，仅当 manifest 显式声明才授予；Network/Canvas 不授予
             GrantedCapabilities = WidgetCapability.Render
                                   | WidgetCapability.Interact
                                   | WidgetCapability.Timer
@@ -442,59 +455,16 @@ internal static class Program
                                   | WidgetCapability.Theme
                                   | WidgetCapability.LocalStorage
                                   | WidgetCapability.System
-                                  | WidgetCapability.Performance,
+                                  | WidgetCapability.Performance
+                                  | WidgetCapability.File
+                                  | WidgetCapability.Shell
+                                  | WidgetCapability.FileOps,
         };
 
-        // 首次遇到未知发布者：宿驻模式弹出指纹确认框；诊断命令不弹（默认拒绝，需 --trust-key）
-        Func<string, string, bool>? trustPrompt = null;
-        if (promptTrust)
-        {
-            trustPrompt = (fingerprint, publisher) =>
-            {
-                string text = "发现未受信任的组件发布者。\n\n" +
-                              $"指纹: {fingerprint}\n" +
-                              $"发布者: {(publisher.Length > 0 ? publisher : "(未声明)")}\n\n" +
-                              "是否信任并加载该组件？";
-                int r = Win32.MessageBoxW(IntPtr.Zero, text, "DesktopPallet 组件信任确认",
-                    Win32.MB_YESNO | Win32.MB_ICONWARNING | Win32.MB_TOPMOST);
-                return r == Win32.IDYES;
-            };
-        }
-
-        return new WidgetRegistry(AppContext.BaseDirectory, hostContext, msg =>
-        {
-            try
-            {
-                Directory.CreateDirectory(ConfigPaths.RootDirectory);
-                File.AppendAllText(Path.Combine(ConfigPaths.RootDirectory, "host.log"),
-                    $"{DateTime.Now:HH:mm:ss.fff} {msg}{Environment.NewLine}");
-            }
-            catch { }
-        }, allowUnsigned, WidgetTrustStore.Default, trustPrompt);
+        return new WidgetRegistry(AppContext.BaseDirectory, hostContext, AppendHostLog);
     }
 
-    /// <summary>生成发布者密钥对（ECDSA P-256）：publisher.key（私钥）+ publisher.pub（公钥）。</summary>
-    private static int MakePublisherKey(string outDir)
-    {
-        try
-        {
-            Directory.CreateDirectory(outDir);
-            var (priv, pub) = WidgetPackageCrypto.GenerateKeyPair();
-            File.WriteAllText(Path.Combine(outDir, "publisher.key"), priv);
-            File.WriteAllText(Path.Combine(outDir, "publisher.pub"), pub);
-            Console.WriteLine($"fingerprint: {WidgetPackageCrypto.Fingerprint(pub)}");
-            Console.WriteLine($"private key: {Path.Combine(outDir, "publisher.key")}");
-            Console.WriteLine($"public key:  {Path.Combine(outDir, "publisher.pub")}");
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine("make-key failed: " + ex.Message);
-            return 2;
-        }
-    }
-
-    /// <summary>打包组件目录为签名 .dpwpkg。</summary>
+    /// <summary>打包组件目录为 .zip。</summary>
     private static int PackWidget(string[] args)
     {
         try
@@ -504,12 +474,10 @@ internal static class Program
                 flags.TryGetValue("--" + name, out var v) ? v : fallback;
 
             string inputDir = flag("dir");
-            string keyPath = flag("key");
-            string pubPath = flag("pub");
             string outPath = flag("out");
-            if (inputDir.Length == 0 || keyPath.Length == 0 || pubPath.Length == 0 || outPath.Length == 0)
+            if (inputDir.Length == 0 || outPath.Length == 0)
             {
-                Console.Error.WriteLine("usage: --pack --dir <scriptDir> --key <publisher.key> --pub <publisher.pub> --out <x.dpwpkg> [--entry widget.js] [--id id] [--name name] [--kind kind] [--version 1.0.0] [--publisher name] [--min-abi 2] [--caps 517]");
+                Console.Error.WriteLine("usage: --pack --dir <scriptDir> --out <x.zip> [--entry widget.js] [--id id] [--name name] [--kind kind] [--version 1.0.0] [--min-abi 3] [--caps 831] [--columns 3] [--rows 2] [--interval 2000]");
                 return 2;
             }
             var manifest = new WidgetPackageManifest
@@ -518,7 +486,6 @@ internal static class Program
                 Name = flag("name", flag("id", "widget.sample")),
                 Version = flag("version", "1.0.0"),
                 Kind = flag("kind", "generic"),
-                Publisher = flag("publisher", ""),
                 MinCoreAbi = int.TryParse(flag("min-abi", WidgetAbi.Version.ToString()), out var abi) ? abi : WidgetAbi.Version,
                 Columns = int.TryParse(flag("columns", "3"), out var cols) ? cols : 3,
                 Rows = int.TryParse(flag("rows", "2"), out var rowsVal) ? rowsVal : 2,
@@ -529,36 +496,12 @@ internal static class Program
                 manifest.Capabilities = (WidgetCapability)caps;
             }
             string entryName = flag("entry", "widget.js");
-            string priv = File.ReadAllText(keyPath).Trim();
-            string pub = File.ReadAllText(pubPath).Trim();
-            WidgetPackageReader.Pack(inputDir, entryName, manifest, priv, pub, outPath, Console.WriteLine);
-            Console.WriteLine($"fingerprint: {WidgetPackageCrypto.Fingerprint(pub)}");
+            WidgetPackageReader.Pack(inputDir, entryName, manifest, outPath, Console.WriteLine);
             return 0;
         }
         catch (Exception ex)
         {
             Console.Error.WriteLine("pack failed: " + ex.Message);
-            return 2;
-        }
-    }
-
-    /// <summary>把发布者公钥（Base64 字符串或公钥文件）加入信任列表。</summary>
-    private static int TrustKey(string[] args)
-    {
-        try
-        {
-            string keyArg = args[1];
-            string pub = File.Exists(keyArg) ? File.ReadAllText(keyArg).Trim() : keyArg.Trim();
-            var flags = ParseFlags(args, 1);
-            string publisher = flags.TryGetValue("--publisher", out var p) ? p : "";
-            var store = WidgetTrustStore.Default;
-            var entry = store.AddTrusted(pub, publisher);
-            Console.WriteLine($"trusted: {entry.Fingerprint} ({entry.Publisher}) -> {store.Path}");
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine("trust-key failed: " + ex.Message);
             return 2;
         }
     }

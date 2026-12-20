@@ -1,8 +1,6 @@
 # DesktopPallet 组件架构设计（v3 · 极简三层）
 
-- 状态：设计稿，取代 `widget-framework.md` 旧版 §4、§9、§10、§11 的进程沙箱与原生组件加载方案
-- 角色划分：**Core**（装卸组件、渲染）/ **Host**（权限管控、执行脚本）/ **Widget**（托盘内容）
-- 说明：代码目前仍是 v2（AppContainer 子进程 + 原生 DLL），迁移对照见 §12
+- 状态：设计稿（V2.0 已实施，三层架构；组件包为无签名 `.zip`，见 §5、§10）
 
 ## 1. 背景
 
@@ -15,7 +13,7 @@ v2 把组件放进 AppContainer 子进程，并配套了档案注册、路径 AC
 **目标**
 
 - 概念少：只有包、脚本、帧、桥四样
-- 新增组件不改 Core 代码，签名分发、放入即生效、无需安装
+- 新增组件不改 Core 代码，打包分发（`.zip` 或开发目录）、放入即生效、无需安装
 - 第三方代码永不进入 Core 进程；组件默认零系统权限
 - 轻量：运行态只有 Core 主进程 + 一个 Host 子进程
 
@@ -66,35 +64,34 @@ v2 把组件放进 AppContainer 子进程，并配套了档案注册、路径 AC
 
 |        | 负责                                                             | 明确不做                              |
 | ------ | -------------------------------------------------------------- | --------------------------------- |
-| Core   | 验签与信任、装卸与配置、窗口与渲染、能力执行器、Host 生命周期管理                            | 执行第三方代码、解析脚本、解释权限策略               |
+| Core   | 发现与装卸、配置、窗口与渲染、能力执行器、Host 生命周期管理                            | 执行第三方代码、解析脚本、解释权限策略               |
 | Host   | 创建/销毁 QuickJS runtime、调度 tick、把 `dp.*` 调用门控为 IPC 请求、限额与熔断、审计日志 | 操作窗口/渲染设备、直接做文件/网络/注册表调用、保存配置     |
 | Widget | 拼帧、响应命令                                                        | 无 ambient authority：未注入的能力在脚本里不存在 |
 
 ## 5. 组件包
 
-### 5.1 格式 `.dpwpkg`（zip）
+### 5.1 格式 `.zip`（普通 zip 组件包）
 
 ```
 manifest.json       # 元数据与能力声明
-widget.js           # 唯一入口脚本
+widget.js           # 入口脚本（entry 指定，默认 widget.js）
 assets/…            # 可选静态资源（图标等）
-publisher.pub       # SPKI Base64
-signature.txt       # manifest.json 原始字节的 ECDSA P-256 / SHA-256 签名
 ```
+
+V2.0 起不做签名/信任校验：`widgets/` 目录内即视为操作者自行安装的本地内容，操作者自行承担风险；约束由运行期能力门控与 Core/Host 接口提供。旧包中的 `publisher.pub`、`signature.txt` 会被忽略。
 
 ### 5.2 manifest 字段
 
 | 字段                                      | 说明                        |
 | --------------------------------------- | ------------------------- |
-| `id` / `name` / `version` / `publisher` | 标识与展示                     |
+| `id` / `name` / `version`               | 标识与展示                     |
 | `kind`                                  | 托盘类型（如 `system-resource`） |
-| `entry`                                 | 固定 `widget.js`            |
-| `entrySha256`                           | 入口脚本哈希（取代 v2 `dllSha256`） |
+| `entry`                                 | 入口脚本名，默认 `widget.js`        |
 | `minCoreAbi`                            | 最低 ABI 版本（沿用）             |
-| `capabilities`                          | 能力声明数组（见 §6）              |
+| `capabilities`                          | 能力声明（位掩码，见 §6）            |
 | `intervalMs` / `columns` / `rows`       | 默认刷新间隔与建议布局               |
 
-移除字段：`isolation`、`dllSha256`。历史包中声明 `inproc` / `sandbox` / `strict` 一律按不再支持处理（拒绝并提示重新打包）。
+V2.0 已移除：`publisher`、`entrySha256`、`dllSha256`；`isolation` 仅作历史兼容字段保留，不再参与调度。
 
 ## 6. 能力模型
 
@@ -151,7 +148,7 @@ export function onCommand(id) {
 
 ## 7. 运行流程与生命周期
 
-1. **发现**：Core 启动扫描 `widgets/*.dpwpkg` → `minCoreAbi` → ECDSA 验签 → 公钥指纹信任（首次弹窗 / `--trust-key`）→ `entrySha256` → 解包缓存 `<id>-<ver>-<sha12>`。仅登记，不启动任何进程。
+1. **发现**：Core 启动扫描 `widgets/*.zip` 与 `widgets/<id>/widget.js` 开发目录 → 检查 `id` 非空、`minCoreAbi`、入口为存在 `.js` → 登记 manifest 与脚本文本。不做签名/哈希校验，不启动任何进程。
 2. **按需启动 Host**：配置里出现外部组件时懒启动 `DesktopPallet.exe --host --pipe <name>`，加入 Job Object（`KILL_ON_JOB_CLOSE`、单进程上限）。
 3. **加载**：Core 发 `load{id, manifest, script, grant, scopes}` → Host 建独立 QuickJS runtime 并调用 `init(env)`。
 4. **刷新**：Core 按 `intervalMs` 发 `tick{id}` → Host 调 `onTick()` → 校验帧大小/结构 → 回 `frame{id, seq, data}` → Core 渲染。
@@ -191,19 +188,18 @@ export function onCommand(id) {
 
 | 威胁                            | 缓解                                                                                |
 | ----------------------------- | --------------------------------------------------------------------------------- |
-| 篡改 / 来源不明的包                   | ECDSA 验签 + 信任指纹 + 入口哈希，任一失败拒绝加载                                                   |
-| 可信发布者供应链被攻破后发恶意脚本             | VM 能力门控限制最大破坏面；敏感能力首次使用二次确认                                                       |
+| 被篡改 / 来源不明的脚本               | 不设来源信任（操作者自行承担放入 `widgets/` 的风险）；靠运行期能力门控、作用域校验、手势门与审计把破坏面限制在 Core/Host 提供的接口内 |
 | 插件读写任意文件 / 写自启动 / 启动进程 / 私自出网 | 在 Core 进程外执行；默认无能力；作用域在 Core 侧二次收紧；无进程创建能力                                        |
 | 脚本死循环 / 内存炸弹                  | 内存、栈、执行预算三重限额 + 熔断                                                                |
 | 原型污染 / 路径穿越 / SSRF            | 冻结桥对象且无原型链；Core 侧路径规范化与根目录锁定；HTTP 域名白名单默认不含内网                                     |
 | Host 被攻破后冒充 Host 发请求          | Core 不信任 Host 传来的作用域，每条 `cap` 请求按自身白名单与配置根目录独立校验；Host 以 stripped token 启动（可选加固开关） |
-| 解释器或桥接层内存漏洞                   | 残余风险，不承诺零逃逸；靠签名信任限制来源、绑定层最小化并审计、Core 崩溃自动重启缓解                                     |
+| 解释器或桥接层内存漏洞                   | 残余风险，不承诺零逃逸；靠能力门控与接口白名单限制可达面、绑定层最小化并审计、Core 崩溃自动重启缓解                                     |
 
 ### 10.2 安全分层
 
-1. **来源**：只有签名且被用户信任的包才能进入。
+1. **准入**：`widgets/` 目录内即授权（无签名/信任链）；软件不阻止操作者放入的任意包，但包只能通过 Core/Host 接口行事。
 2. **执行**：第三方代码只存在于 Host；Core 不加载、不解析、不执行它。
-3. **权限**：默认零能力；逐项声明、逐次门控；作用域由 Core 再次校验。
+3. **权限**：默认零能力；逐项声明、逐次门控；作用域与 `ref` 由 Core 再次校验；效果仅允许用户手势触发。
 4. **进程**：Host 在 Job 内，崩溃、被杀、泄漏均被回收。
 
 ## 11. 性能预期
@@ -223,9 +219,9 @@ export function onCommand(id) {
 
 | 现有模块                                                                                 | 处置                                               |
 | ------------------------------------------------------------------------------------ | ------------------------------------------------ |
-| `WidgetPackageCrypto` / `WidgetTrustStore` / `WidgetPackageReader`                   | 保留，包格式按 §5 调整                                    |
+| `WidgetPackageReader`（原 `WidgetPackageCrypto` / `WidgetTrustStore`）           | 保留读取/打包；V2.0 已删除加密与信任列表，包格式按 §5 调整                     |
 | `WidgetIpcChannel`                                                                   | 保留，去除 AppContainer 相关安全描述符                       |
-| `WidgetRegistry`                                                                     | 保留发现 / 验签 / 缓存，加载改为向 Host 下发                     |
+| `WidgetRegistry`                                                                     | 保留发现与登记（`.zip` + 开发目录），加载改为向 Host 下发                     |
 | `SandboxedWidgetComponent`、`WidgetSandboxPrep`、`WidgetAclJournal`、`WidgetHostRunner` | 删除，由 `ScriptHostClient` + `WidgetHostProcess` 取代 |
 | `NativeWidgetComponent`（C ABI）                                                       | 第三方主路径退役；仅作第一方内置组件内部实现（如需）                       |
 | `WidgetRenderer` / `RenderDevicePool` / `WidgetWindow` / `ResidentHost` / `TrayIcon` | 原样保留，归入 Core                                     |
