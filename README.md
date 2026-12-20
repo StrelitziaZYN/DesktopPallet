@@ -19,7 +19,7 @@
 - **外延工具区**：底部居中标题（打开文件夹）、左下设置/更改路径、右上关闭、左上槽位按钮；返回/关闭与底部按钮左右边缘对齐；无操作效果的位置不显示悬停反馈、不响应点击。
 - **互斥与边界**：托盘互斥显示、不越出工作区；多显示器 / 高 DPI（Per-Monitor V2）自动适配。
 - **主题与开机启动**：深色 / 浅色 / 跟随系统；通知区托盘菜单一键开关开机启动。
-- **轻量便携**：NativeAOT 编译的核心 exe，或官方 WinUI 3 单文件（首次启动自解压到 `%TEMP%\.net`）；不依赖系统安装的 .NET / WinUI 运行时。
+- **轻量便携**：核心交付为官方 WinUI 3 单文件 exe（压缩后约 97 MB，首次启动自解压到 `%TEMP%\.net`），插件按需增删；本地另可构建 NativeAOT 版（exe + 运行库目录）换取更低开销；都不依赖系统安装的 .NET / WinUI 运行时。
 - **三层组件框架（Core / Host / Widget）**：`widgets/` 下的 `.zip` 脚本包（`manifest.json` + `widget.js`）或开发目录放入即生效，不做签名/信任校验（`widgets/` 目录即授权）；QuickJS 子进程运行脚本、帧协议 ABI 3、能力逐项门控、`dp.store` 每实例持久化；脚本帧由 XAML 控件渲染而不是自绘。随附「文件夹托盘」`dp.folder-tray` 与「系统资源」组件（V1.3）。
 - **组件管理**：左栏组件开关 + 「增加托盘」，右栏实例管理（名称、详情、资源、状态、关闭/启动），1 s 定时刷新；Mica 材质。
 
@@ -27,7 +27,7 @@
 
 ## 下载
 
-从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载核心 `DesktopPallet.exe`（Windows 10 / 11 x64）。把同页的 `system-resource.zip`、`folder-tray.zip` 放进 exe 同目录的 `widgets\` 即可启用「系统资源」与「文件夹托盘」组件（首次启动自动创建 `config\` 目录）。核心 exe 与组件包互相独立，可按需增删。
+从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载核心 `DesktopPallet.exe`（Windows 10 / 11 x64）。把同页的 `system-resource.zip`、`folder-tray.zip` 放进 exe 同目录的 `widgets\` 即可启用「系统资源」与「文件夹托盘」组件（首次启动自动创建 `config\` 目录）。核心 exe 与组件包互相独立，可按需增删。当前 Release 的核心 exe 为官方 WinUI 3 单文件（非 NativeAOT）：.NET 10 的单文件 bundler 与 `PublishAot` 互斥，而"单个 portable exe"是本项目分发形态的硬要求，因此交付以 WinUI 3 标准单文件为准；追求最低开销时可按下方命令自行构建 NativeAOT 目录版。
 
 ## 使用
 
