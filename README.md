@@ -19,7 +19,7 @@
 - **外延工具区**：底部居中标题（打开文件夹）、左下设置/更改路径、右上关闭、左上槽位按钮；返回/关闭与底部按钮左右边缘对齐；无操作效果的位置不显示悬停反馈、不响应点击。
 - **互斥与边界**：托盘互斥显示、不越出工作区；多显示器 / 高 DPI（Per-Monitor V2）自动适配。
 - **主题与开机启动**：深色 / 浅色 / 跟随系统；通知区托盘菜单一键开关开机启动。
-- **轻量便携**：核心交付为官方 WinUI 3 单文件 exe（压缩后约 97 MB，首次启动自解压到 `%TEMP%\.net`），插件按需增删；本地另可构建 NativeAOT 版（exe + 运行库目录）换取更低开销；都不依赖系统安装的 .NET / WinUI 运行时。
+- **轻量便携**：核心交付为 **NativeAOT 目录版**（`DesktopPallet.exe` 约 9.3 MB + Windows App SDK 运行库同目录，解压后约 129 MB），插件按需增删；不依赖系统安装的 .NET / WinUI 运行时，也无首次启动自解压开销；可按需自行构建官方 WinUI 3 单文件版。
 - **三层组件框架（Core / Host / Widget）**：`widgets/` 下的 `.zip` 脚本包（`manifest.json` + `widget.js`）或开发目录放入即生效，不做签名/信任校验（`widgets/` 目录即授权）；QuickJS 子进程运行脚本、帧协议 ABI 3、能力逐项门控、`dp.store` 每实例持久化；脚本帧由 XAML 控件渲染而不是自绘。随附「文件夹托盘」`dp.folder-tray` 与「系统资源」组件（V1.3）。
 - **组件管理**：左栏组件开关 + 「增加托盘」，右栏实例管理（名称、详情、资源、状态、关闭/启动），1 s 定时刷新；Mica 材质。
 
@@ -27,7 +27,9 @@
 
 ## 下载
 
-从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载核心 `DesktopPallet.exe`（Windows 10 / 11 x64）。把同页的 `system-resource.zip`、`folder-tray.zip` 放进 exe 同目录的 `widgets\` 即可启用「系统资源」与「文件夹托盘」组件（首次启动自动创建 `config\` 目录）。核心 exe 与组件包互相独立，可按需增删。当前 Release 的核心 exe 为官方 WinUI 3 单文件（非 NativeAOT）：.NET 10 的单文件 bundler 与 `PublishAot` 互斥，而"单个 portable exe"是本项目分发形态的硬要求，因此交付以 WinUI 3 标准单文件为准；追求最低开销时可按下方命令自行构建 NativeAOT 目录版。
+从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载 `DesktopPallet-V3.0-win-x64-aot.zip`（Windows 10 / 11 x64），**整包解压到任意目录**，运行其中的 `DesktopPallet.exe`；运行库 DLL 与 `.pri` 资源必须与 exe 保持在同一目录，不要只拷 exe。把同页的 `system-resource.zip`、`folder-tray.zip` 放进 exe 同目录的 `widgets\` 即可启用「系统资源」与「文件夹托盘」组件（首次启动自动创建 `config\` 目录）。核心程序与组件包互相独立，可按需增删。
+
+当前 Release 的核心交付为 **NativeAOT 目录版**：exe 由 ILCompiler 编译为本机代码并静态链接 QuickJS，无 JIT、无首次启动自解压，换取更低的运行时开销与更快冷启动。.NET 10 的单文件 bundler 与 `PublishAot` 互斥，官方单文件不作为默认交付，需要时可按下方命令自行构建。
 
 ## 使用
 
@@ -44,7 +46,8 @@
 
 ```
 <exeDir>\
-  DesktopPallet.exe
+  DesktopPallet.exe                  NativeAOT 本机代码主程序
+  *.dll / *.pri / *.winmd           Windows App SDK 运行库（须与 exe 同目录）
   host.log                           运行与审计日志
   config\
     config.json                      托盘实例、几何、主题、开机启动
@@ -81,14 +84,14 @@
 需要 Windows 10/11 x64、.NET 10 SDK、Windows App SDK 2.7.2、Visual Studio 2022 Build Tools（MSVC + Windows SDK）。QuickJS-ng 先按 `widgets/README.md` 编译：`build-dll/quickjs.dll`（开发/单文件发布用）与 `build/quickjs.lib`（NativeAOT 静态链接用）。
 
 ```powershell
-# 官方 WinUI 3 单文件（非 AOT，首次启动自解压依赖到 %TEMP%\.net）
-dotnet publish src/DesktopPallet.WinUI/DesktopPallet.WinUI.csproj -c Release -p:PublishAot=false -o dist
+# 默认交付：NativeAOT 目录版（exe + WinAppSDK 运行库同目录）
+dotnet publish src/DesktopPallet.WinUI/DesktopPallet.WinUI.csproj -c Release -r win-x64 -o dist
 
-# NativeAOT 发布（exe + WinAppSDK 运行库同目录）
-dotnet publish src/DesktopPallet.WinUI/DesktopPallet.WinUI.csproj -c Release -o dist
+# 可选：官方 WinUI 3 单文件（与 NativeAOT 互斥，首次启动自解压到 %TEMP%\.net）
+dotnet publish src/DesktopPallet.WinUI/DesktopPallet.WinUI.csproj -c Release -r win-x64 -p:PublishAot=false -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -o dist-single
 ```
 
-NativeAOT 发布需要 MSVC 工具链在 PATH/LIB/INCLUDE 中。发布属性：`PublishAot` / `PublishSingleFile` / `WindowsAppSDKSelfContained` / `SelfContained` / `WindowsPackageType=None` / `EnableMsixTooling`（Release）/ `IncludeAllContentForSelfExtract`；`IsAotCompatible=true`，XAML 自定义面板需标 `partial` 以兼容 CsWinRT 裁剪。
+NativeAOT 发布需要 MSVC 工具链在 PATH/LIB/INCLUDE 中。发布属性：Release 下 `PublishAot=true`、`PublishSingleFile=false`（默认交付）、`WindowsAppSDKSelfContained` / `SelfContained` / `WindowsPackageType=None` / `EnableMsixTooling`（Release）/ `IncludeAllContentForSelfExtract`；`IsAotCompatible=true`，XAML 自定义面板需标 `partial` 以兼容 CsWinRT 裁剪。Release 资产由 AOT 目录版排除 `*.pdb` 后打包为 zip，另附 `folder-tray.zip` 与 `system-resource.zip`。
 
 ## 命令行
 
@@ -133,6 +136,7 @@ docs/                        架构、框架与组件设计文档
 - 顶层无边框置底窗口取代 WorkerW 子窗口嵌入与逐像素透明；单独处理 Win+D 显示桌面例外，托盘不被最小化。
 - 保留完整交互与脚本组件框架：Shell 图标/缩略图、原生右键菜单、拖放、四边整格缩放、整格滚动与缓动、互斥、多显示器/DPI；QuickJS 帧协议 → XAML 渲染，能力门控与 `dp.store` 不变，V2.0 组件包直接兼容。
 - 新增 `verification/` 回归脚本（`winapp run` + `winapp ui` UIA 断言 + 真实鼠标补测），支持临时 HOME 隔离。
+- 交付形态改为 **NativeAOT 目录版**（exe + Windows App SDK 运行库同目录），Release 以单个 zip 分发；官方单文件降级为可选构建。
 
 ### V2.0（2026-12-20）
 

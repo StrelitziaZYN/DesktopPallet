@@ -30,7 +30,10 @@
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     <IsAotCompatible>true</IsAotCompatible>
     <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
-    <PublishSingleFile Condition="'$(Configuration)' == 'Release'">true</PublishSingleFile>
+    <!-- 交付形态：NativeAOT 目录版（exe + WinAppSDK 运行库同目录）。
+         .NET 10 的 GenerateBundle 要求 PublishAot != true，官方单文件与 NativeAOT 互斥；
+         需要单文件时显式 -p:PublishAot=false -p:PublishSingleFile=true。 -->
+    <PublishSingleFile>false</PublishSingleFile>
     <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
   </PropertyGroup>
 
