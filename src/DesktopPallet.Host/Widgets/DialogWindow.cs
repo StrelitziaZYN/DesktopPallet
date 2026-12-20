@@ -1079,7 +1079,6 @@ internal sealed class DialogWindow : IDisposable
                 X = 80 + (slot % 3) * 520,
                 Y = 80 + (slot / 3) * 660,
                 Visible = true,
-                BackgroundOpacity = WidgetLimits.DefaultBackgroundOpacity,
             };
             config.Widgets.Add(cfg);
             if (!config.HasCreatedWidget)

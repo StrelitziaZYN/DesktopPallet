@@ -26,7 +26,7 @@ internal sealed class WidgetArgs
     public int X { get; set; } = 80;
     public int Y { get; set; } = 80;
     /// <summary>托盘背景不透明度（0.2–1.0，默认 0.80）。</summary>
-    public double BackgroundOpacity { get; set; } = WidgetLimits.DefaultBackgroundOpacity;
+    public double BackgroundOpacity { get; set; } = 0.8;
     /// <summary>主题偏好：system / dark / light。</summary>
     public string ThemeMode { get; set; } = ThemeModes.System;
     public DesktopMetrics Metrics { get; set; } = new(48, 112, 147, "default");
@@ -572,7 +572,7 @@ internal sealed class WidgetWindow : IDisposable
         // 目标网格尺寸用于滚动范围；当前绘制区域使用动画中的实际窗口尺寸（裁剪/背景随之过渡）
         _scene.GridWidth = Math.Max(1, _curW - extX * 2);
         _scene.GridHeight = Math.Max(1, _curH - extY * 2);
-        _scene.BackgroundOpacity = (float)Math.Clamp(_args.BackgroundOpacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity);
+        _scene.BackgroundOpacity = (float)Math.Clamp(_args.BackgroundOpacity, 0.2, 1.0);
         _scene.IconSize = Math.Max(1, iconPx);
         _scene.Width = Math.Max(1, _curW);
         _scene.Height = Math.Max(1, _curH);
@@ -704,7 +704,7 @@ internal sealed class WidgetWindow : IDisposable
     /// <summary>热更新背景不透明度：只重绘，不重建窗口与图标缓存。</summary>
     public void SetOpacity(double opacity)
     {
-        opacity = Math.Clamp(opacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity);
+        opacity = Math.Clamp(opacity, 0.2, 1.0);
         if (Math.Abs(opacity - _args.BackgroundOpacity) < 0.0005) return;
         _args.BackgroundOpacity = opacity;
         _scene.BackgroundOpacity = (float)opacity;
@@ -1738,7 +1738,7 @@ internal sealed class WidgetWindow : IDisposable
     {
         var track = _chrome.SliderTrack;
         float t = Math.Clamp((x - track.X) / Math.Max(1f, track.Width), 0f, 1f);
-        double op = WidgetLimits.MinBackgroundOpacity + t * (WidgetLimits.MaxBackgroundOpacity - WidgetLimits.MinBackgroundOpacity);
+        double op = 0.2 + t * (1.0 - 0.2);
         op = Math.Round(op * 100.0) / 100.0;
         if (Math.Abs(op - _args.BackgroundOpacity) < 0.004) return;
         _args.BackgroundOpacity = op;

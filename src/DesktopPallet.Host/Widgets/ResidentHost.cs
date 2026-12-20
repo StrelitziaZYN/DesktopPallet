@@ -248,7 +248,6 @@ internal sealed class ResidentHost : IDisposable
                 Columns = item.Columns,
                 Rows = item.Rows,
                 Visible = true,
-                BackgroundOpacity = WidgetLimits.DefaultBackgroundOpacity,
             };
             if (string.IsNullOrWhiteSpace(entry.DisplayName)) entry.DisplayName = item.Name;
             var (x, y) = FindFreeSlot(cfg, entry.Columns, entry.Rows);
@@ -414,7 +413,6 @@ internal sealed class ResidentHost : IDisposable
                     Columns = item.Columns,
                     Rows = item.Rows,
                     Visible = true,
-                    BackgroundOpacity = WidgetLimits.DefaultBackgroundOpacity,
                 };
                 var (x, y) = FindFreeSlot(cfg, entry.Columns, entry.Rows);
                 entry.X = x;
@@ -577,11 +575,6 @@ internal sealed class ResidentHost : IDisposable
                         || em.GridOriginY != metrics.GridOriginY;
                     if (!structural && !metricsChanged)
                     {
-                        if (Math.Abs(existing.Opacity - w.BackgroundOpacity) >= 0.0005)
-                        {
-                            WriteLog($"opacity {w.Id} {existing.Opacity:0.00} -> {w.BackgroundOpacity:0.00}");
-                        }
-                        existing.SetOpacity(w.BackgroundOpacity);
                         existing.SetThemePreference(config.ThemeMode);
                         existing.MoveTo(w.X, w.Y);
                         continue;
@@ -634,7 +627,6 @@ internal sealed class ResidentHost : IDisposable
                 Rows = cfg.Rows,
                 X = cfg.X,
                 Y = cfg.Y,
-                BackgroundOpacity = cfg.BackgroundOpacity,
                 ThemeMode = themeMode,
                 Metrics = metrics,
                 Dpi = dpi,
@@ -645,11 +637,10 @@ internal sealed class ResidentHost : IDisposable
             var win = WidgetWindow.Create(args, _diag, _processWatch);
             win.PositionCommitted += OnPositionCommitted;
             win.GeometryCommitted += OnGeometryCommitted;
-            win.OpacityCommitted += OnOpacityCommitted;
             win.CloseRequested += OnCloseRequested;
             win.ChangePathRequested += OnChangePathRequested;
             _windows[cfg.Id] = win;
-            WriteLog($"create {cfg.Id} kind={cfg.Kind} folder={cfg.FolderPath} widgetId={cfg.WidgetId} cols={args.Columns} rows={args.Rows} pos={args.X},{args.Y} opacity={cfg.BackgroundOpacity:0.00} theme={themeMode}");
+            WriteLog($"create {cfg.Id} kind={cfg.Kind} folder={cfg.FolderPath} widgetId={cfg.WidgetId} cols={args.Columns} rows={args.Rows} pos={args.X},{args.Y} theme={themeMode}");
         }
         catch (Exception ex)
         {
@@ -742,25 +733,6 @@ internal sealed class ResidentHost : IDisposable
         catch (Exception ex)
         {
             WriteLog("geometry-save: " + ex.Message);
-        }
-    }
-
-    private void OnOpacityCommitted(string id, double opacity)
-    {
-        try
-        {
-            opacity = Math.Clamp(opacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity);
-            var cfg = _store.Load();
-            var widget = cfg.Widgets.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));
-            if (widget == null) return;
-            if (Math.Abs(widget.BackgroundOpacity - opacity) < 0.0005) return;
-            widget.BackgroundOpacity = opacity;
-            _store.Save(cfg);
-            WriteLog($"opacity-save {id} -> {opacity:0.00}");
-        }
-        catch (Exception ex)
-        {
-            WriteLog("opacity-save-fail: " + ex.Message);
         }
     }
 

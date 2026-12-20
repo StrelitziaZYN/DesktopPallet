@@ -31,7 +31,7 @@ internal sealed class WidgetScene
     public int Height { get; set; }
     public float Scale { get; set; } = 1f;
     /// <summary>托盘背景不透明度（0.2–1.0）；只影响底板 alpha，不影响文字与图标。</summary>
-    public float BackgroundOpacity { get; set; } = (float)WidgetLimits.DefaultBackgroundOpacity;
+    public float BackgroundOpacity { get; set; } = 0.8f;
     public bool IsLight { get; set; } = true;
     public byte AccentR { get; set; } = 0;
     public byte AccentG { get; set; } = 0x67;

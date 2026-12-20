@@ -1,0 +1,80 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.26100.0</TargetFramework>
+    <TargetPlatformMinVersion>10.0.17763.0</TargetPlatformMinVersion>
+    <RootNamespace>DesktopPallet.WinUI</RootNamespace>
+    <AssemblyName>DesktopPallet</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>..\DesktopPallet.Host\app.ico</ApplicationIcon>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <PlatformTarget>x64</PlatformTarget>
+    <UseWinUI>true</UseWinUI>
+    <EnableMsixTooling>false</EnableMsixTooling>
+    <!-- WinAppSDK 单文件发布需要 MSIX tooling 生成内嵌 resources.pri（非打包应用同样需要） -->
+    <EnableMsixTooling Condition="'$(Configuration)' == 'Release'">true</EnableMsixTooling>
+    <WindowsPackageType>None</WindowsPackageType>
+    <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
+    <SelfContained>true</SelfContained>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <DefineConstants>$(DefineConstants);DISABLE_XAML_GENERATED_MAIN</DefineConstants>
+    <Product>Desktop Pallet</Product>
+    <AssemblyTitle>Desktop Pallet</AssemblyTitle>
+    <Version>3.0.0</Version>
+    <InformationalVersion>V3.0</InformationalVersion>
+    <Description>Desktop Pallet - WinUI 3 edition</Description>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <IsAotCompatible>true</IsAotCompatible>
+    <PublishAot Condition="'$(Configuration)' == 'Release'">true</PublishAot>
+    <PublishSingleFile Condition="'$(Configuration)' == 'Release'">true</PublishSingleFile>
+    <IncludeAllContentForSelfExtract>true</IncludeAllContentForSelfExtract>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.7.2" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.28000.3231" />
+    <PackageReference Include="Microsoft.Windows.SDK.BuildTools.WinApp" Version="0.8.0" />
+    <PackageReference Include="Microsoft.Windows.CsWin32" Version="0.3.382" PrivateAssets="all" />
+  </ItemGroup>
+
+  <!-- 复用 V2.0 Host 的非 UI 基础设施（Win32/Shell/脚本宿主/组件框架），它们编译进本程序集，不改 Host 源码 -->
+  <ItemGroup>
+    <Compile Include="..\DesktopPallet.Host\Native\Win32.cs" Link="Shared\Win32.cs" />
+    <Compile Include="..\DesktopPallet.Host\Framework\IWidgetComponent.cs" Link="Shared\Framework\IWidgetComponent.cs" />
+    <Compile Include="..\DesktopPallet.Host\Framework\WidgetJson.cs" Link="Shared\Framework\WidgetJson.cs" />
+    <Compile Include="..\DesktopPallet.Host\Framework\ScriptHostRunner.cs" Link="Shared\Framework\ScriptHostRunner.cs" />
+    <Compile Include="..\DesktopPallet.Host\Framework\ScriptHostClient.cs" Link="Shared\Framework\ScriptHostClient.cs" />
+    <Compile Include="..\DesktopPallet.Host\Framework\ScriptWidgetComponent.cs" Link="Shared\Framework\ScriptWidgetComponent.cs" />
+    <Compile Include="..\DesktopPallet.Host\Framework\WidgetRegistry.cs" Link="Shared\Framework\WidgetRegistry.cs" />
+    <Compile Include="..\DesktopPallet.Host\Interop\ShellBridge.cs" Link="Shared\Interop\ShellBridge.cs" />
+    <Compile Include="..\DesktopPallet.Host\Interop\MetricsResolver.cs" Link="Shared\Interop\MetricsResolver.cs" />
+    <Compile Include="..\DesktopPallet.Host\Interop\ShellContextMenu.cs" Link="Shared\Interop\ShellContextMenu.cs" />
+    <Compile Include="..\DesktopPallet.Host\Interop\SystemPerformanceProbe.cs" Link="Shared\Interop\SystemPerformanceProbe.cs" />
+    <Compile Include="..\DesktopPallet.Host\Interop\DesktopProbe.cs" Link="Shared\Interop\DesktopProbe.cs" />
+    <Compile Include="..\DesktopPallet.Host\Widgets\IconLoader.cs" Link="Shared\Widgets\IconLoader.cs" />
+    <Compile Include="..\DesktopPallet.Host\Widgets\FileMover.cs" Link="Shared\Widgets\FileMover.cs" />
+    <AdditionalFiles Include="NativeMethods.txt" />
+    <None Include="NativeMethods.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DesktopPallet.Core\DesktopPallet.Core.csproj" />
+  </ItemGroup>
+
+  <!-- QuickJS: JIT 开发期用 build-dll/quickjs.dll；AOT 发布静态链接 build/quickjs.lib -->
+  <ItemGroup Condition="Exists('$(MSBuildThisFileDirectory)..\..\vendor\quickjs-ng\build-dll\quickjs.dll') and '$(PublishAot)' != 'true'">
+    <Content Include="..\..\vendor\quickjs-ng\build-dll\quickjs.dll" Link="quickjs.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <PropertyGroup>
+    <QuickJsLib>$(MSBuildThisFileDirectory)..\..\vendor\quickjs-ng\build\quickjs.lib</QuickJsLib>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(QuickJsLib)') and '$(PublishAot)' == 'true'">
+    <DirectPInvoke Include="quickjs" />
+    <LinkerArg Include="&quot;$(QuickJsLib)&quot;" />
+  </ItemGroup>
+
+</Project>

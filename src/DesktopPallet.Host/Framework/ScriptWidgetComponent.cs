@@ -25,7 +25,6 @@ internal sealed class WidgetInstanceConfig
     public string DisplayName { get; init; } = "";
     public int Columns { get; init; } = WidgetLimits.DefaultColumns;
     public int Rows { get; init; } = WidgetLimits.DefaultRows;
-    public double Opacity { get; init; } = WidgetLimits.DefaultBackgroundOpacity;
 }
 
 /// <summary>
@@ -409,7 +408,6 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         AppendJsonString(sb, inst?.DisplayName ?? "");
         sb.Append(",\"columns\":").Append(inst?.Columns ?? _descriptor.Columns);
         sb.Append(",\"rows\":").Append(inst?.Rows ?? _descriptor.Rows);
-        sb.Append(",\"opacity\":").Append((inst?.Opacity ?? WidgetLimits.DefaultBackgroundOpacity).ToString("0.###", CultureInfo.InvariantCulture));
         sb.Append("},\"locale\":\"zh-CN\"}");
         return sb.ToString();
     }

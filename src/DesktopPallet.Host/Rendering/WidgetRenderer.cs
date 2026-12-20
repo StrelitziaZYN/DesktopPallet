@@ -739,7 +739,7 @@ internal sealed class WidgetRenderer : IDisposable
             using var popBorder = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 30) : C(255, 255, 255, 46));
             dc.DrawRoundedRectangle(new RoundedRectangle(pop, 10f * scale, 10f * scale), popBorder, 1f * scale);
 
-            int percent = (int)Math.Round(Math.Clamp(s.BackgroundOpacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity) * 100.0);
+            int percent = (int)Math.Round(Math.Clamp(s.BackgroundOpacity, 0.2f, 1.0f) * 100.0);
             float padX = 12f * scale;
             dc.DrawText("背景不透明度", _popLabelFormat!, new Rect(pop.X + padX, pop.Y + 10f * scale, pop.Width - padX * 2f - 40f * scale, 18f * scale), textBrush);
             dc.DrawText(percent + "%", _popValueFormat!, new Rect(pop.X + pop.Width - padX - 44f * scale, pop.Y + 10f * scale, 44f * scale, 18f * scale), textBrush);
@@ -749,8 +749,8 @@ internal sealed class WidgetRenderer : IDisposable
             using var trackBg = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 34) : C(255, 255, 255, 52));
             FillRound(dc, track, trackR, trackBg);
 
-            float t = (float)((Math.Clamp(s.BackgroundOpacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity) - WidgetLimits.MinBackgroundOpacity)
-                / (WidgetLimits.MaxBackgroundOpacity - WidgetLimits.MinBackgroundOpacity));
+            float t = (float)((Math.Clamp(s.BackgroundOpacity, 0.2f, 1.0f) - 0.2f)
+                / (1.0f - 0.2f));
             using var accentBrush = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB));
             using var knobBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA));
             float knobR = 6f * scale;

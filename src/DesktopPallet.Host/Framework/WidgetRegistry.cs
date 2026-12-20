@@ -180,7 +180,6 @@ internal sealed class WidgetRegistry : IDisposable
             DisplayName = cfg.DisplayName ?? "",
             Columns = cfg.Columns,
             Rows = cfg.Rows,
-            Opacity = cfg.BackgroundOpacity,
         };
         var cmp = ScriptWidgetComponent.TryCreateInstance(tpl.Manifest, tpl.Script, _hostContext, instance, log);
         if (cmp != null && onEffect != null) cmp.EffectRequested += onEffect;
