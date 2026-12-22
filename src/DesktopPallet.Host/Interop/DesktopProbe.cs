@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 using DesktopPallet.Host.Native;
 using Windows.Win32;
@@ -220,7 +221,14 @@ internal static class DesktopProbe
         return null;
     }
 
-    /// <summary>桌面图标列表视图的客户区原点（屏幕坐标），作为网格对齐基准。</summary>
+    /// <summary>
+    /// 桌面图标网格原点（屏幕坐标，物理像素），作为网格对齐基准。
+    /// 注意：桌面 SysListView32 覆盖整个虚拟屏幕（多显示器时其客户区原点 = 虚拟屏幕左上角）；
+    /// 例如存在位于主屏上方的显示器时，客户区原点为 (0,-1080) 而非图标网格起点。
+    /// 实测（LVM_GETITEMPOSITION）主屏图标的单元格 (0,0) 从主显示器左上角开始，
+    /// 因此原点必须取主显示器 rcMonitor 左上角（标准坐标为 (0,0)），不能再直接用 ListView 客户区原点，
+    /// 否则托盘网格会按 cellHeight 取模产生整体纵向/横向偏移（图标下沉）。
+    /// </summary>
     public static bool TryGetListViewOrigin(DesktopLayerSnapshot snap, out int originX, out int originY)
     {
         originX = 0;
@@ -228,6 +236,21 @@ internal static class DesktopProbe
         if (snap.DefViewHwnd == IntPtr.Zero) return false;
         var listView = Win32.FindWindowExW(snap.DefViewHwnd, IntPtr.Zero, "SysListView32", null);
         if (listView == IntPtr.Zero) return false;
+
+        // 主显示器（主屏左上角即图标网格原点）
+        var mon = Win32.MonitorFromPoint(new Win32.POINT(0, 0), Win32.MONITOR_DEFAULTTONEAREST);
+        if (mon != IntPtr.Zero)
+        {
+            var mi = new Win32.MONITORINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Win32.MONITORINFO>() };
+            if (Win32.GetMonitorInfoW(mon, ref mi))
+            {
+                originX = mi.rcMonitor.Left;
+                originY = mi.rcMonitor.Top;
+                return true;
+            }
+        }
+
+        // 回退：单显示器/传统布局下 ListView 客户区原点与图标网格起点一致
         var pt = new Win32.POINT(0, 0);
         if (!Win32.ClientToScreen(listView, ref pt)) return false;
         originX = pt.X;
@@ -250,15 +273,21 @@ internal static class DesktopProbe
             var style = (long)Win32.GetWindowLongPtr(hwnd, Win32.GWL_STYLE).ToInt64();
             var newStyle = (style & ~(long)Win32.WS_POPUP) | Win32.WS_CHILD | Win32.WS_CLIPSIBLINGS;
             Win32.SetWindowLongPtr(hwnd, Win32.GWL_STYLE, new IntPtr(newStyle));
-            Win32.SetParent(hwnd, target);
-            if (Win32.GetParent(hwnd) == target)
+            Marshal.SetLastPInvokeError(0);
+            IntPtr prevParent = Win32.SetParent(hwnd, target);
+            int err = Marshal.GetLastWin32Error();
+            var parentNow = Win32.GetParent(hwnd);
+            if (parentNow == target)
             {
                 // 父窗口坐标系换算（WorkerW 通常位于屏幕原点）
                 var pt = new Win32.POINT(x, y);
                 Win32.ScreenToClient(target, ref pt);
                 Win32.SetWindowPos(hwnd, Win32.HWND_TOP, pt.X, pt.Y, w, h, Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
-                return ("workerw-desktop", target, snap.HostWorkerWClass, $"SetParent -> {snap.HostWorkerWClass}@{snap.HostWorkerWHex}; coords=({pt.X},{pt.Y})");
+                string okDetail = $"SetParent -> {snap.HostWorkerWClass}@{snap.HostWorkerWHex}; coords=({pt.X},{pt.Y})";
+                LogEmbed("workerw-desktop", okDetail);
+                return ("workerw-desktop", target, snap.HostWorkerWClass, okDetail);
             }
+            LogEmbed("embed-fail", $"SetParent failed: target={snap.HostWorkerWClass}@{snap.HostWorkerWHex} prev={Win32.HwndHex(prevParent)} err={err} parentNow={Win32.HwndHex(parentNow)} exStyle={Win32.HwndHex(Win32.GetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE))}; {snap.Summary}");
             // 失败：还原顶层样式
             Win32.SetParent(hwnd, IntPtr.Zero);
             newStyle = (style & ~(long)Win32.WS_CHILD) | Win32.WS_POPUP;
@@ -270,6 +299,22 @@ internal static class DesktopProbe
         ex |= Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE;
         Win32.SetWindowLongPtr(hwnd, Win32.GWL_EXSTYLE, new IntPtr(ex));
         Win32.SetWindowPos(hwnd, Win32.HWND_BOTTOM, x, y, w, h, Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
+        LogEmbed("bottom-most", $"target=0? {snap.HostWorkerW == IntPtr.Zero}; requestedMode={requestedMode}; {snap.Summary}");
         return ("bottom-most", IntPtr.Zero, "", "WorkerW embed unavailable -> bottom-most tool window");
+    }
+
+    /// <summary>把桌面层嵌入结果写入 host.log，便于现场排查 Win+D 常驻失效原因。</summary>
+    private static void LogEmbed(string mode, string detail)
+    {
+        try
+        {
+            Directory.CreateDirectory(DesktopPallet.Core.ConfigPaths.RootDirectory);
+            File.AppendAllText(DesktopPallet.Core.ConfigPaths.HostLogFile,
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} embed: mode={mode}; {detail}{Environment.NewLine}");
+        }
+        catch
+        {
+            // 日志失败不影响窗口创建
+        }
     }
 }

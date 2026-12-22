@@ -25,7 +25,6 @@ internal sealed class WidgetInstanceConfig
     public string DisplayName { get; init; } = "";
     public int Columns { get; init; } = WidgetLimits.DefaultColumns;
     public int Rows { get; init; } = WidgetLimits.DefaultRows;
-    public double Opacity { get; init; } = WidgetLimits.DefaultBackgroundOpacity;
 }
 
 /// <summary>
@@ -127,7 +126,8 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
             var allowed = granted & (WidgetCapability.Render | WidgetCapability.Interact
                 | WidgetCapability.Timer | WidgetCapability.DesktopMetrics | WidgetCapability.Theme
                 | WidgetCapability.LocalStorage | WidgetCapability.System | WidgetCapability.Performance
-                | WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps);
+                | WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps
+                | WidgetCapability.Media);
             descriptor.Capabilities = allowed;
 
             var cmp = new ScriptWidgetComponent(descriptor, script, m.Version,
@@ -281,6 +281,7 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         sb.Append(",\"shell\":").Append((caps & WidgetCapability.Shell) != 0 ? "true" : "false");
         sb.Append(",\"fileOps\":").Append((caps & WidgetCapability.FileOps) != 0 ? "true" : "false");
         sb.Append(",\"perf\":").Append((caps & WidgetCapability.Performance) != 0 ? "true" : "false");
+        sb.Append(",\"media\":").Append((caps & WidgetCapability.Media) != 0 ? "true" : "false");
         sb.Append('}');
 
         // 外框布局规范（只读）：widget 据此在 frame.Slots 中声明槽位图标与命令；Core 解析时同源校验
@@ -319,6 +320,12 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         {
             // Core 侧节流采集系统级快照，注入 dp.perfData；脚本经 dp.perf.snapshot() 只读取用。
             sb.Append(",\"perfData\":").Append(SystemPerformanceProbe.Shared.TryGetSnapshot(500));
+        }
+
+        if ((caps & WidgetCapability.Media) != 0)
+        {
+            // 系统媒体会话只读快照（GSMTC）：注入 dp.mediaData，脚本经 dp.media.list() 读取。
+            sb.Append(",\"mediaData\":").Append(MediaProbe.BuildJson());
         }
 
         if ((caps & WidgetCapability.System) != 0)
@@ -385,6 +392,8 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
                 sb.Append(",\"name\":");
                 AppendJsonString(sb, e.Name);
                 sb.Append(",\"isDir\":").Append(e.IsDirectory ? "true" : "false");
+                // 隐藏属性（FileAttributes.Hidden）：供文件夹插件设置页“显示/隐藏隐藏文件”过滤
+                sb.Append(",\"hidden\":").Append((e.Attributes & (uint)FileAttributes.Hidden) != 0 ? "true" : "false");
                 sb.Append(",\"size\":").Append(e.Length);
                 sb.Append(",\"modifiedUtc\":");
                 AppendJsonString(sb, e.LastWriteUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
@@ -409,7 +418,6 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         AppendJsonString(sb, inst?.DisplayName ?? "");
         sb.Append(",\"columns\":").Append(inst?.Columns ?? _descriptor.Columns);
         sb.Append(",\"rows\":").Append(inst?.Rows ?? _descriptor.Rows);
-        sb.Append(",\"opacity\":").Append((inst?.Opacity ?? WidgetLimits.DefaultBackgroundOpacity).ToString("0.###", CultureInfo.InvariantCulture));
         sb.Append("},\"locale\":\"zh-CN\"}");
         return sb.ToString();
     }
@@ -440,8 +448,13 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
                 if (el.ValueKind != JsonValueKind.Object) continue;
                 string type = el.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() ?? "" : "";
                 string refName = el.TryGetProperty("ref", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() ?? "" : "";
+                string action = el.TryGetProperty("action", out var a) && a.ValueKind == JsonValueKind.String ? a.GetString() ?? "" : "";
                 if (type.Length == 0) continue;
-                if ((_descriptor.Capabilities & WidgetCapability.Shell) == 0)
+                // 按动作类型匹配所需能力位：文件/Shell 动作需要 Shell；媒体控制需要 Media
+                var needed = string.Equals(type, "media", StringComparison.OrdinalIgnoreCase)
+                    ? WidgetCapability.Media
+                    : WidgetCapability.Shell;
+                if ((_descriptor.Capabilities & needed) == 0)
                 {
                     Audit("effect-denied", $"type={type} ref={refName} reason=capability");
                     continue;
@@ -451,7 +464,7 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
                     Audit("effect-denied", $"type={type} ref={refName} reason=non-gesture");
                     continue;
                 }
-                ExecuteEffect(type, refName);
+                ExecuteEffect(type, refName, action);
             }
         }
         catch (Exception ex)
@@ -460,10 +473,16 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         }
     }
 
-    private void ExecuteEffect(string type, string refName)
+    private void ExecuteEffect(string type, string refName, string action = "")
     {
         switch (type)
         {
+            case "media":
+            {
+                bool ok = MediaProbe.Control(refName, action);
+                Audit("effect-exec", $"type=media action={action} app={refName} result={(ok ? "ok" : "fail")}");
+                return;
+            }
             case "open":
             {
                 string? full = ValidateScopeRef(refName);

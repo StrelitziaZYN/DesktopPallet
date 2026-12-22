@@ -34,11 +34,11 @@ internal static class DialogLayoutCalculator
     public const int LogicalWidth = 468;
     public const int LogicalHeight = 184;
 
-    public static DialogLayout Compute(int width, int height, float scale)
+    public static DialogLayout Compute(int width, int height, float scale, float topOffset = 0f)
     {
         float s = Math.Max(0.5f, scale);
         float mx = 20f * s;
-        float top = 16f * s;
+        float top = topOffset + 16f * s;
         var label = new RectangleF(mx, top, Math.Max(1f, width - mx * 2f), 18f * s);
         float editY = label.Bottom + 6f * s;
         float editH = 34f * s;
@@ -76,6 +76,14 @@ internal sealed class DialogScene
     public bool EditFocused { get; set; }
     public bool EditEmpty { get; set; } = true;
     public DialogLayout Layout { get; set; }
+    /// <summary>标题栏文字（自绘一体化标题栏）。</summary>
+    public string Title { get; set; } = "";
+    /// <summary>关闭按钮是否被鼠标悬停。</summary>
+    public bool CloseHover { get; set; }
+    /// <summary>关闭按钮是否被按下。</summary>
+    public bool ClosePressed { get; set; }
+    /// <summary>标题栏物理高度（自绘一体化标题栏）。</summary>
+    public float TitleBarHeight { get; set; }
 }
 
 /// <summary>对话框 D2D（HwndRenderTarget）自绘：Fluent 圆角编辑框、按钮与文字；文字输入由原生 EDIT 子窗口承担。</summary>
@@ -94,7 +102,13 @@ internal sealed class DialogRenderer : IDisposable
     private IDWriteTextFormat? _rowNameFormat;
     private IDWriteTextFormat? _rowSubFormat;
     private IDWriteTextFormat? _badgeFormat;
+    private IDWriteTextFormat? _titleBarFormat;
+    private IDWriteTextFormat? _titleBarGlyphFormat;
     private float _fmtScale = -1f;
+
+    // 统一悬浮高光动画：对话框按钮与组件管理列表行/控件共用同一套聚焦过渡。
+    private readonly HoverHighlightGroup _hoverAnim = new();
+    public bool HoverAnimating => _hoverAnim.Active;
 
     public bool Ready => _rt != null;
 
@@ -194,6 +208,17 @@ internal sealed class DialogRenderer : IDisposable
         _badgeFormat.WordWrapping = WordWrapping.NoWrap;
         _badgeFormat.TextAlignment = TextAlignment.Center;
         _badgeFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
+        _titleBarFormat = _dwrite.CreateTextFormat("Segoe UI", FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13f * s);
+        _titleBarFormat.WordWrapping = WordWrapping.NoWrap;
+        _titleBarFormat.TextAlignment = TextAlignment.Leading;
+        _titleBarFormat.ParagraphAlignment = ParagraphAlignment.Center;
+        _titleBarFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+
+        _titleBarGlyphFormat = _dwrite.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11f * s);
+        _titleBarGlyphFormat.WordWrapping = WordWrapping.NoWrap;
+        _titleBarGlyphFormat.TextAlignment = TextAlignment.Center;
+        _titleBarGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
     }
 
     private void DisposeFormats()
@@ -208,6 +233,8 @@ internal sealed class DialogRenderer : IDisposable
         _rowNameFormat?.Dispose(); _rowNameFormat = null;
         _rowSubFormat?.Dispose(); _rowSubFormat = null;
         _badgeFormat?.Dispose(); _badgeFormat = null;
+        _titleBarFormat?.Dispose(); _titleBarFormat = null;
+        _titleBarGlyphFormat?.Dispose(); _titleBarGlyphFormat = null;
     }
 
     public void Draw(DialogScene s)
@@ -218,6 +245,15 @@ internal sealed class DialogRenderer : IDisposable
         float sc = Math.Max(0.5f, s.Scale);
         var layout = s.Layout;
         bool light = s.IsLight;
+        _hoverAnim.BeginFrame();
+
+        void DrawButtonHover(string key, RectangleF rect, float radius, int id, float alphaScale = 1f)
+        {
+            if (s.HoverButton != id) return;
+            if (s.PressedButton == id) return;
+            // 按钮悬浮统一为 Liquid Glass 边缘亮线（无填充）
+            HoverHighlight.DrawGlassEdge(rt, rect, radius, light, s.AccentR, s.AccentG, s.AccentB, sc, alphaScale);
+        }
 
         Color4 bg = light ? C(0xF3, 0xF3, 0xF3) : C(0x20, 0x20, 0x20);
         Color4 text = light ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA);
@@ -227,7 +263,12 @@ internal sealed class DialogRenderer : IDisposable
         Color4 accent = C(s.AccentR, s.AccentG, s.AccentB);
 
         rt.BeginDraw();
-        rt.Clear(bg);
+        rt.Clear(new Color4(0, 0, 0, 0));
+        // Liquid Glass 背景：对话框整体应用玻璃材质（覆盖含标题栏的完整客户区）
+        LiquidGlass.DrawGlassPanel(rt, new RectangleF(0.5f * sc, 0.5f * sc,
+            Math.Max(1f, s.Width - 1f * sc), Math.Max(1f, s.Height - 1f * sc)), 12f * sc, sc,
+            light, s.AccentR, s.AccentG, s.AccentB);
+        DrawTitleBar(rt, s, sc, light);
         using var textBrush = rt.CreateSolidColorBrush(text);
         using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
         using var accentBrush = rt.CreateSolidColorBrush(accent);
@@ -263,6 +304,7 @@ internal sealed class DialogRenderer : IDisposable
 
         // 文件夹浏览按钮
         DrawButtonBg(rt, layout.Browse, DialogButton.Browse, s, light, false, accent, radius, sc);
+        DrawButtonHover("dlg:browse", layout.Browse, radius, DialogButton.Browse);
         if (_glyphFormat != null)
         {
             var glyphColor = light ? C(0x2B, 0x31, 0x3C) : C(0xE6, 0xEA, 0xF2);
@@ -283,28 +325,70 @@ internal sealed class DialogRenderer : IDisposable
 
         // 取消按钮
         DrawButtonBg(rt, layout.Cancel, DialogButton.Cancel, s, light, true, accent, radius, sc);
+        DrawButtonHover("dlg:cancel", layout.Cancel, radius, DialogButton.Cancel);
         if (_btnFormat != null)
         {
             rt.DrawText("取消", _btnFormat, R(layout.Cancel), textBrush);
         }
 
-        // 主按钮（强调色）
+        // 主按钮（强调色）：悬浮时叠加高光背景，不再压暗/混色
         bool pressedPrimary = s.PressedButton == DialogButton.Primary;
-        bool hoverPrimary = s.HoverButton == DialogButton.Primary;
-        Color4 primaryColor = accent;
-        if (pressedPrimary) primaryColor = Mix(accent, C(0, 0, 0), 0.22f);
-        else if (hoverPrimary) primaryColor = Mix(accent, C(255, 255, 255), 0.12f);
+        Color4 primaryColor = pressedPrimary ? Mix(accent, C(0, 0, 0), 0.22f) : accent;
         using (var primaryBrush = rt.CreateSolidColorBrush(primaryColor))
         {
             rt.FillRoundedRectangle(new RoundedRectangle(layout.Primary, radius, radius), primaryBrush);
         }
+        // 强调色主按钮：叠加低强度高光（保留白字对比度）
+        DrawButtonHover("dlg:primary", layout.Primary, radius, DialogButton.Primary, 0.30f);
         if (_btnFormat != null)
         {
             using var whiteBrush = rt.CreateSolidColorBrush(C(255, 255, 255));
             rt.DrawText(s.PrimaryText, _btnFormat, R(layout.Primary), whiteBrush);
         }
 
+        _hoverAnim.EndFrame();
         rt.EndDraw();
+    }
+
+    /// <summary>绘制一体化标题：不绘制独立玻璃条或分隔线，标题文字与关闭按钮直接浮在下方统一 Liquid Glass 面板上，与内容区融为一体。</summary>
+    private void DrawTitleBar(ID2D1HwndRenderTarget rt, DialogScene s, float sc, bool light)
+    {
+        float titleH = s.TitleBarHeight > 1f ? s.TitleBarHeight : GlassTitleBar.Height(sc);
+        if (titleH < 4f) return;
+        var titleRect = new RectangleF(0, 0, s.Width, titleH);
+
+        // 标题文字（左对齐，垂直居中），直接绘制在统一玻璃面板上
+        if (_titleBarFormat != null && s.Title.Length > 0)
+        {
+            using var titleBrush = rt.CreateSolidColorBrush(light ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA));
+            var textRect = new RectangleF(titleRect.X + 16f * sc, titleRect.Y,
+                Math.Max(1f, titleRect.Width - 16f * sc - GlassTitleBar.CloseButtonSize * sc), titleRect.Height);
+            rt.DrawText(s.Title, _titleBarFormat, R(textRect), titleBrush);
+        }
+
+        // 关闭按钮（×）：自绘，支持 hover / pressed 反馈
+        var closeRect = GlassTitleBar.CloseButtonRect(titleRect, sc);
+        float glyphSize = 16f * sc;
+        float cx = closeRect.X + closeRect.Width / 2f;
+        float cy = closeRect.Y + closeRect.Height / 2f;
+        var glyphRect = new RectangleF(cx - glyphSize / 2f, cy - glyphSize / 2f, glyphSize, glyphSize);
+
+        if (s.ClosePressed)
+        {
+            using var pressBrush = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 34) : C(255, 255, 255, 40));
+            rt.FillRoundedRectangle(new RoundedRectangle(closeRect, 8f * sc, 8f * sc), pressBrush);
+        }
+        else if (s.CloseHover)
+        {
+            using var hoverBrush = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 20) : C(255, 255, 255, 26));
+            rt.FillRoundedRectangle(new RoundedRectangle(closeRect, 8f * sc, 8f * sc), hoverBrush);
+        }
+
+        if (_titleBarGlyphFormat != null)
+        {
+            using var glyphBrush = rt.CreateSolidColorBrush(light ? C(0x2B, 0x31, 0x3C) : C(0xE6, 0xEA, 0xF2));
+            rt.DrawText("\uE711", _titleBarGlyphFormat, new Rect(glyphRect.X, glyphRect.Y, glyphRect.Width, glyphRect.Height), glyphBrush);
+        }
     }
 
     /// <summary>组件管理界面：左侧组件列表（开关 + 增加托盘）+ 右侧实例管理区（状态/资源/快速关闭）+ 底部状态栏。</summary>
@@ -316,27 +400,33 @@ internal sealed class DialogRenderer : IDisposable
         float sc = Math.Max(0.5f, owner.Scale);
         bool light = owner.IsLight;
         var layout = m.Layout;
+        _hoverAnim.BeginFrame();
+
+        void DrawHover(string key, RectangleF rect, float radius)
+        {
+            // 组件管理列表行/控件悬浮统一为 Liquid Glass 边缘亮线（无填充）
+            HoverHighlight.DrawGlassEdge(rt, rect, radius, light, owner.AccentR, owner.AccentG, owner.AccentB, sc);
+        }
 
         Color4 bg = light ? C(0xF3, 0xF3, 0xF3) : C(0x20, 0x20, 0x20);
         Color4 text = light ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA);
         Color4 secondary = light ? C(0x5B, 0x5B, 0x5B) : C(0xB8, 0xBC, 0xC4);
-        Color4 listBg = light ? C(255, 255, 255) : C(0x2B, 0x2B, 0x2B);
         Color4 listBorder = light ? C(0, 0, 0, 34) : C(255, 255, 255, 40);
         Color4 accent = C(owner.AccentR, owner.AccentG, owner.AccentB);
         Color4 accentTint = light ? C(owner.AccentR, owner.AccentG, owner.AccentB, 28) : C(owner.AccentR, owner.AccentG, owner.AccentB, 48);
-        Color4 accentSoft = light ? C(owner.AccentR, owner.AccentG, owner.AccentB, 46) : C(owner.AccentR, owner.AccentG, owner.AccentB, 72);
-        Color4 hoverTint = light ? C(0, 0, 0, 12) : C(255, 255, 255, 20);
         Color4 controlBg = light ? C(255, 255, 255) : C(0x33, 0x33, 0x33);
 
         rt.BeginDraw();
-        rt.Clear(bg);
+        rt.Clear(new Color4(0, 0, 0, 0));
+        // Liquid Glass 背景：组件管理窗口整体应用玻璃材质（覆盖含标题栏的完整客户区）
+        LiquidGlass.DrawGlassPanel(rt, new RectangleF(0.5f * sc, 0.5f * sc,
+            Math.Max(1f, owner.Width - 1f * sc), Math.Max(1f, owner.Height - 1f * sc)), 12f * sc, sc,
+            light, owner.AccentR, owner.AccentG, owner.AccentB);
+        DrawTitleBar(rt, owner, sc, light);
         using var textBrush = rt.CreateSolidColorBrush(text);
         using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
         using var accentBrush = rt.CreateSolidColorBrush(accent);
         using var accentTintBrush = rt.CreateSolidColorBrush(accentTint);
-        using var accentSoftBrush = rt.CreateSolidColorBrush(accentSoft);
-        using var hoverBrush = rt.CreateSolidColorBrush(hoverTint);
-        using var listBgBrush = rt.CreateSolidColorBrush(listBg);
         using var listBorderBrush = rt.CreateSolidColorBrush(listBorder);
         using var whiteBrush = rt.CreateSolidColorBrush(C(255, 255, 255));
         using var controlBgBrush = rt.CreateSolidColorBrush(controlBg);
@@ -354,12 +444,16 @@ internal sealed class DialogRenderer : IDisposable
         }
 
         float radius = 8f * sc;
-        var compRR = new RoundedRectangle(layout.ComponentBox, radius, radius);
-        rt.FillRoundedRectangle(compRR, listBgBrush);
-        rt.DrawRoundedRectangle(compRR, listBorderBrush, 1f * sc);
-        var instRR = new RoundedRectangle(layout.InstanceBox, radius, radius);
-        rt.FillRoundedRectangle(instRR, listBgBrush);
-        rt.DrawRoundedRectangle(instRR, listBorderBrush, 1f * sc);
+        // 移除白色色块底板：左右两栏不再填充白色圆角背景，内容直接落在 Liquid Glass 面板上。
+        // 仅在两栏之间的空隙居中处保留一根细分隔线（不随分辨率变化的 1 物理像素视觉线）。
+        float dividerX = layout.ComponentBox.Right + (layout.InstanceBox.X - layout.ComponentBox.Right) / 2f;
+        float dividerTop = layout.ComponentBox.Y;
+        float dividerBottom = layout.ComponentBox.Bottom;
+        using (var dividerBrush = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 34) : C(255, 255, 255, 40)))
+        {
+            // 细分隔线：以 1 物理像素绘制（HwndRenderTarget 坐标即物理像素），不随 scale 变化
+            rt.FillRectangle(new RectangleF(dividerX - 0.5f, dividerTop, 1f, Math.Max(1f, dividerBottom - dividerTop)), dividerBrush);
+        }
 
         void DrawScrollbar(RectangleF box, int total, int visible, int scroll)
         {
@@ -403,10 +497,12 @@ internal sealed class DialogRenderer : IDisposable
                 if (idx == m.SelectedIndex)
                 {
                     rt.FillRoundedRectangle(new RoundedRectangle(rowRect, rowRadius, rowRadius), accentTintBrush);
+                    // 选中行：静态边缘 rimlight 轮廓高光（统一 Liquid Glass 视觉）
+                    LiquidGlass.DrawRimlight(rt, rowRect, rowRadius, sc, light, owner.AccentR, owner.AccentG, owner.AccentB, -0.6f, -0.6f, 0.5f);
                 }
-                else if (idx == m.HoverIndex)
+                if (idx == m.HoverIndex)
                 {
-                    rt.FillRoundedRectangle(new RoundedRectangle(rowRect, rowRadius, rowRadius), hoverBrush);
+                    DrawHover("mgr:row:" + idx, rowRect, rowRadius);
                 }
 
                 float textX = rowRect.X + 12f * sc;
@@ -434,23 +530,22 @@ internal sealed class DialogRenderer : IDisposable
                 var sw = WidgetManagerLayoutCalc.SwitchRect(rowRect, sc);
                 bool swHover = m.HoverControl == WidgetManagerScene.ControlSwitch && m.HoverControlIndex == idx;
                 float swR = sw.Height / 2f;
+                if (swHover)
+                {
+                    // 开关悬浮：玻璃边缘亮线环绕开关（外扩少许，轨道与滑块保持清晰）
+                    float halo = 5f * sc;
+                    DrawHover("mgr:sw:" + idx,
+                        new RectangleF(sw.X - halo, sw.Y - halo, sw.Width + halo * 2f, sw.Height + halo * 2f), swR + halo);
+                }
                 if (item.Enabled)
                 {
-                    if (swHover)
-                    {
-                        Color4 hoverAccent = Mix(accent, C(255, 255, 255), 0.12f);
-                        using var hb = rt.CreateSolidColorBrush(hoverAccent);
-                        rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), hb);
-                    }
-                    else
-                    {
-                        rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), accentBrush);
-                    }
+                    rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), accentBrush);
+                    // 开关（开）：静态边缘 rimlight 轮廓高光
+                    LiquidGlass.DrawRimlight(rt, sw, swR, sc, light, owner.AccentR, owner.AccentG, owner.AccentB, -0.6f, -0.6f, 0.45f);
                 }
                 else
                 {
-                    using var off = rt.CreateSolidColorBrush(swHover ? (light ? C(0, 0, 0, 58) : C(255, 255, 255, 74))
-                        : (light ? C(0, 0, 0, 40) : C(255, 255, 255, 52)));
+                    using var off = rt.CreateSolidColorBrush(light ? C(0, 0, 0, 40) : C(255, 255, 255, 52));
                     rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), off);
                 }
                 float knobR = (sw.Height - 6f * sc) / 2f;
@@ -462,9 +557,12 @@ internal sealed class DialogRenderer : IDisposable
                 // 「增加托盘」：每次点击为组件新增一个实例并立即启动
                 var add = WidgetManagerLayoutCalc.AddRect(rowRect, sc);
                 bool addHover = m.HoverControl == WidgetManagerScene.ControlAdd && m.HoverControlIndex == idx;
-                if (addHover) rt.FillRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), accentSoftBrush);
-                else rt.FillRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), controlBgBrush);
-                rt.DrawRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), addHover ? accentBrush : listBorderBrush, 1f * sc);
+                rt.FillRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), controlBgBrush);
+                if (addHover) DrawHover("mgr:add:" + idx, add, 11f * sc);
+                // 悬浮反馈仅由玻璃边缘亮线承担，静态描边保持不变
+                rt.DrawRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), listBorderBrush, 1f * sc);
+                // 静态边缘 rimlight 轮廓高光（统一 Liquid Glass 视觉）
+                LiquidGlass.DrawRimlight(rt, add, 11f * sc, sc, light, owner.AccentR, owner.AccentG, owner.AccentB, -0.6f, -0.6f, 0.4f);
                 if (_badgeFormat != null)
                 {
                     rt.DrawText("增加托盘", _badgeFormat, R(add), addHover ? accentBrush : textBrush);
@@ -496,7 +594,7 @@ internal sealed class DialogRenderer : IDisposable
                 float rowRadius = 6f * sc;
                 if (idx == m.InstanceHover)
                 {
-                    rt.FillRoundedRectangle(new RoundedRectangle(rowRect, rowRadius, rowRadius), hoverBrush);
+                    DrawHover("mgr:inst:" + idx, rowRect, rowRadius);
                 }
 
                 float textX = rowRect.X + 12f * sc;
@@ -520,6 +618,8 @@ internal sealed class DialogRenderer : IDisposable
                 if (inst.Running)
                 {
                     rt.FillRoundedRectangle(new RoundedRectangle(badge, badgeR, badgeR), accentBrush);
+                    // 状态徽章（运行中）：静态边缘 rimlight 轮廓高光
+                    LiquidGlass.DrawRimlight(rt, badge, badgeR, sc, light, owner.AccentR, owner.AccentG, owner.AccentB, -0.6f, -0.6f, 0.45f);
                     if (_badgeFormat != null) rt.DrawText("运行中", _badgeFormat, R(badge), whiteBrush);
                 }
                 else
@@ -531,17 +631,11 @@ internal sealed class DialogRenderer : IDisposable
                 // 快速关闭 / 重新启动
                 var action = WidgetManagerLayoutCalc.ActionRect(rowRect, sc);
                 bool actHover = m.HoverControl == WidgetManagerScene.ControlInstanceAction && m.HoverControlIndex == idx;
-                if (actHover)
-                {
-                    Color4 hbColor = light ? C(0, 0, 0, 18) : C(255, 255, 255, 34);
-                    using var hb = rt.CreateSolidColorBrush(hbColor);
-                    rt.FillRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), hb);
-                }
-                else
-                {
-                    rt.FillRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), controlBgBrush);
-                }
+                rt.FillRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), controlBgBrush);
+                if (actHover) DrawHover("mgr:act:" + idx, action, 6f * sc);
                 rt.DrawRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), listBorderBrush, 1f * sc);
+                // 静态边缘 rimlight 轮廓高光（统一 Liquid Glass 视觉）
+                LiquidGlass.DrawRimlight(rt, action, 6f * sc, sc, light, owner.AccentR, owner.AccentG, owner.AccentB, -0.6f, -0.6f, 0.4f);
                 if (_badgeFormat != null)
                 {
                     rt.DrawText(inst.Running ? "关闭" : "启动", _badgeFormat, R(action), textBrush);
@@ -560,15 +654,14 @@ internal sealed class DialogRenderer : IDisposable
                 rt.DrawText(m.Rejected, _hintFormat, R(layout.Rejected), secondaryBrush);
         }
 
+        _hoverAnim.EndFrame();
         rt.EndDraw();
     }
 
     private void DrawButtonBg(ID2D1HwndRenderTarget rt, RectangleF rect, int id, DialogScene s, bool light, bool bordered, Color4 accent, float radius, float sc)
     {
-        bool hover = s.HoverButton == id;
         bool pressed = s.PressedButton == id;
         Color4 fill = light ? C(255, 255, 255) : C(0x2D, 0x2D, 0x2D);
-        if (hover) fill = Mix(fill, light ? C(0, 0, 0) : C(255, 255, 255), light ? 0.05f : 0.08f);
         if (pressed) fill = Mix(fill, light ? C(0, 0, 0) : C(255, 255, 255), light ? 0.11f : 0.16f);
         using var fillBrush = rt.CreateSolidColorBrush(fill);
         var rr = new RoundedRectangle(rect, radius, radius);

@@ -98,7 +98,7 @@ V2.0 已移除：`publisher`、`entrySha256`、`dllSha256`；`isolation` 仅作�
 - 计算规则：`grant = manifest 声明 ∩ hostPolicy ∩ 用户同意`；作用域（文件根目录、HTTP 域名白名单）来自**组件配置**，不来自 manifest。
 - 注入方式：Host 按 `grant` 生成桥对象，只注入获准成员——未获准的能力在脚本里不存在，而不是调用时才报错。
 - 每次调用复检作用域与配额，防止脚本篡改自己持有的对象；桥对象冻结、无原型链；跨边界只传原始值与 JSON，不传指针或句柄。
-- 敏感能力（`File` / `Network` / `System` / `Performance`）首次启用需用户确认，写入 `%LOCALAPPDATA%\DesktopPallet\grants.json`，可在管理界面撤销。
+- 敏感能力（`File` / `Network` / `System` / `Performance`）按 manifest 显式声明授予，能力授予与审计记录随配置落在程序目录（无独立 `grants.json`）。
 
 ### 6.1 能力原语
 
@@ -121,7 +121,7 @@ V2.0 已移除：`publisher`、`entrySha256`、`dllSha256`；`isolation` 仅作�
 ### 6.1.1 标题图标、外框槽位与拖动排序（widget 承载）
 
 - **标题图标**：`WidgetFrame.Icon` 由 widget 声明别名（如 `perf` → 性能监视器折线图），Core 解析为 Segoe 字形；folder 托盘无此字段时保持文件夹图标。标题栏路径按钮对外部组件渲染为设置齿轮，点击向 widget 发 `settings` 命令，设置页面由 widget 自行绘制。
-- **外框槽位规范**：Core 定义固定 chrome 布局（`topRight`=关闭、`bottomLeft`=设置/路径、`bottomCenter`=标题、`bottomRight`=透明度），并额外开放可声明槽位 `topLeft`（与关闭按钮镜像）。Core 通过 `dp.layout = { slots, icons }` 把规范只读注入脚本；widget 在 `WidgetFrame.Slots` 中声明 `{ slot, icon, commandId, tooltip }`，Core 仅接受 `WidgetLayoutSpec` 内的槽位与图标别名（`back`/`chevron`/`cpu`/`mem`/`disk`/`net`/`time`/`perf`/`settings`/`service`/`gear`），未知声明忽略；点击槽位时 Core 把 `commandId` 原样回传 widget（`InvokeWidgetCommand`）。未声明时左上角不显示、不参与命中。folder 托盘不传 Slots，行为不变。
+- **外框槽位规范（8 区模型）**：Core 定义固定 chrome 布局，宿主保留 1 左上返回、3 右上关闭、4 右滚动条、6 下边标题、7 左下设置，2 上边 / 5 右下 / 8 左边开放给插件；透明度按钮已取消（原区 5）。Core 通过 `dp.layout = { slots, icons }` 把规范只读注入脚本；widget 在 `WidgetFrame.Slots` 中声明 `{ slot, icon, commandId, tooltip }`，Core 仅接受 `WidgetLayoutSpec` 内的槽位与图标别名（`back`/`chevron`/`cpu`/`mem`/`disk`/`net`/`time`/`perf`/`settings`/`service`/`gear`），未知声明忽略；点击槽位时 Core 把 `commandId` 原样回传 widget（`InvokeWidgetCommand`）。未声明时左上角不显示、不参与命中。folder 托盘不传 Slots，行为不变。
 - **拖动排序**：Core 只做命中检测，把条目拖放转成通用命令 `reorder:<from>:<to>` 回传 widget；顺序状态与重排逻辑完全在 widget 闭包内维护，Core 不持有也不解释
 - **统一监控项布局**：所有监控项保持“图标 - 名称 - 数据”基础网格；`Value >= 0` 绘制进度条，`Value < 0` 只显示名称与数据两行文字（网络、运行时间）。不再用 `Layout="text"` 纯文字卡片替换整项。GPU 复用 CPU 芯片字形 `\uE950`（芯片轮廓 + 四边引脚，中心留白），在芯片正中央叠加粗体 `GPU` 字样（Segoe UI Bold，随图标尺寸缩放）；不使用显示器字形 `\uE7F4`，也不再使用自绘显卡或风扇轮廓。界面文字只保留最关键的短数值（如 `34%`、`↓3.4 ↑4.9`、`2天21时`），完整信息由 widget 写入 `WidgetFrameItem.Tooltip`，Core 在鼠标悬浮条目或左上角槽位（`WidgetFrameSlot.Tooltip`）时绘制深色浮层提示；悬浮状态在周期刷新时保留，避免提示每帧闪烁消失。
 - **条目双击**：托盘窗口类带 `CS_DBLCLKS`，鼠标快速第二击会被系统转换为 `WM_LBUTTONDBLCLK` 而不再派发 `WM_LBUTTONDOWN/UP`。Core 在 `OnLButtonDblClk` 中命中组件条目时补发一次同一 `CommandId`（`InvokeWidgetItem`），widget 在 `onCommand` 内用 `Date.now()` 做同命令 900ms 内的双击判定（`toggle:<id>`），用于设置页显示/隐藏监控项；单击仍立即回传一次。
@@ -192,7 +192,7 @@ export function onCommand(id) {
 | 插件读写任意文件 / 写自启动 / 启动进程 / 私自出网 | 在 Core 进程外执行；默认无能力；作用域在 Core 侧二次收紧；无进程创建能力                                        |
 | 脚本死循环 / 内存炸弹                  | 内存、栈、执行预算三重限额 + 熔断                                                                |
 | 原型污染 / 路径穿越 / SSRF            | 冻结桥对象且无原型链；Core 侧路径规范化与根目录锁定；HTTP 域名白名单默认不含内网                                     |
-| Host 被攻破后冒充 Host 发请求          | Core 不信任 Host 传来的作用域，每条 `cap` 请求按自身白名单与配置根目录独立校验；Host 以 stripped token 启动（可选加固开关） |
+| Host 被攻破后冒充 Host 发请求          | Core 不信任 Host 传来的作用域，每条能力调用按自身白名单与配置根目录独立校验 |
 | 解释器或桥接层内存漏洞                   | 残余风险，不承诺零逃逸；靠能力门控与接口白名单限制可达面、绑定层最小化并审计、Core 崩溃自动重启缓解                                     |
 
 ### 10.2 安全分层
@@ -219,13 +219,12 @@ export function onCommand(id) {
 
 | 现有模块                                                                                 | 处置                                               |
 | ------------------------------------------------------------------------------------ | ------------------------------------------------ |
-| `WidgetPackageReader`（原 `WidgetPackageCrypto` / `WidgetTrustStore`）           | 保留读取/打包；V2.0 已删除加密与信任列表，包格式按 §5 调整                     |
-| `WidgetIpcChannel`                                                                   | 保留，去除 AppContainer 相关安全描述符                       |
+| `WidgetPackageReader`                                                                | 保留读取/打包；无签名 `.zip`，包格式按 §5                          |
+| `WidgetIpcChannel`                                                                   | 保留，长度前缀 + UTF-8 JSON，无安全描述符                       |
 | `WidgetRegistry`                                                                     | 保留发现与登记（`.zip` + 开发目录），加载改为向 Host 下发                     |
-| `SandboxedWidgetComponent`、`WidgetSandboxPrep`、`WidgetAclJournal`、`WidgetHostRunner` | 删除，由 `ScriptHostClient` + `WidgetHostProcess` 取代 |
-| `NativeWidgetComponent`（C ABI）                                                       | 第三方主路径退役；仅作第一方内置组件内部实现（如需）                       |
+| `SandboxedWidgetComponent`、`WidgetSandboxPrep`、`WidgetAclJournal`、`WidgetHostRunner`、`NativeWidgetComponent`、`CanvasSurface` | 已从仓库删除，由 `ScriptHostClient` + `ScriptHostRunner` 取代 |
 | `WidgetRenderer` / `RenderDevicePool` / `WidgetWindow` / `ResidentHost` / `TrayIcon` | 原样保留，归入 Core                                     |
-| `DesktopPallet.Widget.Sample`                                                        | 改写为 `widget.js` 示例，按新包格式打包验证                     |
+| `DesktopPallet.Widget.Sample`（C ABI 示例）                                          | 已从仓库删除；第一方示例改由 `publish/widget-v3/*.js` 承载            |
 
 ## 13. 待拍板事项
 
@@ -234,3 +233,49 @@ export function onCommand(id) {
 3. `File` / `Network` / `System` 的默认策略：默认拒绝 + 首次弹窗，还是仅信任发布者时免提示；
 4. Host 是否默认以 stripped token 启动（建议是）；
 5. 单 Host 进程下所有组件同命运，是否需要保留「组件级隔离进程」作为未来扩展位（倾向暂不做）。
+
+## 14. V0.3.0 架构更新（官方插件规范 v1 落地）
+
+> 规范全文见 [`plugin-spec-v1.md`](plugin-spec-v1.md) 与 [`schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)。
+
+### 14.1 声明式 UI 引擎（声明式为主，脚本为扩展）
+
+- manifest 新增 `ui`（`title` / `icon` / `emptyText` / `primitives[]`）、`settings`（`fields[]` 表单 schema）、`zones`（插件开放区槽位）。
+- `DeclarativeWidgetComponent`（`isolation=declarative-host`）：不启动脚本进程、不需要 `entry`；宿主按 `WidgetPrimitiveDef` 把声明编译为 display-list 帧，渲染走既有 `WidgetRenderer`。
+- 内容原语：`items`（`fs` / `perf` / `media` / `static`）、`media`、`button`、`value`、`progress`、`text`。
+- 设置表单由宿主统一渲染（`BuildSettingsFrame`）：`toggle` / `select` / `multiSelect`（`optionsSource: media.apps`）/ `number` / `text`；值按 `key` 存实例私有存储。
+- 校验：`WidgetSpecLinter` 在加载期与 `--lint` 共用；`--pack` 从源目录打包并自动先 lint。
+
+### 14.2 媒体 / 第三方控制（P1）
+
+- 能力位 `WidgetCapability.Media = 1 << 13`，ABI v4；Core 侧 `MediaProbe` 用 GSMTC 枚举全部注册媒体会话（第三方音乐软件、浏览器网页媒体等）。
+- 声明式命令：`media.toggle` / `media.next` / `media.prev`，`playpause` 图标按播放态动态切换 `play`/`pause`。
+- 第一方插件 `dp.media-control`：`items(media)` + `settings(visibleApps, multiSelect, media.apps)` + 三槽位（top=`playpause`、bottomRight=`next`、left=`prev`）。
+- 脚本桥：`dp.media.list()` / `dp.media.control(action, appId)`（仅用户手势内）。
+
+### 14.3 8 区开放区与规范尺寸
+
+- 宿主占 1 左上（返回）/ 3 右上（关闭）/ 4 右（滚动条）/ 6 下（标题）/ 7 左下（设置）；插件开放 2 上边（`top`）、5 右下（`bottomRight`）、8 左边（`left`）。
+- 槽位按钮盒 `32 × ChromeScale` 逻辑像素、内边距 4；8 区外延模型：外延 = 2/5 格（`ExtX/ExtY = round(cell × 2/5)`）；`ChromeLayout` 提供 `RectForZone(zone)`。
+- 工作区显示区尺寸 = `cols × CellWidth` × `rows × CellHeight`，与桌面网格同尺寸；窗口外框 = 显示区 + 两侧外延，左上角落在网格整格上（`TrayLayoutGuard.MakeLatticeRect`）。
+
+### 14.4 “新建托盘”完整流程
+
+- 通知区菜单 / 托盘菜单“新建托盘…” → `NewTrayDialog` 三步向导（选插件 → 选目录/配置 → 建议落位并确认）→ 写 config → 热重载。
+- 建议落位用 `SuggestFreeSlots` 按桌面网格找空位；声明式插件可直接以向导创建实例。
+
+### 14.5 材质路线：自绘 Liquid Glass（取代 Mica/Acrylic）
+
+- 取消系统 DWM 背景特效（Mica / Acrylic）接入；`LiquidGlass.DrawPanel` 用 Direct2D 自绘：基底渐变 → 强调色光晕 → 冷色光晕 → 指针跟随镜面高光 → 噪点平铺 → 底部内阴影 → 顶部高光 → 棱镜描边 → 外描边。
+- 颜色/圆角/字阶/动效令牌集中在 `Fluent2`；字体优先 `Segoe UI Variable Text` / `Segoe Fluent Icons`（回退 `Segoe MDL2 Assets`，由 DirectWrite 字体存在性检查决定）。
+
+### 14.6 Win+D 显示桌面常驻（R1/M0）
+
+- `DesktopProbe.Embed`：在绑定 DComp 渲染器之前把托盘窗口 `SetParent` 到承载 `SHELLDLL_DefView` 的 Progman/WorkerW（`WS_CHILD | WS_CLIPSIBLINGS`），使其成为桌面层子窗口，Win+D 后保持可见；失败时回退 `bottom-most` 工具窗口。
+- 注意：跨进程 `SetParent` 受完整性级别限制——宿主进程为 Low IL（例如从带有 Low 强制标签的目录启动）时返回 `ERROR_ACCESS_DENIED (5)`，自动回退 `bottom-most`；从常规目录以 Medium IL 启动即嵌入成功（`host.log` 的 `embed:` 行记录 `workerw-desktop` / `embed-fail`）。
+
+### 14.7 网格度量来源
+
+- 实时优先：`IFolderView2::GetSpacing` / `GetViewModeAndIconSize`（`shell-live`），`IFolderView2::GetCurrentFolderFlags` 判定吸附；
+- 实时不可用（如低完整性下 `CoCreateInstance(ShellWindows)` 返回 `E_ACCESSDENIED`）时回退 `SPI_GETICONMETRICS` + 注册表 FFlags（`fallback-registry-spi`），并继续用 `SysListView32` 客户区左上角作为网格原点；
+- 运行期 `MetricsResolver.ReadDesktopIconSignature()` 轮询，桌面图标尺寸/间距变化时重载托盘并按新网格重排。

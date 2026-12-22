@@ -1,6 +1,7 @@
 # build output
 bin/
 obj/
+*.obj
 dist/
 publish/*
 !publish/widget-v3/

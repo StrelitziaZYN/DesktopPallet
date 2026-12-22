@@ -77,11 +77,11 @@ internal static class WidgetManagerLayoutCalc
     private const float BadgeW = 54f, BadgeH = 22f;
     private const float ControlGap = 8f;
 
-    public static WidgetManagerLayout Compute(int width, int height, float scale)
+    public static WidgetManagerLayout Compute(int width, int height, float scale, float topOffset = 0f)
     {
         float s = Math.Max(0.5f, scale);
         float mx = 20f * s;
-        float top = 16f * s;
+        float top = topOffset + 16f * s;
         float headerH = 20f * s;
         float bottom = 44f * s;
         float listY = top + headerH;

@@ -77,6 +77,14 @@ public sealed class ScriptRuntime : IDisposable
           var pd = dp.perfData;
           dp.perf = { snapshot: function(){ return pd; } };
         }
+        if (caps.media) {
+          dp.media = {
+            list: function(){ return clone(dp.mediaData || []); },
+            control: function(action, appId){
+              S.effects.push({ type: 'media', action: String(action == null ? '' : action), ref: String(appId == null ? '' : appId) });
+            }
+          };
+        }
         if (caps.file) {
           dp.fs = {
             list: function(){

@@ -1,0 +1,229 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://desktoppallet.local/schema/widget-manifest-v1.json",
+  "title": "DesktopPallet widget manifest (official plugin spec v1)",
+  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v1（core ABI v4 / DesktopPallet V0.3.0+）。跨字段能力位联动由 `DesktopPallet.exe --lint` 校验。",
+  "type": "object",
+  "required": ["id", "name", "version", "minCoreAbi", "capabilities", "columns", "rows"],
+  "additionalProperties": true,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+      "description": "组件唯一 id，例如 dp.media-control"
+    },
+    "name": { "type": "string", "minLength": 1 },
+    "description": { "type": "string" },
+    "author": { "type": "string" },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+(\\.\\d+)?([-+][0-9A-Za-z.-]+)?$"
+    },
+    "kind": { "type": "string", "description": "旧版内置映射键（folder-tray / media-control 等）" },
+    "icon": { "$ref": "#/$defs/iconAlias" },
+    "entry": {
+      "type": "string",
+      "description": "入口脚本名；纯声明式插件（有 ui）可为空串；无 ui 时必填且以 .js 结尾"
+    },
+    "minCoreAbi": { "type": "integer", "minimum": 1, "maximum": 4 },
+    "capabilities": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 32767,
+      "description": "能力位：Render=1, Interact=2, Timer=4, DesktopMetrics=8, LocalStorage=16, Theme=32, Canvas=64, Network=128, System=256, Performance=512, File=1024, Shell=2048, FileOps=4096, Media=8192"
+    },
+    "columns": { "type": "integer", "minimum": 1, "maximum": 12 },
+    "rows": { "type": "integer", "minimum": 1, "maximum": 16 },
+    "intervalMs": { "type": "integer", "minimum": 0 },
+    "isolation": {
+      "type": "string",
+      "enum": ["appcontainer", "sandbox", "strict", "inproc"],
+      "description": "历史兼容字段；v3+ 脚本统一运行在宿主 --host 子进程 QuickJS"
+    },
+    "ui": { "$ref": "#/$defs/ui" },
+    "settings": { "$ref": "#/$defs/settings" },
+    "zones": { "$ref": "#/$defs/zones" }
+  },
+  "allOf": [
+    {
+      "if": { "not": { "required": ["ui"] } },
+      "then": {
+        "required": ["entry"],
+        "properties": { "entry": { "type": "string", "pattern": "\\.js$" } }
+      }
+    }
+  ],
+  "$defs": {
+    "iconAlias": {
+      "type": "string",
+      "enum": [
+        "back", "chevron", "cpu", "mem", "gpu", "disk", "net", "time", "volume", "battery",
+        "perf", "settings", "service", "gear", "folder",
+        "prev", "next", "play", "pause", "playpause", "media"
+      ]
+    },
+    "text": { "type": "string", "minLength": 1 },
+    "cellAnchor": {
+      "type": "string",
+      "enum": ["topLeft", "topCenter", "topRight", "centerLeft", "center", "centerRight", "bottomLeft", "bottomCenter", "bottomRight"],
+      "description": "元素内容框在其所占标准单元格区域内的九宫格锚点（默认 topCenter）"
+    },
+    "spanCols": { "type": "integer", "minimum": 1, "maximum": 12, "description": "占用功能区标准单元格列数（默认 1）" },
+    "spanRows": { "type": "integer", "minimum": 1, "maximum": 16, "description": "占用功能区标准单元格行数（默认 1）" },
+    "ui": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "title": { "type": "string", "description": "默认标题；为空时取 manifest.name" },
+        "icon": { "$ref": "#/$defs/iconAlias" },
+        "emptyText": { "type": "string" },
+        "primitives": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/primitive" }
+        }
+      },
+      "required": ["primitives"]
+    },
+    "primitive": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["items", "media", "media-control", "button", "value", "progress", "text"] },
+        "source": { "enum": ["fs", "perf", "media", "static"] },
+        "text": { "type": "string" },
+        "icon": { "$ref": "#/$defs/iconAlias" },
+        "tooltip": { "type": "string" },
+        "command": { "type": "string" },
+        "field": { "type": "string" },
+        "unit": { "type": "string" },
+        "action": { "enum": ["open"] },
+        "value": { "type": "number" },
+        "spanCols": { "$ref": "#/$defs/spanCols" },
+        "spanRows": { "$ref": "#/$defs/spanRows" },
+        "cellAnchor": { "$ref": "#/$defs/cellAnchor" },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/declarativeItem" }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "items" } } },
+          "then": { "required": ["source"] }
+        },
+        {
+          "if": { "properties": { "type": { "const": "items" }, "source": { "const": "static" } } },
+          "then": { "required": ["items"], "properties": { "items": { "minItems": 1 } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "button" } } },
+          "then": { "required": ["command"] }
+        },
+        {
+          "if": { "properties": { "type": { "enum": ["value", "progress"] } } },
+          "then": { "required": ["field"] }
+        },
+        {
+          "if": { "properties": { "type": { "const": "text" } } },
+          "then": { "required": ["text"] }
+        }
+      ]
+    },
+    "declarativeItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "subText": { "type": "string" },
+        "icon": { "$ref": "#/$defs/iconAlias" },
+        "value": { "type": "number" },
+        "commandId": { "type": "string" },
+        "tooltip": { "type": "string" },
+        "spanCols": { "$ref": "#/$defs/spanCols" },
+        "spanRows": { "$ref": "#/$defs/spanRows" },
+        "cellAnchor": { "$ref": "#/$defs/cellAnchor" }
+      }
+    },
+    "settings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fields": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/settingField" }
+        }
+      },
+      "required": ["fields"]
+    },
+    "settingField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "type", "label"],
+      "properties": {
+        "key": { "type": "string", "minLength": 1 },
+        "type": { "enum": ["toggle", "select", "multiSelect", "number", "text"] },
+        "label": { "type": "string", "minLength": 1 },
+        "help": { "type": "string" },
+        "default": { "type": "string" },
+        "options": { "type": "array", "items": { "type": "string" } },
+        "optionsSource": { "enum": ["media.apps"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "select" } } },
+          "then": { "required": ["options"], "properties": { "options": { "minItems": 1 } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "multiSelect" } } },
+          "then": {
+            "anyOf": [
+              { "required": ["options"], "properties": { "options": { "minItems": 1 } } },
+              { "required": ["optionsSource"] }
+            ]
+          }
+        }
+      ]
+    },
+    "zones": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "top": { "$ref": "#/$defs/zoneSlot" },
+        "bottomRight": { "$ref": "#/$defs/zoneSlot" },
+        "left": { "$ref": "#/$defs/zoneSlot" }
+      }
+    },
+    "zoneSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "icon": { "$ref": "#/$defs/iconAlias" },
+        "commandId": { "type": "string", "minLength": 1 },
+        "tooltip": { "type": "string" },
+        "buttons": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5,
+          "description": "上外延区按钮组（仅 top 区有效）：按列表顺序水平居中固定在上外延带顶部中央",
+          "items": { "$ref": "#/$defs/zoneButton" }
+        }
+      },
+      "anyOf": [
+        { "required": ["icon", "commandId"] },
+        { "required": ["buttons"] }
+      ]
+    },
+    "zoneButton": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["icon", "commandId"],
+      "properties": {
+        "icon": { "$ref": "#/$defs/iconAlias" },
+        "commandId": { "type": "string", "minLength": 1 },
+        "tooltip": { "type": "string" }
+      }
+    }
+  }
+}

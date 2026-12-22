@@ -1,6 +1,8 @@
 # DesktopPallet 框架 + 组件架构
 
 > 本文档描述框架分层、注册加载、渲染接入与扩展方式。组件模型与安全设计已按 **v3（Core / Host / Widget 三层极简架构）** 修订，安全论证与完整设计见 [widget-architecture-v3.md](widget-architecture-v3.md)。v2 的 AppContainer 子进程、路径 ACL 授权与第三方原生 DLL 直接加载方案已废止。代码迁移对照见 v3 文档 §12。
+>
+> **V0.3.0 起**新增官方插件规范 v1（声明式 UI 为主 + 脚本扩展）：manifest 的 `ui` / `settings` / `zones` 字段、内容原语、设置表单 schema、能力位与校验规则见 [plugin-spec-v1.md](plugin-spec-v1.md)；架构更新见 [widget-architecture-v3.md](widget-architecture-v3.md) §14。
 
 ## 1. 目标与约束
 
@@ -83,8 +85,8 @@ Core 启动 → registry.DiscoverAndLoad()（读取 manifest 与校验形式，�
 2. 编写 `widget.js`：`onTick()` 用 `dp.sys.services()` 拼出服务状态帧；`onCommand()` 处理点击。
 3. 打包为 `.zip`（见 §8），放入 `widgets/`。
 4. 运行 `--list-widgets` 验证加载；无需改 Core 代码、无需安装、无需签名或信任配置。
-5. 在 `config.json` 增加条目：`"kind":"local-service"`、`"widgetId":"<descriptor.Id>"`（其余列/行/位置/透明度同文件夹托盘），需要时配置 `File`/`Network` 作用域。
-6. 运行宿主即可显示；四边工具区、透明度、关闭按钮由 Core 框架统一提供，组件只产出内容帧。
+5. 在 `config.json` 增加条目：`"kind":"local-service"`、`"widgetId":"<descriptor.Id>"`（其余列/行/位置同文件夹托盘），需要时配置 `File`/`Network` 作用域。
+6. 运行宿主即可显示；四边工具区（8 区模型）、关闭按钮由 Core 框架统一提供，组件只产出内容帧。
 
 只有当需要**新的宿主能力**（如剪贴板、原生菜单）时才扩展能力位与绑定：一个能力位 + 一条 Host 绑定 + 一个 Core 执行器——这属于框架演进，不是单个组件的事。
 

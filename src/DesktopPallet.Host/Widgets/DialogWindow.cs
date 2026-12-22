@@ -32,6 +32,8 @@ internal sealed class DialogWindow : IDisposable
     private const uint EM_SETCUEBANNER = 0x1501;
     private const uint ManagerTimerId = 1;
     private const int ManagerTimerIntervalMs = 1000;
+    private const uint HoverTimerId = 2;
+    private const int HoverTimerIntervalMs = 15;
 
     private static readonly Dictionary<IntPtr, DialogWindow> Instances = new();
     private static Win32.WndProc? _classProc;
@@ -62,7 +64,12 @@ internal sealed class DialogWindow : IDisposable
     private readonly IntPtr _editFont;
     private uint _dpi;
     private float _scale;
+    private float _titleBarH;
     private bool _trackingLeave;
+    private bool _closeHover;
+    private bool _closePressed;
+    private bool _hoverTimerOn;
+    private long _hoverLastPaintMs;
     private bool _editEmpty = true;
     private bool _disposed;
 
@@ -117,7 +124,12 @@ internal sealed class DialogWindow : IDisposable
 
         int clientW = (int)Math.Round((mode == DialogMode.WidgetManager ? WidgetManagerLayoutCalc.LogicalWidth : DialogLayoutCalculator.LogicalWidth) * _scale);
         int clientH = (int)Math.Round((mode == DialogMode.WidgetManager ? WidgetManagerLayoutCalc.LogicalHeight : DialogLayoutCalculator.LogicalHeight) * _scale);
-        const uint style = Win32.WS_CAPTION | Win32.WS_SYSMENU | Win32.WS_CLIPCHILDREN;
+        // 自绘一体化标题栏：窗口去掉系统 WS_CAPTION，改为无边框 WS_POPUP + 保留系统阴影/圆角的 WS_THICKFRAME。
+        // 客户区高度额外增加标题栏高度，标题栏由渲染器自绘。
+        float titleBarH = GlassTitleBar.Height(_scale);
+        clientH += (int)Math.Round(titleBarH);
+        _titleBarH = titleBarH;
+        const uint style = Win32.WS_POPUP | Win32.WS_THICKFRAME | Win32.WS_CLIPCHILDREN;
         var rc = new Win32.RECT { Left = 0, Top = 0, Right = clientW, Bottom = clientH };
         Win32.AdjustWindowRectExForDpi(ref rc, style, false, 0, _dpi);
         int winW = rc.Right - rc.Left;
@@ -143,6 +155,7 @@ internal sealed class DialogWindow : IDisposable
             DialogMode.WidgetManager => "组件管理",
             _ => "更改路径",
         };
+        _scene.Title = title;
         if (mode != DialogMode.WidgetManager)
         {
             _scene.PrimaryText = mode == DialogMode.CreateTray ? "创建托盘" : "保存路径";
@@ -267,6 +280,9 @@ internal sealed class DialogWindow : IDisposable
             Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
             int round = Win32.DWMWCP_ROUND;
             Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
+            // 无边框窗口（WS_POPUP + WS_THICKFRAME）通过把边框延伸进客户区来保留系统阴影与圆角
+            var margins = new Win32.MARGINS(0, 0, 1, 0);
+            Win32.DwmExtendFrameIntoClientArea(_hwnd, ref margins);
         }
         catch { }
     }
@@ -304,10 +320,11 @@ internal sealed class DialogWindow : IDisposable
         _scene.Width = width;
         _scene.Height = height;
         _scene.Scale = _scale;
-        _scene.Layout = DialogLayoutCalculator.Compute(width, height, _scale);
+        _scene.TitleBarHeight = _titleBarH;
+        _scene.Layout = DialogLayoutCalculator.Compute(width, height, _scale, _titleBarH);
         if (_mode == DialogMode.WidgetManager)
         {
-            _managerScene.Layout = WidgetManagerLayoutCalc.Compute(width, height, _scale);
+            _managerScene.Layout = WidgetManagerLayoutCalc.Compute(width, height, _scale, _titleBarH);
             ClampManagerScroll();
         }
     }
@@ -380,10 +397,40 @@ internal sealed class DialogWindow : IDisposable
                         _scene.EditFocused = _edit != IntPtr.Zero && Win32.GetFocus() == _edit;
                         _renderer.Draw(_scene);
                     }
+                    _hoverLastPaintMs = Environment.TickCount64;
+                    SyncHoverTimer(_renderer.HoverAnimating);
                 }
                 catch { }
                 Win32.EndPaint(hWnd, ref ps);
                 return IntPtr.Zero;
+            }
+            case Win32.WM_NCCALCSIZE:
+            {
+                // 无边框窗口：客户区扩展到整个窗口，去掉 WS_THICKFRAME 的非客户边框。
+                // wParam == TRUE 时 lParam 指向 NCCALCSIZE_PARAMS，返回 0 表示使用完整窗口矩形作为客户区。
+                if (wParam != IntPtr.Zero) return IntPtr.Zero;
+                return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
+            }
+            case Win32.WM_NCHITTEST:
+            {
+                // 标题栏区域返回 HTCAPTION（可拖动），其余交给客户区；关闭按钮返回 HTCLIENT 由自绘按钮处理点击。
+                var pt = new Win32.POINT
+                {
+                    X = (short)(lParam.ToInt64() & 0xFFFF),
+                    Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
+                };
+                Win32.ScreenToClient(hWnd, ref pt);
+                float sc = Math.Max(0.5f, _scale);
+                var titleRect = new System.Drawing.RectangleF(0, 0, _scene.Width, _titleBarH);
+                var closeRect = GlassTitleBar.CloseButtonRect(titleRect, sc);
+                if (closeRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
+                if (titleRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCAPTION);
+                return new IntPtr(Win32.HTCLIENT);
+            }
+            case Win32.WM_NCACTIVATE:
+            {
+                // 保留系统激活态（阴影/圆角随激活变化），但自绘内容不受影响；返回 TRUE 让 DWM 处理默认激活。
+                return new IntPtr(1);
             }
             case Win32.WM_SIZE:
             {
@@ -423,11 +470,21 @@ internal sealed class DialogWindow : IDisposable
             case Win32.WM_MOUSEMOVE:
             {
                 var (x, y) = ClientXY(lParam);
+                // 自绘标题栏关闭按钮 hover 反馈
+                float sc = Math.Max(0.5f, _scale);
+                var closeRect = GlassTitleBar.CloseButtonRect(new System.Drawing.RectangleF(0, 0, _scene.Width, _titleBarH), sc);
+                bool closeHover = closeRect.Contains(x, y);
+                if (closeHover != _closeHover)
+                {
+                    _closeHover = closeHover;
+                    _scene.CloseHover = closeHover;
+                    Invalidate();
+                }
                 if (_mode == DialogMode.WidgetManager)
                 {
                     SyncManagerHover(x, y);
                     bool handCursor = _managerHover >= 0 || _managerInstanceHover >= 0
-                        || _managerHoverControl != WidgetManagerScene.ControlNone;
+                        || _managerHoverControl != WidgetManagerScene.ControlNone || closeHover;
                     Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(handCursor ? Win32.IDC_HAND : Win32.IDC_ARROW)));
                     EnsureMouseLeaveTracking();
                     return IntPtr.Zero;
@@ -442,13 +499,19 @@ internal sealed class DialogWindow : IDisposable
                     _scene.HoverButton = hit;
                     Invalidate();
                 }
-                bool hand = hit != DialogButton.None;
+                bool hand = hit != DialogButton.None || closeHover;
                 Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(hand ? Win32.IDC_HAND : Win32.IDC_ARROW)));
                 EnsureMouseLeaveTracking();
                 return IntPtr.Zero;
             }
             case Win32.WM_MOUSELEAVE:
                 _trackingLeave = false;
+                if (_closeHover)
+                {
+                    _closeHover = false;
+                    _scene.CloseHover = false;
+                    Invalidate();
+                }
                 if (_mode == DialogMode.WidgetManager)
                 {
                     if (_managerHover != -1 || _managerInstanceHover != -1
@@ -471,6 +534,17 @@ internal sealed class DialogWindow : IDisposable
             case Win32.WM_LBUTTONDOWN:
             {
                 var (x, y) = ClientXY(lParam);
+                // 自绘标题栏关闭按钮：按下给出 pressed 反馈
+                float sc = Math.Max(0.5f, _scale);
+                var closeRect = GlassTitleBar.CloseButtonRect(new System.Drawing.RectangleF(0, 0, _scene.Width, _titleBarH), sc);
+                if (closeRect.Contains(x, y))
+                {
+                    _closePressed = true;
+                    _scene.ClosePressed = true;
+                    Win32.SetCapture(_hwnd);
+                    Invalidate();
+                    return IntPtr.Zero;
+                }
                 if (_mode == DialogMode.WidgetManager)
                 {
                     var (comp, inst, ctrl, _) = HitManagerControl(x, y);
@@ -511,6 +585,18 @@ internal sealed class DialogWindow : IDisposable
             }
             case Win32.WM_LBUTTONUP:
             {
+                if (_closePressed)
+                {
+                    _closePressed = false;
+                    _scene.ClosePressed = false;
+                    Win32.ReleaseCapture();
+                    var (cx, cy) = ClientXY(lParam);
+                    float csc = Math.Max(0.5f, _scale);
+                    var cclose = GlassTitleBar.CloseButtonRect(new System.Drawing.RectangleF(0, 0, _scene.Width, _titleBarH), csc);
+                    Invalidate();
+                    if (cclose.Contains(cx, cy)) Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    return IntPtr.Zero;
+                }
                 if (_mode == DialogMode.WidgetManager) return IntPtr.Zero;
                 int pressed = _scene.PressedButton;
                 _scene.PressedButton = DialogButton.None;
@@ -580,6 +666,17 @@ internal sealed class DialogWindow : IDisposable
                 break;
             }
             case Win32.WM_TIMER:
+                if (wParam.ToInt64() == HoverTimerId)
+                {
+                    // 悬浮高光聚焦收敛动画：逐帧重绘直到收敛完成；窗口不可见/被遮挡长时间无绘制时自动停表
+                    if (Environment.TickCount64 - _hoverLastPaintMs > 600)
+                    {
+                        SyncHoverTimer(false);
+                        return IntPtr.Zero;
+                    }
+                    Invalidate();
+                    return IntPtr.Zero;
+                }
                 if (_mode == DialogMode.WidgetManager && wParam.ToInt64() == ManagerTimerId)
                 {
                     RefreshManagerLive();
@@ -598,6 +695,12 @@ internal sealed class DialogWindow : IDisposable
                     _scene.PressedButton = DialogButton.None;
                     Invalidate();
                 }
+                if (_closePressed)
+                {
+                    _closePressed = false;
+                    _scene.ClosePressed = false;
+                    Invalidate();
+                }
                 return IntPtr.Zero;
             case Win32.WM_APP_SUBMIT:
                 Submit();
@@ -609,6 +712,7 @@ internal sealed class DialogWindow : IDisposable
                 OnDpiChanged(wParam, lParam);
                 return IntPtr.Zero;
             case Win32.WM_DESTROY:
+                SyncHoverTimer(false);
                 if (_mode == DialogMode.WidgetManager)
                 {
                     try { Win32.KillTimer(_hwnd, (UIntPtr)ManagerTimerId); } catch { }
@@ -617,6 +721,21 @@ internal sealed class DialogWindow : IDisposable
                 return IntPtr.Zero;
         }
         return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
+    }
+
+    /// <summary>按悬浮高光动画是否仍在进行，启停 15ms 重绘定时器。</summary>
+    private void SyncHoverTimer(bool active)
+    {
+        if (active && !_hoverTimerOn)
+        {
+            Win32.SetTimer(_hwnd, (UIntPtr)HoverTimerId, HoverTimerIntervalMs, IntPtr.Zero);
+            _hoverTimerOn = true;
+        }
+        else if (!active && _hoverTimerOn)
+        {
+            Win32.KillTimer(_hwnd, (UIntPtr)HoverTimerId);
+            _hoverTimerOn = false;
+        }
     }
 
     private void EnsureMouseLeaveTracking()
@@ -957,6 +1076,9 @@ internal sealed class DialogWindow : IDisposable
         Invalidate();
     }
 
+    /// <summary>供「新建托盘」向导复用的文件夹选择入口。</summary>
+    internal static string PickFolder(IntPtr owner, string title) => PickFolderPath(owner, title);
+
     /// <summary>打开系统文件夹选择器（IFileOpenDialog + FOS_PICKFOLDERS）；取消/失败返回空串。</summary>
     private static unsafe string PickFolderPath(IntPtr owner, string title)
     {
@@ -1079,7 +1201,6 @@ internal sealed class DialogWindow : IDisposable
                 X = 80 + (slot % 3) * 520,
                 Y = 80 + (slot / 3) * 660,
                 Visible = true,
-                BackgroundOpacity = WidgetLimits.DefaultBackgroundOpacity,
             };
             config.Widgets.Add(cfg);
             if (!config.HasCreatedWidget)

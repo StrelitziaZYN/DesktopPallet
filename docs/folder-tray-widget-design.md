@@ -135,7 +135,7 @@ fsData / perfData         dp.fs.list / dp.perf      onTick / onCommand      fram
 
 - Host 消息 `Id` 改为 `instanceId`；`ScriptHostClient` 的 `_loaded`、重连重载、`Unload` 同步换键。
 - `WidgetWindow` 持有的 `_external` 改为对应实例对象；`ResidentHost.Reload` 按 `w.Id` 解析/创建实例，`RemoveWindow` 只卸载自己的实例。
-- 构造实例时 Core 组装实例上下文：`env = { id: instanceId, widgetId, config: { folderPath, displayName, columns, rows, opacity }, locale }`；`ScriptRuntime.Init(envJson)` 以该环境调用 `init(env)`，且脚本 eval 前已注入含 `dp.store` 的全局 `dp`，所以 `init` 里就能 `dp.store.get(...)`。
+- 构造实例时 Core 组装实例上下文：`env = { id: instanceId, widgetId, config: { folderPath, displayName, columns, rows }, locale }`；`ScriptRuntime.Init(envJson)` 以该环境调用 `init(env)`，且脚本 eval 前已注入含 `dp.store` 的全局 `dp`，所以 `init` 里就能 `dp.store.get(...)`。
 - `WidgetHostContext` 里按实例变化的字段（`DataDirectory`、scope 等）不再放注册表级单例。
 
 ### 3.5 系统资源组件修复（`sample.system-resource` v1.2 → v1.3）
@@ -158,10 +158,11 @@ fsData / perfData         dp.fs.list / dp.perf      onTick / onCommand      fram
 
 | 现有文件夹托盘功能 | V2.0 归属 | 说明 |
 | --- | --- | --- |
-| 窗口、WorkerW 嵌入/置底回退、DComp/D2D 渲染、主题、透明度、DPI | Core 外壳（已有） | 不变 |
+| 窗口、WorkerW 嵌入/置底回退、DComp/D2D 渲染、主题、DPI | Core 外壳（已有） | 不变 |
 | 桌面网格度量、四边外延工具区、整格缩放、拖动吸附、互斥守卫、滚动条、悬停/选中 | Core 外壳（已有） | 不变；外框槽位/标题/关闭/设置入口复用现有规范 |
 | 文件夹枚举：文件夹优先 + `StrCmpLogicalW` 自然序 | Core `File` 能力 | 快照注入，沿用 `FolderReader` 排序保证与内置版顺序逐项一致（QuickJS 是否带 Intl 不确定，不把自然排序放脚本里） |
-| 隐藏项过滤 / 排序策略 / 空态 / 条目排序调整 | Widget 脚本 | v1 与现行为一致（全部列出，不额外过滤）；后续设置页可加选项并存 `dp.store` |
+| 隐藏项过滤 / 排序策略 / 空态 / 条目排序调整 | Widget 脚本 | 默认隐藏 `FileAttributes.Hidden` 条目；设置页「显示隐藏文件」开关状态经 `dp.store` 持久化到实例配置，切换后立即生效（仅保留隐藏项时显示「此文件夹仅包含隐藏项目」） |
+| 条目在标准单元格内的布局 | Widget 帧字段 `spanCols/spanRows/cellAnchor` + Core 网格 | 脚本为每个条目显式声明 `1×1` 单元格 + `topCenter` 锚点；Core 将功能区预划分为与桌面网格同尺寸的标准单元格并整格显示，按声明落位、图标/文本尺寸适配并逐格裁剪，图标与文本不会溢出或被裁切 |
 | 图标/缩略图（`IShellItemImageFactory`、E_PENDING 重试、缩略图回退图标、异步队列） | Core（已有 `IconLoader` / `ShellBridge`） | 帧条目带 `target` 后走现有图标管线，键为真实路径 |
 | 双击打开、标题打开文件夹 | Widget 命令 + Core `Shell` 能力 | 帧条目声明 `action:"open"`；标题点击回传 `titleCommandId`，脚本调 `dp.shell.openFolder()` |
 | 更改文件夹路径 | Widget 设置页 + Core `Shell` 能力 | `dp.shell.pickFolder()`：Core 弹原生选择器并写回 Core 配置后重载实例 |
@@ -170,7 +171,7 @@ fsData / perfData         dp.fs.list / dp.perf      onTick / onCommand      fram
 | 文件夹变化自动刷新 | Core `File` 能力（自动监听） | `FileSystemWatcher` + 300 ms 防抖 → 触发该实例 tick，脚本无需轮询 |
 | 标题图标 | Widget 帧字段 + Core 字形 | 允许图标别名新增 `folder`（映射 `\uE8B7`） |
 | 设置页（外框左下按钮 = 齿轮，发 `settings`） | Widget 脚本 | 帧拼装：更改文件夹… / 刷新 / 返回（`topLeft` 槽位 `back`） |
-| 位置/尺寸/透明度/开关/文件夹路径 | Core `config.json`（权威） | 几何由 Core 落盘；`folderPath` 同时是能力作用域根 |
+| 位置/尺寸/开关/文件夹路径 | Core `config.json`（权威） | 几何由 Core 落盘；`folderPath` 同时是能力作用域根 |
 
 结论：Widget 的 `widget.js` 只做「把 `dp.fs.list()` 变成帧、处理设置与命令」；所有碰系统的东西都是 Core 执行器。`folderPath` 仍由 Core 持有，是可信作用域，脚本不能自选根目录。
 
@@ -198,8 +199,8 @@ fsData / perfData         dp.fs.list / dp.perf      onTick / onCommand      fram
   {
     "rootName": "个人vibe",
     "entries": [
-      { "ref": "DesktopPallet", "name": "DesktopPallet", "isDir": true, "size": 0, "modifiedUtc": "2026-12-20T08:00:00Z" },
-      { "ref": "README.md", "name": "README.md", "isDir": false, "size": 13978, "modifiedUtc": "..." }
+      { "ref": "DesktopPallet", "name": "DesktopPallet", "isDir": true, "hidden": false, "size": 0, "modifiedUtc": "2026-12-20T08:00:00Z" },
+      { "ref": "README.md", "name": "README.md", "isDir": false, "hidden": false, "size": 13978, "modifiedUtc": "..." }
     ],
     "truncated": false
   }
@@ -218,6 +219,9 @@ fsData / perfData         dp.fs.list / dp.perf      onTick / onCommand      fram
 | `WidgetFrame.TitleCommandId` | string | 非空时点击标题栏向 widget 发该命令（文件夹托盘用 `openFolder`） |
 | `WidgetFrame.EmptyText` | string | 空列表文案，默认「组件暂无内容」；文件夹托盘用「此文件夹为空」 |
 | 图标别名 `folder` | — | `WidgetLayoutSpec.AllowedIcons` 与 `GlyphForIcon` 新增 `folder` → `\uE8B7` |
+| `WidgetFrameItem.SpanCols / SpanRows` | int | 占用功能区标准单元格列数/行数（默认 1×1）；宿主按二维占位表行优先落位 |
+| `WidgetFrameItem.CellAnchor` | string | 内容框在所占单元格内的九宫格锚点（默认 `topCenter`）；未知值回退默认 |
+| `dp.fsData.entries[].hidden` | bool | 条目是否具有 `FileAttributes.Hidden` 属性，供脚本实现「显示/隐藏隐藏文件」 |
 
 `WidgetWindow` 外部模式适配要点：
 
@@ -246,9 +250,9 @@ fsData / perfData         dp.fs.list / dp.perf      onTick / onCommand      fram
 
 ```
 publish/widget-v3/folder-tray/
-  manifest.json      id=dp.folder-tray, kind=folder-tray, version=1.0.0,
-                     entry=widget.js, minCoreAbi=3, capabilities=7999,
-                     columns=4, rows=4, intervalMs=0
+  manifest.json      id=dp.folder-tray, kind=folder-tray, version=1.1.0,
+                     entry=widget.js, minCoreAbi=4, capabilities=7999,
+                     icon=folder, columns=4, rows=4, intervalMs=0
   widget.js          列表 → 帧；设置页；命令处理
   assets/            v1 可空；预留给 widget 私有资源（自定义图标/文案文件）
 ```
@@ -257,17 +261,20 @@ publish/widget-v3/folder-tray/
 
 ### 6.2 `widget.js` 行为（v1）
 
-- `init(env)`：保存 `env.config.displayName`；从 `dp.store` 读取可选设置（v1 无持久设置，保留扩展位）。
-- `onTick()`：`entries = dp.fs.list()` → 逐项映射 `{ text: e.name, target: e.ref, action: "open", tooltip: e.name }` → 返回
-  `{ title: displayName || "文件夹", icon: "folder", emptyText: "此文件夹为空", items, slots: [] }`。
-  排序、过滤与图标不在脚本里做（Core 快照已按内置版顺序给出；图标由 Core 按 `target` 加载）。
+- `init(env)`：保存 `env.config.displayName` / `folderPath`；从 `dp.store.get("showHidden")` 读取隐藏文件显示开关（默认 `false`，即默认不显示隐藏项）。
+- `onTick()`：`entries = dp.fs.list()`；默认跳过 `hidden === true` 的条目；逐项映射为
+  `{ text: e.name, target: e.ref, action: "open", tooltip: e.name, spanCols: 1, spanRows: 1, cellAnchor: "topCenter" }`
+  （显式声明标准单元格占格与锚点）；返回 `{ title: displayName || "文件夹", icon: "folder", emptyText, items, slots: [] }`。
+  当目录仅有被过滤的隐藏项时 `emptyText = "此文件夹仅包含隐藏项目"`；排序与图标不在脚本里做（Core 快照已按内置版顺序给出；图标由 Core 按 `target` 加载）。
 - `onCommand(cmd)`：
   - `openFolder` → `dp.shell.openFolder()`，返回当前帧；
-  - `settings` → 设置页帧：`title: "文件夹 · 设置"`、`icon: "folder"`、`slots: [{ slot:"topLeft", icon:"back", commandId:"back", tooltip:"返回" }]`、条目「更改文件夹…」(`changeFolder`)、「刷新」(`refresh`)；
-  - `changeFolder` → `dp.shell.pickFolder()`（由 Core 弹选择器并重载实例）；
-  - `refresh` → 重新取 `dp.fs.list()` 返回普通帧；
-  - `back` → 普通帧；其它命令忽略。
-- 状态：`inSettings` 等仅存在于闭包；Core 在目录变化时 tick 时保持设置页/普通页选择（脚本自持）。
+  - `settings` → 设置页帧：`title: "文件夹 · 设置"`、`icon: "settings"`、`slots: [{ slot:"topLeft", icon:"back", commandId:"back", tooltip:"返回" }]`，两个选项：
+    1. 「更改文件夹路径…」(`changeFolder`，副文本显示当前路径)；
+    2. 「显示隐藏文件」(`toggleHidden`，副文本显示 开/关)。
+  - `toggleHidden` → 切换 `showHidden` 并 `dp.store.set("showHidden", showHidden)` 持久化到实例配置（`config\widgets\dp.folder-tray\<instanceId>.json`），立即返回更新后的设置页帧；
+  - `changeFolder` → `dp.shell.pickFolder()`（由 Core 弹选择器、更新实例 `folderPath/displayName` 并保存后重载实例，立即生效）；
+  - `back` → 普通帧；`refresh` 保留为返回当前帧；其它命令返回当前帧。
+- 状态：`inSettings` 等仅存在于闭包；Core 在目录变化时 tick 时保持设置页/普通页选择（脚本自持）；`showHidden` 跨重启由 `dp.store` 恢复。
 - 文案/图标属资源：标题图标用 Core 字形别名 `folder`（不把系统 Shell 图标打包进资源）；`assets/` 不参与渲染主链路。
 
 ### 6.3 配置与创建流程
@@ -278,7 +285,7 @@ publish/widget-v3/folder-tray/
     "id": "…", "kind": "folder-tray", "widgetId": "dp.folder-tray",
     "folderPath": "D:\\SomeFolder", "displayName": "SomeFolder",
     "form": 0, "columns": 4, "rows": 4, "x": 3203, "y": 1279,
-    "visible": true, "backgroundOpacity": 0.8
+    "visible": true
   }
   ```
 - 旧 `kind:"folder"` 继续走内置实现，行为不变；「创建托盘」对话框在 `folder-tray.zip` 已加载且开关开启时创建 `kind:"folder-tray"` 实例，否则回退内置。
@@ -296,7 +303,7 @@ publish/widget-v3/folder-tray/
 | **P3 folder-tray 包与切换** | 新建 `publish/widget-v3/folder-tray/`（manifest + widget.js + assets）并打包；创建对话框按开关生成 widget 实例；旧 `kind:"folder"` 保持内置 | `publish/widget-v3/folder-tray/*`、`DialogWindow.cs`、`ResidentHost.cs`、`Models.cs`（kind 说明） | 与内置版逐项回归（见下） |
 | **P4 默认切换与清理** | 默认新建走 `folder-tray`；开关保留回退；确认稳定后评估内置 folder 专有代码（拖放/右键/图标路径）是否收敛进能力执行器 | 同上 | 旧配置零改动可运行；卸载/删除 widget 包时回退内置 folder 或明确提示 |
 
-**P3 回归清单（widget 版 vs 内置版逐项对照）**：网格对齐与图标尺寸跟随、缩放/移动/吸附/互斥/工作区约束、外延工具区（标题/关闭/更改路径→设置/透明度滑杆）、滚动条与滚轮、悬停/选中、缩略图与 E_PENDING 重试及回退图标、双击打开、Shell 原生菜单（条目/背景）、拖出到桌面/另一托盘移动文件、资源管理器拖入、重名 `(2)`、目录监听刷新、空文件夹文案、主题与透明度热更新、多显示器/DPI 变化、缺失/无权限目录的占位与日志。
+**P3 回归清单（widget 版 vs 内置版逐项对照）**：网格对齐与图标尺寸跟随、缩放/移动/吸附/互斥/工作区约束、外延工具区（8 区模型：标题/关闭/设置/滚动条，透明度按钮已取消）、滚动条与滚轮、悬停/选中、缩略图与 E_PENDING 重试及回退图标、双击打开、Shell 原生菜单（条目/背景）、拖出到桌面/另一托盘移动文件、资源管理器拖入、重名 `(2)`、目录监听刷新、空文件夹文案、主题热更新、多显示器/DPI 变化、缺失/无权限目录的占位与日志。
 
 ---
 

@@ -11,8 +11,8 @@ public sealed record FolderEntry(
 
 /// <summary>桌面 Shell 图标度量（物理像素，已按显示器 DPI 适配）。</summary>
 /// <param name="SnapToGrid">系统是否开启“将图标与网格对齐/自动排列图标”。</param>
-/// <param name="GridOriginX">桌面图标网格原点（屏幕坐标，桌面列表视图的客户区左上角）。</param>
-/// <param name="GridOriginY">桌面图标网格原点（屏幕坐标）。</param>
+/// <param name="GridOriginX">桌面图标网格原点（屏幕坐标，物理像素，主显示器左上角）。</param>
+/// <param name="GridOriginY">桌面图标网格原点（屏幕坐标，物理像素，主显示器左上角）。</param>
 public readonly record struct DesktopMetrics(
     int IconSize,
     int SpacingX,
@@ -133,7 +133,7 @@ public static class FolderReader
 
 public static class WidgetGeometry
 {
-    /// <summary>托盘边框四边各相对桌面图标网格外延 2/5 格（供放标题、关闭、路径、透明度、滚动条）。</summary>
+    /// <summary>托盘边框四边各相对桌面图标网格外延 2/5 格（供放 8 区模型中的宿主区：标题、关闭、设置、滚动条）。</summary>
     public const int ExtensionNumerator = 2;
     public const int ExtensionDenominator = 5;
 

@@ -6,35 +6,42 @@
 
 <p align="center">把桌面文件夹平铺成对齐桌面网格的半透明托盘 —— 不用打开文件管理器，就能像在桌面上一样快速访问指定文件夹。</p>
 
-<p align="center"><b>当前版本：V0.2</b></p>
+<p align="center"><b>当前版本：V0.3.0</b></p>
 
 ---
 
 ## 特性
 
 - **桌面托盘**：选定文件夹后，其内容按桌面网格平铺（图标尺寸、间距、排列跟随系统实时桌面网格与 DPI）；只保存路径引用，不修改原文件夹。
-- **原生交互**：双击/右键系统菜单打开条目、拖出或拖入真实移动文件、拖动移动与整格缩放（平滑吸附）、滚动整格 + 缓动动画、悬停提示位于光标正上方。
-- **外延工具区**：底部居中标题（打开文件夹）、左下设置/更改路径、右下透明度（默认 80%，滑杆 20%–100%）、右上关闭；返回/关闭与底部按钮左右边缘严格对齐。
+- **原生交互**：双击/右键系统菜单打开条目、拖出或拖入真实移动文件、拖动移动与整格缩放（平滑吸附）、滚动整格 + 缓动动画、悬停提示遵循系统 UI 规范。
+- **外延工具区（8 区模型）**：宿主占 1 左上返回、3 右上关闭、4 右滚动条、6 下边标题、7 左下设置；2 上边、5 右下、8 左边为插件开放区（透明度按钮已取消）。返回/关闭与底部按钮左右边缘严格对齐。
 - **互斥与边界**：托盘互斥显示、不越出工作区；多显示器 / 高 DPI（Per-Monitor V2）自动适配。
 - **原生 Win32 对话框与 Shell 菜单**：系统文件夹选择器；条目右键为完整 Windows 资源管理器菜单，空白处为文件夹背景菜单。
 - **主题与开机启动**：深色 / 浅色 / 跟随系统；通知区托盘菜单一键开关开机启动。
 - **轻量单文件**：NativeAOT 编译（约 7 MB exe），不依赖 .NET / WinUI 运行时。
-- **三层组件框架（Core / Host / Widget）**：`widgets/` 下的 `.zip` 脚本包（`manifest.json` + `widget.js`）或开发目录放入即生效，不做签名/信任校验（`widgets/` 目录即授权）；Host 子进程运行 QuickJS 脚本，能力逐项门控。内置「系统资源」组件（V1.3）与文件夹托盘组件 `dp.folder-tray`。
-- **组件管理**：每个组件可开关、可「增加托盘」（每次新增并启动一个独立实例）；右侧实例管理显示状态、内存与占用资源，支持快速关闭 / 启动。
+- **组件框架（Core / Host / Widget）**：`widgets/` 下的 `.zip` 组件包（`manifest.json` + 可选 `widget.js`）或开发目录放入即生效，不做签名/信任校验（`widgets/` 目录即授权）；宿主 `--host` 内 QuickJS 脚本，能力逐项门控。内置「系统资源」组件（V1.3）、文件夹托盘 `dp.folder-tray` 与声明式媒体插件 `dp.media-control`。
+- **官方插件规范 v1（声明式为主 + 脚本扩展）**：manifest 支持 `ui` 内容原语（items / media / button / value / progress / text）、`settings` 宿主统一渲染的表单 schema、`zones` 插件开放区槽位；`--lint` 静态校验、`--pack` 打包。[规范文档](docs/plugin-spec-v1.md) · [JSON Schema](docs/schema/widget-manifest.schema.json)
+- **媒体控制（ABI v4 / Media 能力位）**：经系统媒体会话（GSMTC）枚举全部正在播放媒体的应用（第三方音乐软件、浏览器网页等），设置中多选要显示的应用；上边播放/暂停（按播放态切换图标）、右下下一首、左边上一首。
+- **自绘 Liquid Glass 材质**：Direct2D 自绘（基底渐变 + 强调色/冷色光晕 + 指针跟随高光 + 噪点 + 底部内阴影 + 棱镜描边），令牌集中在 `Fluent2`；不再接入系统 Mica/Acrylic。
+- **新建托盘向导**：通知区菜单 / 托盘菜单「新建托盘…」三步完成（选插件 → 选目录/配置 → 建议落位），按桌面网格自动选空位并写入配置热重载。
+- **显示桌面（Win+D）常驻**：托盘以子窗口嵌入桌面层（Progman/WorkerW），显示桌面后保持可见；嵌入不可用时回退置底工具窗口。
+- **组件管理**：每个组件可开关、可「新建托盘」（每次新增并启动一个独立实例）；右侧实例管理显示状态、内存与占用资源，支持快速关闭 / 启动。
 
 ## 下载
 
-从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载 `DesktopPallet.exe`（Windows 10 / 11 x64）。将同页的 `system-resource.zip`、`folder-tray.zip` 放入 exe 同目录 `widgets\` 文件夹即可启用「系统资源」与「文件夹托盘」组件（首次启动会自动创建 `config\` 目录）。
+从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载 `DesktopPallet.exe`（Windows 10 / 11 x64）。将同页的 `system-resource.zip`、`folder-tray.zip`、`media-control.zip` 放入 exe 同目录 `widgets\` 文件夹即可启用「系统资源」「文件夹托盘」「媒体控制」组件（首次启动会自动创建 `config\` 目录）。
 
 ## 使用
 
 1. 运行 `DesktopPallet.exe`，任务栏通知区出现托盘图标。
-2. 单击或右键托盘图标 → **组件管理…** → 在组件（如「文件夹托盘」）上点 **增加托盘** → 选择文件夹 → 桌面上出现新的托盘实例。
+2. 单击或右键托盘图标 → **新建托盘…**：三步向导（选插件 → 选目录/配置 → 确认落位）即可创建实例；或在 **组件管理…** 中为组件点 **增加托盘** → 选择文件夹 → 桌面上出现新的托盘实例。
 3. 托盘操作：
    - 双击条目 / 右键 → 打开（系统原生菜单）；拖动条目 → 移动到其它托盘；拖动空白处 / 四边 → 移动 / 整格缩放。
-   - 底部标题、左下设置、右下透明度、右上关闭；滚轮整格滚动（带缓动动画）或拖动右侧滚动条。
+   - 下边标题、左下设置、右上关闭；滚轮整格滚动（带缓动动画）或拖动右侧滚动条；插件开放区（上边 / 右下 / 左边）按钮由插件声明。
+   - 媒体控制托盘：齿轮进入设置可多选要显示的应用；条目显示 应用 + 当前媒体标题。
    - 无操作效果的位置（如没有命令的组件标题/展示项）不显示悬停反馈、不响应点击。
-4. 托盘图标菜单：**组件管理…**、**开机启动**、**主题**（深色 / 浅色 / 跟随系统）、**退出**。
+4. 托盘图标菜单：**新建托盘…**、**组件管理…**、**开机启动**、**主题**（深色 / 浅色 / 跟随系统）、**退出**。
+5. 显示桌面（Win+D）后托盘仍保持可见（需从常规目录以普通完整性级别运行，见下文“显示桌面常驻”）。
 
 ## 配置
 
@@ -68,8 +75,7 @@
       "displayName": "SomeFolder",
       "columns": 3, "rows": 4,
       "x": 515, "y": 691,
-      "visible": true,
-      "backgroundOpacity": 0.8
+      "visible": true
     }
   ]
 }
@@ -88,10 +94,17 @@ dotnet publish src/DesktopPallet.Host/DesktopPallet.Host.csproj -c Release -r wi
 | 参数 | 说明 |
 | --- | --- |
 | （无参数） / `--resident` | 常驻宿主（托盘图标 + 所有托盘窗口） |
+| `--new-tray [--print-plugins]` | 打开“新建托盘”向导（`--print-plugins` 仅列出可创建插件） |
 | `--change-path <id>` | 打开指定托盘的“更改路径”对话框 |
+| `--lint <manifest.json \| 插件目录 \| .zip>` | 按官方插件规范 v1 校验组件包 |
+| `--pack --dir <dir> --out <x.zip> […]` | 打包组件为 `.zip`（读取 `--dir/manifest.json` 并先 lint） |
 | `--list-widgets` / `--purge-widget <id>` | 列出已加载组件 / 清理组件实例配置 |
-| `--pack --dir <dir> --out <x.zip> [--id --name --kind --version --caps --columns --rows --interval --min-abi]` | 打包组件为 `.zip` |
-| `--probe` / `--screenshot <bmp>` | 诊断与截图（开发用） |
+| `--probe` / `--probe-grid` / `--probe-media` | 诊断：桌面探针 / 网格核查（尺寸与对齐） / 媒体会话 |
+| `--screenshot <bmp>` / `--desktop-toggle` | 截屏 / 切换显示桌面（开发验证 Win+D 常驻） |
+
+## 显示桌面常驻（Win+D）
+
+托盘窗口在创建时以 `WS_CHILD` 子窗口嵌入承载桌面图标的 `Progman`/`WorkerW`（`host.log` 记录 `embed: mode=workerw-desktop; …`），显示桌面后仍随桌面层可见。跨进程 `SetParent` 受 Windows 完整性级别限制：若程序所在目录带有 **Low 强制标签**（如沙箱工作区），进程以 Low IL 运行会得到 `ERROR_ACCESS_DENIED (5)`，此时自动回退置底工具窗口（`embed: mode=bottom-most; …`），Win+D 后托盘会被隐藏。将程序放在常规目录（桌面、`C:\Program Files\…`、用户目录）以普通 Medium IL 运行即可正常嵌入。
 
 ## 项目结构
 
@@ -99,19 +112,51 @@ dotnet publish src/DesktopPallet.Host/DesktopPallet.Host.csproj -c Release -r wi
 src/DesktopPallet.Core/      配置模型、布局几何、组件契约（ABI/能力/DTO）
 src/DesktopPallet.Host/      NativeAOT 宿主：Framework / Interop / Native / Rendering / Widgets / Probe
 widgets/                     组件包目录（见 widgets/README.md）
-publish/widget-v3/           系统资源与 folder-tray 组件脚本源码
+publish/widget-v3/           系统资源、folder-tray 脚本与 media-control 声明式插件源码
 vendor/quickjs-ng/           QuickJS-ng 源码
-docs/                        架构、框架与组件设计文档
+docs/                        架构、框架、官方插件规范 v1（plugin-spec-v1.md）与 JSON Schema（schema/）
 ```
 
+## 版本命名规则
+
+版本号采用 `V x.y.z`（SemVer 三段，与 git tag 一致）：
+
+| 位 | 含义 | 触发场景 |
+| -- | ---- | -------- |
+| `x` | 大版本号 | 产品逻辑变动 |
+| `y` | 小版本号 | 架构更新、接口和能力更新 |
+| `z` | patch | UI 小改动、修复问题 |
+
+- 标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
+- 当前 main 为 `V0.3.0`；本次为架构与能力更新（声明式 UI、官方插件规范 v1、媒体能力与插件、8 区开放区、新建托盘向导、Liquid Glass 与 Win+D 常驻），由 `V0.2.1` 递增 y。
+
 ## 更新日志
+
+### V0.3.0（2026-12-22）
+
+- **声明式 UI 引擎**：`WidgetUiSpec` / `WidgetPrimitiveDef`（items·media·button·value·progress·text）/ `WidgetSettingsSchema`（toggle·select·multiSelect·number·text，`optionsSource: media.apps`）/ `WidgetZoneSpec` + `DeclarativeWidgetComponent`（无脚本、宿主统一渲染与设置表单）。
+- **官方插件规范 v1**：`WidgetSpecLinter` 加载期与 `--lint` 共用；`--pack` 读源目录清单并先 lint；JSON Schema 与规范文档（`docs/plugin-spec-v1.md`、`docs/schema/widget-manifest.schema.json`）；第一方示例 `publish/widget-v3/media-control`。
+- **媒体 / 第三方控制（ABI v4，`Media = 1<<13`）**：Windows GSMTC 枚举所有媒体会话（第三方音乐软件、浏览器网页媒体等）；`dp.media-control` 插件：条目（应用短名 + 标题）、上边播放/暂停（按播放态切换图标）、右下下一首、左边上一首；设置多选要显示的应用。
+- **8 区插件开放区**：2 上边（`top`）、5 右下（`bottomRight`）、8 左边（`left`）声明式槽位；`ChromeLayout.RectForZone`；按钮盒 `32×ChromeScale`、内边距 4；外墙外延 2/5 格。
+- **“新建托盘”完整流程**：`NewTrayDialog` 三步向导（选插件 → 目录/配置 → 建议落位），`SuggestFreeSlots` 按桌面网格选空位，写入 config 并热重载。
+- **材质改为自绘 Liquid Glass**：取消 Mica/Acrylic 接入；`LiquidGlass.DrawPanel` 多层 Direct2D 自绘；`Fluent2` 令牌（颜色/圆角/字阶/动效，Segoe UI Variable / Segoe Fluent Icons 优先）。
+- **Win+D 常驻**：托盘窗口先嵌入桌面层（Progman/WorkerW）再绑定渲染器；桌面图标网格实时度量（`IFolderView2`）优先、SPI/注册表回退；`--probe-grid` 输出尺寸匹配与网格对齐核查。
+- 核查：面板显示区 `cols×CellWidth × rows×CellHeight` 与桌面网格一致，外框吸附在网格整格上；DPI 144 下（实测 2×2 / 3×2 / 3×4 / 4×4 `sizeMatch=True`、`onGrid=True`）。
+
+### V0.2.1（2026-12-22）
+
+- 移除外延区背景透明度滑杆：`BackgroundOpacity` 配置字段、`WidgetLimits` 透明度常量、滑杆命中/绘制/提交与气泡 UI 全部删除；底板改为固定 alpha。
+- 外延工具区改用 8 区模型：宿主占 1 返回 / 3 关闭 / 4 滚动条 / 6 标题 / 7 设置，2 / 5 / 8 开放给插件；原透明度位置（区 5）不再绘制标准控件。
+- tooltip 取消「光标正上方 10×缩放」自定规则，改为遵循系统 UI 规范的右下锚定与边界夹取。
+- 仓库清理：删除 v2 AppContainer 沙箱 6 个文件、C ABI 示例项目 `DesktopPallet.Widget.Sample` 及相应文档段落。
+- 版本命名规则改为 `V x.y.z`（x 产品 / y 架构接口 / z UI 修复）。
 
 ### V0.2（2026-12-20）
 
 - 三层组件架构（Core / Host / Widget）落地：QuickJS-ng 脚本组件、`.zip` 组件包、能力位逐项门控、`dp.store` 每实例持久化；「系统资源」组件 V1.3；新增 `dp.folder-tray` 组件，旧文件夹托盘自动迁移。
 - 配置统一至程序目录 `config\`，自动迁移旧布局；`host.log` 留在根层。
 - 组件管理升级：组件开关、「增加托盘」、实例管理区（状态 / 内存 / 快速关闭与启动）；通知区托盘菜单将「创建托盘」与「组件管理」合并。
-- Core 图形规则：滚动整格 + 180 ms 缓动动画；tooltip 位于光标正上方 10×缩放；无效果位置不做交互；去除条目选中框；透明度图标与设置图标等大；返回/关闭与底部按钮对齐。
+- Core 图形规则：滚动整格 + 180 ms 缓动动画；无效果位置不做交互；去除条目选中框；返回/关闭与底部按钮对齐。
 - 修复双击 / 右键菜单无法打开 exe、xlsx 等文件（ShellExecute / 菜单命令 owner 由托盘窗口改为空）。
 
 ### V0.1

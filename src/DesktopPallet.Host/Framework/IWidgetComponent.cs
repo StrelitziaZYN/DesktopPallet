@@ -21,6 +21,9 @@ internal interface IWidgetComponent : IDisposable
     WidgetResult Invoke(WidgetCommand command);
     bool UpdateConfig(string configJson);
 
+    /// <summary>需要由宿主 UI 处理的效果（如 pickFolder：弹文件夹选择/更改路径对话框）。</summary>
+    event Action<WidgetEffect>? EffectRequested;
+
     /// <summary>是否支持内容区自绘（声明 Canvas 能力位且导出 dpw_canvas_draw）。</summary>
     bool SupportsCanvas { get; }
 

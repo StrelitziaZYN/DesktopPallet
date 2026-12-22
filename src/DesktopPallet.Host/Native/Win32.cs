@@ -55,6 +55,8 @@ internal static unsafe class Win32
     public const uint WM_WINDOWPOSCHANGING = 0x0046;
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_NCHITTEST = 0x0084;
+    public const uint WM_NCCALCSIZE = 0x0083;
+    public const uint WM_NCACTIVATE = 0x0086;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
@@ -291,7 +293,7 @@ internal static unsafe class Win32
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
 
     [DllImport("user32.dll")]
@@ -577,6 +579,25 @@ internal static unsafe class Win32
     [DllImport("dwmapi.dll")]
     public static extern int DwmEnableBlurBehindWindow(IntPtr hwnd, ref DWM_BLURBEHIND blurBehind);
 
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MARGINS
+    {
+        public int cxLeftWidth, cxRightWidth, cxTopHeight, cxBottomHeight;
+        public MARGINS(int left, int right, int top, int bottom)
+        {
+            cxLeftWidth = left; cxRightWidth = right; cxTopHeight = top; cxBottomHeight = bottom;
+        }
+    }
+
+    // ---- hit-test 返回码（WM_NCHITTEST）----
+    public const int HTNOWHERE = 0;
+    public const int HTCLIENT = 1;
+    public const int HTCAPTION = 2;
+    public const int HTCLOSE = 20;
+
     [DllImport("user32.dll")]
     public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
 
@@ -601,6 +622,7 @@ internal static unsafe class Win32
     public const int VK_RETURN = 0x0D;
     public const int VK_ESCAPE = 0x1B;
     public const int VK_TAB = 0x09;
+    public const int VK_BACK = 0x08;
     public const int VK_SPACE = 0x20;
     public const int VK_UP = 0x26;
     public const int VK_DOWN = 0x28;
@@ -619,6 +641,9 @@ internal static unsafe class Win32
     public const uint WS_SYSMENU = 0x00080000;
     public const uint WS_OVERLAPPED = 0x00000000;
     public const uint WS_TABSTOP = 0x00010000;
+    public const uint WS_THICKFRAME = 0x00040000;
+    public const uint WS_MINIMIZEBOX = 0x00020000;
+    public const uint WS_MAXIMIZEBOX = 0x00010000;
     public const uint ES_LEFT = 0x0000;
     public const uint ES_AUTOHSCROLL = 0x0080;
     public const uint SS_LEFT = 0x00000000;

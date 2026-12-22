@@ -1,5 +1,6 @@
 using System.Drawing;
 using DesktopPallet.Core;
+using DesktopPallet.Core.Widgets;
 
 namespace DesktopPallet.Host.Rendering;
 
@@ -22,6 +23,26 @@ internal sealed class WidgetSceneItem
     public string CommandId { get; init; } = "";
     /// <summary>悬停提示文本（悬浮时由渲染端绘制浮动提示框）。</summary>
     public string Tooltip { get; init; } = "";
+    /// <summary>占用功能区标准单元格列数（默认 1）。</summary>
+    public int SpanCols { get; init; } = 1;
+    /// <summary>占用功能区标准单元格行数（默认 1）。</summary>
+    public int SpanRows { get; init; } = 1;
+    /// <summary>内容框在所占单元格区域内的九宫格锚点（默认 topCenter）。</summary>
+    public string CellAnchor { get; init; } = WidgetLayoutSpec.DefaultCellAnchor;
+    /// <summary>音视频封面缓存文件路径（非空时宿主按该路径加载图片作图标）。</summary>
+    public string CoverPath { get; init; } = "";
+    /// <summary>黑胶唱片样式：圆形裁剪 + 纹路 + 中心孔。</summary>
+    public bool Vinyl { get; init; }
+    /// <summary>播放中缓慢旋转（Vinyl 为真时生效）。</summary>
+    public bool Spin { get; init; }
+}
+
+/// <summary>插件开放区槽位（8 区模型 2/5/8）：由 widget 通过 frame.Slots 声明，宿主绘制并回传命令。</summary>
+internal sealed class WidgetSceneSlot
+{
+    public string Icon { get; init; } = "";
+    public string CommandId { get; init; } = "";
+    public string Tooltip { get; init; } = "";
 }
 
 /// <summary>一帧托盘绘制所需的全部状态（物理像素坐标）。</summary>
@@ -30,8 +51,6 @@ internal sealed class WidgetScene
     public int Width { get; set; }
     public int Height { get; set; }
     public float Scale { get; set; } = 1f;
-    /// <summary>托盘背景不透明度（0.2–1.0）；只影响底板 alpha，不影响文字与图标。</summary>
-    public float BackgroundOpacity { get; set; } = (float)WidgetLimits.DefaultBackgroundOpacity;
     public bool IsLight { get; set; } = true;
     public byte AccentR { get; set; } = 0;
     public byte AccentG { get; set; } = 0x67;
@@ -45,6 +64,12 @@ internal sealed class WidgetScene
     public string TopLeftCmd { get; set; } = "";
     public string TopLeftTooltip { get; set; } = "";
     public bool TopLeftVisible { get; set; }
+    /// <summary>插件开放区槽位：键为 TrayZone.Top / BottomRight / Left；未声明则无对应按钮。</summary>
+    public Dictionary<int, WidgetSceneSlot> PluginSlots { get; } = new();
+    /// <summary>上外延区按钮组（播放控制）：按列表顺序水平居中固定在上外延带顶部中央。</summary>
+    public List<WidgetSceneSlot> TopButtons { get; } = new();
+    /// <summary>黑胶封面旋转角度（度），由宿主窗口定时器按播放状态推进。</summary>
+    public float SpinAngle { get; set; }
     /// <summary>外部组件状态摘要（可选）；文件夹托盘为空。</summary>
     public string Status { get; set; } = "";
 
@@ -84,8 +109,6 @@ internal sealed class WidgetScene
     /// <summary>外延工具区交互状态：TrayButton 常量。</summary>
     public int HoverButton { get; set; } = TrayButton.None;
     public int PressedButton { get; set; } = TrayButton.None;
-    public bool OpacityPopoverOpen { get; set; }
-    public bool OpacitySliderActive { get; set; }
 
     /// <summary>拖拽文件经过本托盘时的落点高亮。</summary>
     public bool DropHighlight { get; set; }
@@ -94,4 +117,21 @@ internal sealed class WidgetScene
     public string EmptyText { get; set; } = "此文件夹为空";
 
     public List<WidgetSceneItem> Items { get; set; } = new();
+
+    /// <summary>
+    /// 功能区标准单元格网格布局（宿主按 Items 的 spanCols/spanRows 从左上起行优先落位）。
+    /// 由 <see cref="EnsureGrid"/> 在条目/列数变化后重算；渲染、命中测试与图标请求共用同一份落位结果。
+    /// </summary>
+    public WidgetGridLayout Grid { get; set; } = WidgetGridLayout.Empty;
+
+    /// <summary>确保 Grid 与当前 Items/Columns 一致（默认 1×1 铺格与旧行为完全一致）。</summary>
+    public WidgetGridLayout EnsureGrid()
+    {
+        if (Grid.Placements.Count == Items.Count && Grid.Columns == Math.Max(1, Columns)) return Grid;
+        var spans = new List<WidgetGridSpan>(Items.Count);
+        for (int i = 0; i < Items.Count; i++)
+            spans.Add(new WidgetGridSpan(Items[i].SpanCols, Items[i].SpanRows));
+        Grid = WidgetGridLayout.Pack(Math.Max(1, Columns), spans);
+        return Grid;
+    }
 }

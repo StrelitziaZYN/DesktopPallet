@@ -31,6 +31,19 @@ internal static class Program
                 catch { return 9; }
             }
 
+            if (args.Length >= 2 && args[0] == "--lint")
+            {
+                var errors = WidgetSpecLinter.LintPath(args[1], out var subject);
+                if (errors.Count == 0)
+                {
+                    Console.WriteLine($"lint ok: {subject}");
+                    return 0;
+                }
+                Console.Error.WriteLine($"lint failed: {subject} ({errors.Count} error(s))");
+                foreach (var e in errors) Console.Error.WriteLine("  - " + e);
+                return 1;
+            }
+
             if (args.Length >= 2 && args[0] == "--pack")
             {
                 return PackWidget(args);
@@ -115,6 +128,26 @@ internal static class Program
                 return ProbeRunner.Run(outDir);
             }
 
+            if (args.Length >= 1 && args[0] == "--probe-media")
+            {
+                MediaProbe.RefreshNow();
+                Console.WriteLine(MediaProbe.BuildJson());
+                Console.Error.WriteLine(MediaProbe.Status);
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "--probe-media-deep")
+            {
+                MediaProbe.DeepProbe();
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "--probe-npsm")
+            {
+                NpsmProbe.DeepProbe();
+                return 0;
+            }
+
             if (args.Length >= 1 && args[0] == "--list-widgets")
             {
                 if (!TryEnsureConfigReady(showDialog: false)) return 4;
@@ -187,6 +220,27 @@ internal static class Program
             if (args.Length >= 1 && args[0] == "--spike")
             {
                 return RunSpike(args);
+            }
+
+            if (args.Length >= 1 && args[0] == "--probe-grid")
+            {
+                // 网格核查：工作区（显示区）网格尺寸/对齐 vs 桌面图标网格规范
+                var (gm, _, gdpi) = ResolveDesktop();
+                int gex = WidgetGeometry.ExtX(gm), gey = WidgetGeometry.ExtY(gm);
+                Console.WriteLine($"dpi={gdpi} source={gm.Source} snapToGrid={gm.SnapToGrid}");
+                Console.WriteLine($"desktop-grid: icon={gm.IconSize} spacing={gm.SpacingX}x{gm.SpacingY} cell={gm.CellWidth}x{gm.CellHeight} origin=({gm.GridOriginX},{gm.GridOriginY})");
+                Console.WriteLine($"tray-extension: extX={gex} extY={gey} (2/5 cell: {gm.CellWidth * 2.0 / 5.0:0.#}x{gm.CellHeight * 2.0 / 5.0:0.#})");
+                foreach (var (cols, rows) in new[] { (2, 2), (3, 2), (3, 4), (4, 4) })
+                {
+                    int pw = WidgetGeometry.PanelWidth(gm, cols), ph = WidgetGeometry.PanelHeight(gm, rows);
+                    int dispW = pw - 2 * gex, dispH = ph - 2 * gey;
+                    int expW = cols * gm.CellWidth, expH = rows * gm.CellHeight;
+                    var (sx, sy) = WidgetGeometry.SnapWindow(gm, 123, 77);
+                    int ddx = sx + gex - gm.GridOriginX, ddy = sy + gey - gm.GridOriginY;
+                    bool onGrid = ddx % gm.CellWidth == 0 && ddy % gm.CellHeight == 0;
+                    Console.WriteLine($"panel {cols}x{rows}: window={pw}x{ph} display={dispW}x{dispH} desktopGrid={expW}x{expH} sizeMatch={dispW == expW && dispH == expH} snap(123,77)=({sx},{sy}) displayOrigin=({sx + gex},{sy + gey}) onGrid={onGrid}");
+                }
+                return 0;
             }
 
             // 默认 / --resident：常驻宿主
@@ -311,10 +365,6 @@ internal static class Program
             widget.GeometryCommitted += (wid, nx, ny, cols, rows) =>
             {
                 if (diag.Events.Count < 200) diag.Events.Add($"geometry-committed: {nx},{ny} {cols}x{rows}");
-            };
-            widget.OpacityCommitted += (wid, opacity) =>
-            {
-                if (diag.Events.Count < 200) diag.Events.Add($"opacity-committed: {opacity:0.00}");
             };
 
             TrayIcon? tray = null;
@@ -458,7 +508,8 @@ internal static class Program
                                   | WidgetCapability.Performance
                                   | WidgetCapability.File
                                   | WidgetCapability.Shell
-                                  | WidgetCapability.FileOps,
+                                  | WidgetCapability.FileOps
+                                  | WidgetCapability.Media,
         };
 
         return new WidgetRegistry(AppContext.BaseDirectory, hostContext, AppendHostLog);
@@ -477,25 +528,43 @@ internal static class Program
             string outPath = flag("out");
             if (inputDir.Length == 0 || outPath.Length == 0)
             {
-                Console.Error.WriteLine("usage: --pack --dir <scriptDir> --out <x.zip> [--entry widget.js] [--id id] [--name name] [--kind kind] [--version 1.0.0] [--min-abi 3] [--caps 831] [--columns 3] [--rows 2] [--interval 2000]");
+                Console.Error.WriteLine("usage: --pack --dir <dir> --out <x.zip> [--entry widget.js] (dir 内 manifest.json 优先；无清单时回退 [--id id] [--name name] [--kind kind] [--version 1.0.0] [--min-abi 4] [--caps 831] [--columns 3] [--rows 2] [--interval 2000])");
                 return 2;
             }
-            var manifest = new WidgetPackageManifest
+            WidgetPackageManifest manifest;
+            string manifestFile = Path.Combine(inputDir, "manifest.json");
+            if (File.Exists(manifestFile))
             {
-                Id = flag("id", "widget.sample"),
-                Name = flag("name", flag("id", "widget.sample")),
-                Version = flag("version", "1.0.0"),
-                Kind = flag("kind", "generic"),
-                MinCoreAbi = int.TryParse(flag("min-abi", WidgetAbi.Version.ToString()), out var abi) ? abi : WidgetAbi.Version,
-                Columns = int.TryParse(flag("columns", "3"), out var cols) ? cols : 3,
-                Rows = int.TryParse(flag("rows", "2"), out var rowsVal) ? rowsVal : 2,
-                IntervalMs = int.TryParse(flag("interval", "2000"), out var interval) ? interval : 2000,
-            };
-            if (int.TryParse(flag("caps", ""), out var caps))
-            {
-                manifest.Capabilities = (WidgetCapability)caps;
+                // 官方规范 v1：以插件源目录 manifest.json 为唯一清单来源（打包前先 lint）
+                manifest = JsonSerializer.Deserialize(File.ReadAllText(manifestFile), PackageJsonContext.Default.WidgetPackageManifest)
+                    ?? throw new InvalidDataException("manifest.json invalid");
+                var lint = WidgetSpecLinter.Validate(manifest);
+                if (lint.Count > 0)
+                {
+                    Console.Error.WriteLine($"lint failed for {manifestFile} ({lint.Count} error(s)):");
+                    foreach (var e in lint) Console.Error.WriteLine("  - " + e);
+                    return 1;
+                }
             }
-            string entryName = flag("entry", "widget.js");
+            else
+            {
+                manifest = new WidgetPackageManifest
+                {
+                    Id = flag("id", "widget.sample"),
+                    Name = flag("name", flag("id", "widget.sample")),
+                    Version = flag("version", "1.0.0"),
+                    Kind = flag("kind", "generic"),
+                    MinCoreAbi = int.TryParse(flag("min-abi", WidgetAbi.Version.ToString()), out var abi) ? abi : WidgetAbi.Version,
+                    Columns = int.TryParse(flag("columns", "3"), out var cols) ? cols : 3,
+                    Rows = int.TryParse(flag("rows", "2"), out var rowsVal) ? rowsVal : 2,
+                    IntervalMs = int.TryParse(flag("interval", "2000"), out var interval) ? interval : 2000,
+                };
+                if (int.TryParse(flag("caps", ""), out var caps))
+                {
+                    manifest.Capabilities = (WidgetCapability)caps;
+                }
+            }
+            string entryName = flag("entry", string.IsNullOrWhiteSpace(manifest.Entry) ? "widget.js" : manifest.Entry);
             WidgetPackageReader.Pack(inputDir, entryName, manifest, outPath, Console.WriteLine);
             return 0;
         }

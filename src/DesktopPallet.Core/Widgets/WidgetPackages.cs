@@ -18,9 +18,13 @@ public sealed class WidgetPackageManifest
 {
     public string Id { get; set; } = "";
     public string Name { get; set; } = "";
+    public string Description { get; set; } = "";
+    public string Author { get; set; } = "";
     public string Version { get; set; } = "1.0.0";
     public string Kind { get; set; } = "generic";
-    /// <summary>v3 入口脚本名（默认 widget.js）。</summary>
+    /// <summary>标题图标别名（规范图标集，见 WidgetLayoutSpec.AllowedIcons）。</summary>
+    public string Icon { get; set; } = "";
+    /// <summary>v3 入口脚本名（默认 widget.js）；纯声明式插件（声明 ui）可留空。</summary>
     public string Entry { get; set; } = "widget.js";
     public int MinCoreAbi { get; set; } = WidgetAbi.Version;
     /// <summary>历史兼容字段：v2 原生 DLL 的隔离级别声明，v3 脚本统一运行在 Host 子进程 QuickJS 中。</summary>
@@ -31,6 +35,14 @@ public sealed class WidgetPackageManifest
     public int Columns { get; set; } = 3;
     public int Rows { get; set; } = 2;
     public int IntervalMs { get; set; } = 2000;
+
+    // ---- 官方插件规范 v1（声明式为主 + 脚本扩展）----
+    /// <summary>声明式 UI 布局（内容原语）。声明后无需入口脚本即可由宿主渲染；与 entry 并存时为脚本扩展。</summary>
+    public WidgetUiSpec? Ui { get; set; }
+    /// <summary>设置表单 schema：字段与校验规则由插件声明，界面由宿主统一渲染。</summary>
+    public WidgetSettingsSchema? Settings { get; set; }
+    /// <summary>插件开放区（8 区模型中的 2 上边 / 5 右下 / 8 左边）声明；键：top / bottomRight / left。</summary>
+    public Dictionary<string, WidgetZoneSpec>? Zones { get; set; }
 }
 
 /// <summary>组件包的 JSON 源生成上下文（AOT 友好，无反射）。</summary>
@@ -91,7 +103,7 @@ public static class WidgetPackageReader
         };
     }
 
-    /// <summary>把发布目录（入口脚本 + 可选 assets/）打包为 .zip。</summary>
+    /// <summary>把发布目录（入口脚本 + 可选 assets/）打包为 .zip。纯声明式插件（manifest.Ui 非空）允许无入口脚本。</summary>
     public static WidgetPackageManifest Pack(
         string inputDir,
         string entryFileName,
@@ -100,9 +112,10 @@ public static class WidgetPackageReader
         Action<string>? log = null)
     {
         string entryPath = Path.Combine(inputDir, entryFileName);
-        if (!File.Exists(entryPath)) throw new FileNotFoundException("widget entry not found", entryPath);
-        byte[] entryBytes = File.ReadAllBytes(entryPath);
-        manifest.Entry = entryFileName;
+        byte[] entryBytes = File.Exists(entryPath) ? File.ReadAllBytes(entryPath) : Array.Empty<byte>();
+        if (entryBytes.Length == 0 && manifest.Ui == null)
+            throw new FileNotFoundException("widget entry not found", entryPath);
+        manifest.Entry = entryBytes.Length > 0 ? entryFileName : "";
         byte[] manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest, PackageJsonContext.Default.WidgetPackageManifest);
 
         Directory.CreateDirectory(Path.GetDirectoryName(System.IO.Path.GetFullPath(outputPath))!);
@@ -113,8 +126,11 @@ public static class WidgetPackageReader
         {
             AddEntry(zip, ManifestEntry, manifestBytes);
             entries++;
-            AddEntry(zip, entryFileName, entryBytes);
-            entries++;
+            if (entryBytes.Length > 0)
+            {
+                AddEntry(zip, entryFileName, entryBytes);
+                entries++;
+            }
 
             string assetsDir = Path.Combine(inputDir, "assets");
             if (Directory.Exists(assetsDir))

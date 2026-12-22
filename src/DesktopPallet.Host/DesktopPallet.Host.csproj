@@ -2,14 +2,14 @@
 
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <TargetFramework>net8.0-windows</TargetFramework>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
     <RootNamespace>DesktopPallet.Host</RootNamespace>
     <AssemblyName>DesktopPallet</AssemblyName>
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>Desktop Pallet</Product>
     <AssemblyTitle>Desktop Pallet</AssemblyTitle>
-    <Version>2.0.0</Version>
-    <InformationalVersion>V2.0</InformationalVersion>
+    <Version>0.3.0</Version>
+    <InformationalVersion>V0.3.0</InformationalVersion>
     <Description>Desktop Pallet - 桌面文件夹平铺托盘</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Platforms>x64</Platforms>
@@ -20,7 +20,7 @@
     <!-- 发布时：dotnet publish -c Release -r win-x64 -p:PublishAot=true -->
     <IsAotCompatible>true</IsAotCompatible>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <!-- EmitCompilerGeneratedFiles 统一由 Directory.Build.props 控制 -->
   </PropertyGroup>
 
   <ItemGroup>
@@ -38,16 +38,6 @@
   <ItemGroup>
     <AdditionalFiles Include="NativeMethods.txt" />
     <None Include="NativeMethods.json" />
-  </ItemGroup>
-
-  <!-- v3: v2 AppContainer/原生 DLL 沙箱代码保留但不编译 -->
-  <ItemGroup>
-    <Compile Remove="Framework\WidgetSandboxPrep.cs" />
-    <Compile Remove="Framework\WidgetAclJournal.cs" />
-    <Compile Remove="Framework\SandboxedWidgetComponent.cs" />
-    <Compile Remove="Framework\NativeWidgetComponent.cs" />
-    <Compile Remove="Framework\WidgetHostRunner.cs" />
-    <Compile Remove="Framework\CanvasSurface.cs" />
   </ItemGroup>
 
   <!-- v3: QuickJS-ng 静态链接（NativeAOT 单文件） -->
