@@ -18,29 +18,29 @@
 - **互斥与边界**：托盘互斥显示、不越出工作区；多显示器 / 高 DPI（Per-Monitor V2）自动适配。
 - **原生 Win32 对话框与 Shell 菜单**：系统文件夹选择器；条目右键为完整 Windows 资源管理器菜单，空白处为文件夹背景菜单。
 - **主题与开机启动**：深色 / 浅色 / 跟随系统；通知区托盘菜单一键开关开机启动。
-- **轻量单文件**：NativeAOT 编译（约 7 MB exe），不依赖 .NET / WinUI 运行时。
-- **组件框架（Core / Host / Widget）**：`widgets/` 下的 `.zip` 组件包（`manifest.json` + 可选 `widget.js`）或开发目录放入即生效，不做签名/信任校验（`widgets/` 目录即授权）；宿主 `--host` 内 QuickJS 脚本，能力逐项门控。内置「系统资源」组件（V1.3）、文件夹托盘 `dp.folder-tray` 与声明式媒体插件 `dp.media-control`。
+- **轻量单文件**：NativeAOT 编译（约 10 MB exe），不依赖 .NET / WinUI 运行时。
+- **组件框架（Core / Host / Widget）**：`widgets/` 下的 `.zip` 组件包（`manifest.json` + 可选 `widget.js`）或开发目录放入即生效（V0.3.0 起不做签名/信任校验，`widgets/` 目录即授权）；宿主 `--host` 内 QuickJS 脚本，能力逐项门控。当前官方插件：文件夹托盘 `dp.folder-tray` 1.1.0（脚本，将按路线图迁声明式）与声明式媒体插件 `dp.media-control` 2.0.0。
 - **官方插件规范 v1（声明式为主 + 脚本扩展）**：manifest 支持 `ui` 内容原语（items / media / button / value / progress / text）、`settings` 宿主统一渲染的表单 schema、`zones` 插件开放区槽位；`--lint` 静态校验、`--pack` 打包。[规范文档](docs/plugin-spec-v1.md) · [JSON Schema](docs/schema/widget-manifest.schema.json)
 - **媒体控制（ABI v4 / Media 能力位）**：经系统媒体会话（GSMTC）枚举全部正在播放媒体的应用（第三方音乐软件、浏览器网页等），设置中多选要显示的应用；上边播放/暂停（按播放态切换图标）、右下下一首、左边上一首。
 - **自绘 Liquid Glass 材质**：Direct2D 自绘（基底渐变 + 强调色/冷色光晕 + 指针跟随高光 + 噪点 + 底部内阴影 + 棱镜描边），令牌集中在 `Fluent2`；不再接入系统 Mica/Acrylic。
-- **新建托盘向导**：通知区菜单 / 托盘菜单「新建托盘…」三步完成（选插件 → 选目录/配置 → 建议落位），按桌面网格自动选空位并写入配置热重载。
+- **创建托盘**：在 **组件管理…** 中为组件点 **增加托盘**（文件夹托盘先选文件夹），自动按桌面网格选空位并写入配置热重载。（原 `NewTrayDialog` 三步向导已移除，`--new-tray` 不再存在。）
 - **显示桌面（Win+D）常驻**：托盘以子窗口嵌入桌面层（Progman/WorkerW），显示桌面后保持可见；嵌入不可用时回退置底工具窗口。
 - **组件管理**：每个组件可开关、可「新建托盘」（每次新增并启动一个独立实例）；右侧实例管理显示状态、内存与占用资源，支持快速关闭 / 启动。
 
 ## 下载
 
-从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载 `DesktopPallet.exe`（Windows 10 / 11 x64）。将同页的 `system-resource.zip`、`folder-tray.zip`、`media-control.zip` 放入 exe 同目录 `widgets\` 文件夹即可启用「系统资源」「文件夹托盘」「媒体控制」组件（首次启动会自动创建 `config\` 目录）。
+从 [Releases](https://github.com/StrelitziaZYN/DesktopPallet/releases/latest) 下载 `DesktopPallet.exe`（Windows 10 / 11 x64；路线图已决定后续版本仅支持 Windows 11）。将同页的 `folder-tray.zip`、`media-control.zip` 放入 exe 同目录 `widgets\` 文件夹即可启用「文件夹托盘」「媒体控制」组件（首次启动会自动创建 `config\` 目录）。
 
 ## 使用
 
 1. 运行 `DesktopPallet.exe`，任务栏通知区出现托盘图标。
-2. 单击或右键托盘图标 → **新建托盘…**：三步向导（选插件 → 选目录/配置 → 确认落位）即可创建实例；或在 **组件管理…** 中为组件点 **增加托盘** → 选择文件夹 → 桌面上出现新的托盘实例。
+2. 单击或右键托盘图标 → **组件管理…** → 为组件点 **增加托盘** → 选择文件夹（文件夹托盘）→ 桌面上出现新的托盘实例。
 3. 托盘操作：
    - 双击条目 / 右键 → 打开（系统原生菜单）；拖动条目 → 移动到其它托盘；拖动空白处 / 四边 → 移动 / 整格缩放。
    - 下边标题、左下设置、右上关闭；滚轮整格滚动（带缓动动画）或拖动右侧滚动条；插件开放区（上边 / 右下 / 左边）按钮由插件声明。
    - 媒体控制托盘：齿轮进入设置可多选要显示的应用；条目显示 应用 + 当前媒体标题。
    - 无操作效果的位置（如没有命令的组件标题/展示项）不显示悬停反馈、不响应点击。
-4. 托盘图标菜单：**新建托盘…**、**组件管理…**、**开机启动**、**主题**（深色 / 浅色 / 跟随系统）、**退出**。
+4. 托盘图标菜单：**组件管理…**、**开机启动**、**主题**（深色 / 浅色 / 跟随系统）、**退出**。
 5. 显示桌面（Win+D）后托盘仍保持可见（需从常规目录以普通完整性级别运行，见下文“显示桌面常驻”）。
 
 ## 配置
@@ -55,7 +55,7 @@
     config.json                      托盘实例、几何、主题、开机启动
     widgets\<widgetId>\<instanceId>.json   组件实例私有存储（dp.store）
   widgets\
-    *.zip                            组件包（manifest.json + widget.js + 可选 assets/）
+    *.zip                            组件包（manifest.json + 可选 widget.js + 可选 assets/）
 ```
 
 - 旧版 `<exeDir>\config.json`、`<exeDir>\widgets\config\...` 与 `%LOCALAPPDATA%\DesktopPallet\config.json` 首次启动自动迁移并改名留底。
@@ -94,8 +94,7 @@ dotnet publish src/DesktopPallet.Host/DesktopPallet.Host.csproj -c Release -r wi
 | 参数 | 说明 |
 | --- | --- |
 | （无参数） / `--resident` | 常驻宿主（托盘图标 + 所有托盘窗口） |
-| `--new-tray [--print-plugins]` | 打开“新建托盘”向导（`--print-plugins` 仅列出可创建插件） |
-| `--change-path <id>` | 打开指定托盘的“更改路径”对话框 |
+| `--change-path <id>`（或 `--create-tray`） | 打开“更改路径”/“创建托盘”对话框 |
 | `--lint <manifest.json \| 插件目录 \| .zip>` | 按官方插件规范 v1 校验组件包 |
 | `--pack --dir <dir> --out <x.zip> […]` | 打包组件为 `.zip`（读取 `--dir/manifest.json` 并先 lint） |
 | `--list-widgets` / `--purge-widget <id>` | 列出已加载组件 / 清理组件实例配置 |
@@ -112,9 +111,9 @@ dotnet publish src/DesktopPallet.Host/DesktopPallet.Host.csproj -c Release -r wi
 src/DesktopPallet.Core/      配置模型、布局几何、组件契约（ABI/能力/DTO）
 src/DesktopPallet.Host/      NativeAOT 宿主：Framework / Interop / Native / Rendering / Widgets / Probe
 widgets/                     组件包目录（见 widgets/README.md）
-publish/widget-v3/           系统资源、folder-tray 脚本与 media-control 声明式插件源码
+publish/widget-v3/           folder-tray 脚本与 media-control 声明式插件源码（系统资源示例已于 D5 删除）
 vendor/quickjs-ng/           QuickJS-ng 源码
-docs/                        架构、框架、官方插件规范 v1（plugin-spec-v1.md）与 JSON Schema（schema/）
+docs/                        架构、框架、官方插件规范 v1（plugin-spec-v1.md）、JSON Schema（schema/）、迁移路线图（MIGRATION_ROADMAP.md）
 ```
 
 ## 版本命名规则

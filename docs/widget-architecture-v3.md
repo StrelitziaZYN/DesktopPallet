@@ -1,6 +1,6 @@
 # DesktopPallet 组件架构设计（v3 · 极简三层）
 
-- 状态：设计稿（V2.0 已实施，三层架构；组件包为无签名 `.zip`，见 §5、§10）
+- 状态：**历史设计稿（V2.0 已实施）**——后续变更（官方插件规范 v1/声明式引擎、ABI v4、Media 能力、8 区开放区、Liquid Glass、路线图）以 `docs/plugin-spec-v1.md` 与 `docs/MIGRATION_ROADMAP.md` 为准；本文 §1–§13 描述 V2.0 脚本模型，§14 为 V0.3.0 增补。
 
 ## 1. 背景
 
@@ -261,8 +261,8 @@ export function onCommand(id) {
 
 ### 14.4 “新建托盘”完整流程
 
-- 通知区菜单 / 托盘菜单“新建托盘…” → `NewTrayDialog` 三步向导（选插件 → 选目录/配置 → 建议落位并确认）→ 写 config → 热重载。
-- 建议落位用 `SuggestFreeSlots` 按桌面网格找空位；声明式插件可直接以向导创建实例。
+- **现状（V0.3.0）**：通知区 / 托盘菜单的“新建托盘…”三步向导（`NewTrayDialog`）已移除；创建实例入口为 **组件管理… → 增加托盘**（文件夹托盘先选目录）→ 写 config → 热重载。
+- **历史**：`NewTrayDialog` 三步向导（选插件 → 选目录/配置 → 建议落位并确认）曾在早期设计中出现，未有对应源码；位次计算仍由 `ResidentHost.SuggestFreeSlots` 按桌面网格找空位。
 
 ### 14.5 材质路线：自绘 Liquid Glass（取代 Mica/Acrylic）
 

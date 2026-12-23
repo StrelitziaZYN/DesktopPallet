@@ -116,11 +116,13 @@ Core 启动 → registry.DiscoverAndLoad()（读取 manifest 与校验形式，�
 2. 打包为 `.zip`（无签名，V2.0 起无需密钥）：
 
 ```powershell
-DesktopPallet.exe --pack --dir publish/widget-v3 --entry widget.js `
-  --out widgets/system-resource.zip --id sample.system-resource --name "系统资源" `
-  --kind system-resource --version 1.3.0 --caps 831 --min-abi 3 `
-  --columns 3 --rows 3 --interval 2000
+DesktopPallet.exe --pack --dir publish/widget-v3/folder-tray --entry widget.js `
+  --out widgets/folder-tray.zip --id dp.folder-tray --name "文件夹托盘" `
+  --kind folder-tray --version 1.1.0 --caps 7999 --min-abi 4 `
+  --columns 4 --rows 4 --interval 0
 ```
+
+> 系统资源示例脚本（`sample.system-resource`）已按路线图 D5 删除；系统指标改由声明式 `items.source=perf` 承载。
 
 3. 验证加载：
 

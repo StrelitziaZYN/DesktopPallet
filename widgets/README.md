@@ -1,6 +1,6 @@
 # widgets/ —— 外部组件目录约定
 
-> **V2.0 已实施（2026-12-20）**：组件模型已切换为 Core / Host / Widget 三层，第三方组件是 `manifest.json + widget.js + assets/` 的 `.zip` 脚本包（V2.0 起不做签名/信任校验），在 Host 子进程的 QuickJS 中运行、能力逐项门控，**不再使用原生 DLL 与 AppContainer 沙箱**；v2 的 C ABI 示例与沙箱实现代码已从仓库移除。现行规则以 [v3 架构文档](../docs/widget-architecture-v3.md) 与 [框架文档](../docs/widget-framework.md) 为准。
+> **V2.0 已实施（2026-12-20）**：组件模型已切换为 Core / Host / Widget 三层；**说明**：本文件中的脚本规则在 V0.3.0 后已由 `docs/plugin-spec-v1.md`（声明式为主）补充，系统资源示例脚本已按 D5 删除。，第三方组件是 `manifest.json + widget.js + assets/` 的 `.zip` 脚本包（V2.0 起不做签名/信任校验），在 Host 子进程的 QuickJS 中运行、能力逐项门控，**不再使用原生 DLL 与 AppContainer 沙箱**；v2 的 C ABI 示例与沙箱实现代码已从仓库移除。现行规则以 [v3 架构文档](../docs/widget-architecture-v3.md) 与 [框架文档](../docs/widget-framework.md) 为准。
 
 DesktopPallet 启动时会自动扫描**与本 exe 同目录**的 `widgets/` 文件夹，加载其中所有符合约定的组件。放入即生效，无需安装、无需注册到系统、无需接触源码目录。
 
@@ -13,7 +13,7 @@ DesktopPallet 启动时会自动扫描**与本 exe 同目录**的 `widgets/` 文
 - **文件能力（`dp.fs`，需 `File` 能力）**：`dp.fs.list()` 返回作用域（实例 `folderPath`）一级条目只读快照 `{ path, entries:[{ name, ref, isDirectory }], truncated }`；帧条目用 `target: e.ref`、`action: "open"` 映射为真实文件，图标/双击/右键菜单/拖放由 Core 执行。
 - **Shell / 文件操作（仅用户手势时允许，`onTick` 中调用会被拒绝并写审计日志）**：`dp.shell.openFolder()`、`dp.shell.pickFolder()`（Core 弹出更改路径对话框并重建实例）。
 - 打包：`DesktopPallet.exe --pack --dir publish/widget-v3 --out <x.zip> --entry widget.js --caps 831 --min-abi 3 ...`；文件夹托盘用 `--dir publish/widget-v3/folder-tray --caps 7999 --min-abi 3`。
-- 示例：`publish/widget-v3/widget.js`（系统资源 1.3.0，已在仓库跟踪）与 `publish/widget-v3/folder-tray/widget.js`（`dp.folder-tray` 1.0.0）；打包产物不入库。
+- 官方插件源码：`publish/widget-v3/folder-tray/widget.js`（`dp.folder-tray` 1.1.0，脚本）与 `publish/widget-v3/media-control/manifest.json`（`dp.media-control` 2.0.0，纯声明式）。系统资源示例脚本已删除；打包产物 `*.zip` 见 `publish/widget-v3/`。
 - `--list-widgets` 输出隔离档位 `quickjs-vm`；`--purge-widget <id>` 删除 `config\widgets\<id>\` 与旧缓存目录，不再有 ACL 撤销。
 
 ## 目录结构
@@ -52,17 +52,12 @@ DesktopPallet.exe --purge-widget <id>
 
 ## 打包与验证
 
-```powershell
-# 打包为 .zip 组件包
-DesktopPallet.exe --pack --dir publish/widget-v3 --out widgets/system-resource.zip `
-  --entry widget.js --id sample.system-resource --name "系统资源" `
-  --kind system-resource --version 1.3.0 --caps 831 --min-abi 3 `
-  --columns 3 --rows 3 --interval 2000
+```text
+# 文件夹托盘组件（脚本形态，1.1.0）
+DesktopPallet.exe --pack --dir publish/widget-v3/folder-tray --out widgets/folder-tray.zip --entry widget.js --id dp.folder-tray --name "文件夹托盘" --kind folder-tray --version 1.1.0 --caps 7999 --min-abi 4 --columns 4 --rows 4 --interval 0
 
-# 文件夹托盘组件
-DesktopPallet.exe --pack --dir publish/widget-v3/folder-tray --out widgets/folder-tray.zip `
-  --entry widget.js --id dp.folder-tray --name "文件夹托盘" `
-  --kind folder-tray --version 1.0.0 --caps 7999 --min-abi 3 --columns 4 --rows 4 --interval 0
+# 媒体控制组件（纯声明式，无脚本，manifest 驱动）
+DesktopPallet.exe --pack --dir publish/widget-v3/media-control --out widgets/media-control.zip
 
 # 验证加载
 DesktopPallet.exe --list-widgets
@@ -76,24 +71,24 @@ DesktopPallet.exe --list-widgets
 
 ```json
 {
-  "id": "my-system-resource",
-  "kind": "system-resource",
-  "widgetId": "sample.system-resource",
-  "folderPath": "",
-  "displayName": "系统资源",
-  "form": 0,
-  "columns": 3,
-  "rows": 3,
+  "id": "my-folder-tray",
+  "kind": "folder-tray",
+  "widgetId": "dp.folder-tray",
+  "folderPath": "D:////SomeFolder",
+  "displayName": "SomeFolder",
+  "columns": 4,
+  "rows": 4,
   "x": 160,
   "y": 160,
   "visible": true
 }
 ```
 
-`kind` 缺省或为 `"folder"` 即传统内置文件夹托盘；`"folder-tray"` + `"widgetId": "dp.folder-tray"` 为组件化文件夹托盘（旧 `folder` 条目在组件可用时启动自动迁移）；`widgetId` 对应组件 `manifest.id`（v3 脚本包，不再使用 `dpw_describe`）。
+`kind` 缺省或为 `"folder"` 即传统内置文件夹托盘；`"folder-tray"` + `"widgetId": "dp.folder-tray"` 为组件化文件夹托盘（旧 `folder` 条目在组件可用时启动自动迁移）；`widgetId` 对应组件 `manifest.id`（V0.3.0 起可为脚本包或纯声明式 manifest）。
 
-## 内置示例
+## 官方插件
 
-- `publish/widget-v3/widget.js`：`sample.system-resource`（系统资源 1.3.0，参考 `dp.store` / `dp.perf` 用法）。
-- `publish/widget-v3/folder-tray/widget.js`：`dp.folder-tray` 1.0.0（参考 `dp.fs.list` 只读快照、`target`/`action` 帧条目、`dp.shell` 效果与设置页槽位）。
+- `publish/widget-v3/folder-tray/widget.js`：`dp.folder-tray` 1.1.0（脚本，参考 `dp.fs.list` 只读快照、`target`/`action` 帧条目、`dp.shell` 效果与设置页槽位；路线图计划迁为声明式）。
+- `publish/widget-v3/media-control/manifest.json`：`dp.media-control` 2.0.0（纯声明式，`media-control` 原语 + `zones.top.buttons` + `settings.fields`）。
+- 系统资源示例脚本（`sample.system-resource`）已按路线图 D5 删除；系统指标改由声明式 `items.source=perf` 承载。
 - 已退役的旧原生 DLL 组件示例（`src/DesktopPallet.Widget.Sample`）与 v2 沙箱实现代码已从仓库移除。

@@ -241,7 +241,9 @@ media-control.zip
 
 ### 8.2 脚本插件（`entry` 存在）
 
-`publish/widget-v3/folder-tray`（manifest `dp.folder-tray` 1.1.0，`minCoreAbi: 4`，`entry = "widget.js"`）与 `publish/widget-v3/widget.js`（系统资源）维持脚本路径；脚本可见能力仍由 `capabilities` 白名单逐项门控（含 `dp.store` / `dp.fs` / `dp.shell`）。文件夹托盘的每个条目在帧中显式声明 `spanCols/spanRows/cellAnchor`（`1×1` + `topCenter`），并利用 `dp.fsData.entries[].hidden` 与 `dp.store` 实现「显示/隐藏隐藏文件」设置；设置页的「更改文件夹路径…」通过 `dp.shell.pickFolder()` 由 Core 弹原生选择器、写回实例配置并重载实例。
+`publish/widget-v3/folder-tray`（manifest `dp.folder-tray` 1.1.0，`minCoreAbi: 4`，`entry = "widget.js"`）维持脚本路径；脚本可见能力仍由 `capabilities` 白名单逐项门控（含 `dp.store` / `dp.fs` / `dp.shell`）。文件夹托盘的每个条目在帧中显式声明 `spanCols/spanRows/cellAnchor`（`1×1` + `topCenter`），并利用 `dp.fsData.entries[].hidden` 与 `dp.store` 实现「显示/隐藏隐藏文件」设置；设置页的「更改文件夹路径…」通过 `dp.shell.pickFolder()` 由 Core 弹原生选择器、写回实例配置并重载实例。
+
+> 迁移说明：系统资源示例脚本（原 `publish/widget-v3/widget.js`）已按路线图 D5 删除；`folder-tray` 计划在 `rebuild-r2` 迁为声明式（`items.source=fs` + `settings.fields`）。规范本身按 §1.4 “只增不改”维持，脚本扩展位保留。
 
 ## 9. 校验规则（`--lint`）
 

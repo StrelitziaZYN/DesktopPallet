@@ -18,21 +18,21 @@
 7. **子进程与文件作用域同源**：`ScriptHostClient` 按“同 exe + 环境变量 + 最小路径集”复制一份文件系统给子进程（而不是只认 `AppContext.BaseDirectory`）——这一步同时解决 MSIX 下 `widgets/` 不在包内、子进程与主程序目录不一致的问题。
 8. **数据三形态统一为“写入校验过的 JSON 文本”**：`InstanceStore` 是唯一存储；`WidgetSpecLinter` 是唯一校验；`JsonText` 是唯一转义；`Catalog`（待建）是唯一数据源清单——不再在窗口/组件里各读一遍 DPI/主题/媒体/性能。
 
-## 0.1 版本划分与分支映射（2026-12-23 17:13）
+## 0.1 版本划分与分支映射（2026-12-23 17:16 用户确认）
 
-> 两个长生命周期分支承载路线图，互不混杂：**r1 = 代码重构与合并（行为不变）**，**r2 = WinUI 3 / MSIX 自包含化改造**。
+> 两个长生命周期分支承载路线图，互不混杂：**r1 = 代码重构与合并（行为不变）**，**r2 = WinUI 3 / MSIX 自包含化改造**。**规则：未合并到 main 并打 release tag 之前，不改版本号**（csproj/README 的 `V0.3.0` 在 r1、r2 期间均保持不变；版本号仅在合并发布时由 tag 决定）。
 
 | 分支 | 版本 | 承载的路线图阶段 | 内容 | 出口里程碑 |
 |---|---|---|---|---|
-| `rebuild-r1`（已有） | **V0.3.x**（默认 **V0.3.1**，纯重构不升 y） | **W0 · W1** + W3 中不依赖 UI 的部分 | W0 文档/决策（T0.1–T0.5）；W1 全部 T1.1–T1.11；W3-T3.1 插件导入器（包读取/校验/落位，纯数据与宿主逻辑，不依赖 UI 框架）；W3-T3.4 QuickJS 修复（若 r1 期间仍保留脚本）；W4 删 QuickJS 与 `folder-tray` 声明式迁移需在 r2 验证 UI 等价后收口（可在 r1 完成代码、r2 验收） | **M0b**（W1 末：组件合并完成、插件零改动、10–12 MB） |
-| `rebuild-r2`（新建） | **V0.4.0**（架构/接口/能力更新，升 y） | **W2 · W3 · W4** | W2 MSIX 化（T2.1–T2.8，自包含）；W3-T3.2 混合架构对话框（DialogSpec + XAML 容器 + 自绘 DisplayList）、T3.3 全局控制升级、T3.5 WASDK 准备；W4 声明式等价验收 | **M1**（W2 末：自包含 MSIX 可安装、插件零改动）→ **M2**（W3 末：混合对话框 + 导入器 + 全局设置 + 删脚本引擎） |
+| `rebuild-r1`（已有，当前 HEAD） | **不变（V0.3.0）**——合并 main + tag 时才定版本 | **W0 · W1**（纯重构；不引入 WASDK/MSIX 依赖、不改行为） | W0 文档/决策（T0.1–T0.5）；W1 全部 T1.1–T1.11（InstanceStore / 能力策略 / JsonText / 度量同源 / ThemeService / ShellWindow / DisplayList / HostActions / 清理 / PerfPresenter / Catalog）；T3.4 QuickJS 修复（**保留 QuickJS**，r1 不删脚本） | **M0b**（W1 末：组件合并完成、插件零改动、10–12 MB） |
+| `rebuild-r2`（从 r1 完成后分叉） | **不变（V0.3.0）**，合并 main + tag 时再定（建议 `V0.4.0`，y=架构能力） | **W2 · W3 · W4** | W2 MSIX 自包含化（T2.1–T2.8）；W3 全部：T3.1 导入器、T3.2 混合架构对话框（DialogSpec + XAML 容器 + 自绘 DisplayList）、T3.3 全局控制升级、T3.4/T3.5 WASDK；W4 删 QuickJS + `folder-tray` 声明式等价验收（D4） | **M1**（W2 末：自包含 MSIX 可安装）→ **M2**（W3 末） |
 
 **边界规则**：
 - r1 只合并/复用/去重、**不改行为**、不引入 WASDK/MSIX 依赖；r2 才做 UI 框架与打包形态变更。
-- r2 从 r1 末尾分叉（`git switch -c rebuild-r2`）；r1 的 W1 成果（`ShellWindow`/`DisplayList`/`HostActions`/`Catalog`）是 r2 的地基，**r2 不得反向修改 r1 的合并结果**，冲突时在 r2 内解决。
-- 版本号：r1 里程碑 tag `v0.3.1`（若只做了 W1 纯重构）；r2 首次发布 tag `v0.4.0`；此后按 SemVer（x 产品逻辑 / y 架构能力 / z 修复）。
-
----
+- **T3.1 导入器整块归 r2**（含 `WidgetPackageReader.Inspect/Install` 数据层，17:16 确认）。
+- **r1 期间保留 QuickJS**（只修 `ScriptRuntime.Dispose` 泄漏与 `OnInterrupt` 每 runtime 独立 deadline；删引擎 + `folder-tray` 改声明式放 r2 验收）。
+- **等 r1 完成（M0b）再建 `rebuild-r2`**（`git switch -c rebuild-r2`）；r1 的 W1 成果是 r2 的地基，r2 不得反向修改 r1 的合并结果。
+- 版本号：**未合并到 main / 未打 release tag 前不改**（`DesktopPallet.Host.csproj` 的 `Version 0.3.0`、README 的 `V0.3.0` 在 r1/r2 期间保持不动）；合并发布时按 SemVer 打 tag（r1 → `v0.3.x`，r2 → `v0.4.0`）。
 
 ## 1. 现状基线（已核实）
 
@@ -268,9 +268,9 @@
 
 **W2 出口标准**：自签 MSIX 安装 → 启动 → 两插件零改动加载 → `config.json` 在 `%LOCALAPPDATA%\DesktopPallet\config` 生成 → 文件夹托盘能列目录、打开文件。
 
-## W3 · 对话框层（声明式 A / WinUI 3 B）+ 插件导入器 + 全局设置 + QuickJS 修复
+## W3 ·（全部属 `rebuild-r2`）对话框层（混合架构 C）+ 插件导入器 + 全局设置 + QuickJS 修复/删除
 
-### T3.1 插件导入器（可先行，不依赖 WinUI 3）
+### T3.1 插件导入器（**归 r2**：含 `WidgetPackageReader.Inspect/Install` 数据层，17:16 确认；不依赖 WinUI 3）
 
 - **改** `src/DesktopPallet.Core/Widgets/WidgetPackages.cs`
   - 新增 `WidgetPackageReader.Inspect(zipPath) → ImportPlan{ Manifest, Errors, TotalBytes, EntryNames }`：路径规范化（禁 `..`/绝对路径/盘符/ADS）、解压总量 ≤ 16 MB、条目数上限、`WidgetSpecLinter.Validate`
@@ -347,7 +347,7 @@
   - `OnWidgetEffect` 与 `HostActions`（T1.8）共用同一组操作，不再在 `ResidentHost` 内重复分发
 - **验收**：`folder-tray` 设置页改由宿主渲染且功能等价；`media-control` 设置弹窗不变；`items.media` 与 `media-control` 选中源一致；媒体切换时列表实时刷新
 
-### T3.4 QuickJS 修复
+### T3.4 QuickJS 修复（**r1 可先修 `Dispose`/`OnInterrupt`**，脚本引擎在 r1 保留；删引擎在 W4/r2）
 
 - **改** `src/DesktopPallet.Core/Widgets/ScriptRuntime.cs`
   - `Dispose`（L336–345）：`_currentDeadline` 复位后 `FreeContext(_ctx)` + `FreeRuntime(_rt)`；补 `FreeValue`（`_exports/_onTick/_onCommand/_init`、中间 `dpValue/global`）

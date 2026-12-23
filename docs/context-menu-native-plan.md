@@ -3,7 +3,7 @@
 - 状态：规划稿（待评审；未改代码）
 - 日期：2026-12-22
 - 基线：`rebuild-r1` @ `83c0e06`（V0.3.0）；范围同时覆盖内核内置 `folder` 与 `dp.folder-tray`（含当前工作区 1.1.0 的单元格网格改动）
-- 关联：[widget-architecture-v3.md](widget-architecture-v3.md)、[folder-tray-widget-design.md](folder-tray-widget-design.md)、`docs/DESKTOPALLET_PRODUCT_RETHINK.md`（§2.3 交互基线、§7.2 Shell 宿主）
+- 关联：[widget-architecture-v3.md](widget-architecture-v3.md)、[folder-tray-widget-design.md](folder-tray-widget-design.md)、[MIGRATION_ROADMAP.md](MIGRATION_ROADMAP.md)（`DESKTOPALLET_PRODUCT_RETHINK.md` 未入库，交互基线以 README 为准）
 
 ---
 
@@ -228,7 +228,7 @@ internal static class NativeMenu
 | `Native/Win32.cs` | 视需要补 `TMENU` 常量（`MF_*` 已有） | P1 |
 | `NativeMethods.txt` | 若 `FOS_*`/`IFileOpenDialog` 相关符号未生成则补 | P2 |
 | `publish/widget-v3/folder-tray/*` | **不改源码**；如后续 adopt「三功能」中的扩展（如「复制到」支持多选），再评估 | — |
-| 文档 | `docs/context-menu-native-plan.md`（本文）、`docs/folder-tray-widget-design.md` §5.3 右键行、根 `docs/DESKTOPALLET_PRODUCT_RETHINK.md` §2.3 交互基线（右键条目的「插件可追加菜单项」是否保留需拍板，见 §9） | P0/P4 |
+| 文档 | `docs/context-menu-native-plan.md`（本文）、`docs/folder-tray-widget-design.md` §5.3 右键行、README 交互基线（右键条目的「插件可追加菜单项」是否保留需拍板，见 §9） | P0/P4 |
 
 ---
 
@@ -291,4 +291,4 @@ internal static class NativeMenu
 - 任务栏：`src/DesktopPallet.Host/Widgets/TrayIcon.cs`
 - 文件夹托盘：`Widgets/WidgetWindow.cs`（L1484-1493、L2307-2373、L2376-2417）、`Widgets/FolderMenuActions.cs`（新）、`Widgets/FileCopy.cs`（新）、`Widgets/FileMover.cs`
 - Shell/IO：`Interop/ShellBridge.cs`、`Native/Win32.cs`、`NativeMethods.txt`
-- 文档：`docs/folder-tray-widget-design.md` §5.3、`docs/DESKTOPALLET_PRODUCT_RETHINK.md` §2.3
+- 文档：`docs/folder-tray-widget-design.md` §5.3、README
