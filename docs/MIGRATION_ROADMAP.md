@@ -53,12 +53,17 @@
 | 数据·媒体源选择 | `selectedApp` 键名 3 处硬编码；`items.media` 与 `media-control` 解析不一致 | `DeclarativeWidgetComponent.cs:729/1006`、`ResidentHost.cs:795` | `MediaSelection.Resolve` + 设置入口声明化（T3.3） |
 | 数据·窗口数据读取 | 每窗口各自读 DPI/主题/配置/媒体/性能，缺统一缓存 | 同上 | `Catalog`（T1.11，轻量：快照 + 订阅失效） |
 
-### 1.2 当前工作树状态（2026-12-23 16:20 复查，**重要**）
+### 1.2 工作树状态（2026-12-23 16:22 复查）
 
-- 另一会话（rebuild-r1）已在工作树做了部分 T1.1–T1.3：新增 `WidgetCapabilityPolicy.cs`、`InstanceStore.cs`、`JsonText.cs`；`ScriptWidgetComponent` 已迁 `InstanceStore`/`WidgetCapabilityPolicy`/`JsonText`；`DialogRenderer`/`WidgetRenderer`/`LiquidGlass`/`HoverHighlight`/`DialogWindow`/`MediaSourceDialog`/`WidgetManager` 有 8 区外延化与光照精简改动（未提交）。
-- **当前工作树编译失败 1 处**：`ScriptWidgetComponent.cs(211,49): CS0103 BuildStoreDataJson 不存在`（`BuildContext` 内 `sb.Append(",\"storeData\":").Append(BuildStoreDataJson())` 仍指向已删除的旧方法 → 应改 `_store.ToJsonObjectText()`）。
-- **未完成**：`DeclarativeWidgetComponent` 仍在用自带 `_store`（T1.1 只做了脚本侧）；`ResidentHost.ApplyMediaSource` 仍走 `JsonObject`；`MediaProbe`/`SystemPerformanceProbe` 仍各有 `AppendJsonString`；`ScriptWidgetComponent` 仍保留一份 `AppendJsonString` 未删；`HostActions`/`DisplayList`/`DialogSpec`/`ShellWindow`/`ThemeService`/`DesktopMetricsService` 均尚未创建。
-- **待清理**：`GlassTitleBar.cs` 已无引用（新方案改外延模型）；`Isolation.cs`（AppContainer 遗留）无调用方（仅 `WidgetPackages.Isolation` 字段默认值引用常量类 `WidgetIsolation`，与 `Isolation.cs` 不是同一类，需确认）。
+- 另一会话（rebuild-r1）已提交 3 个 commit：`282d613`（统一绘制引擎与外延布局，收口实例存储与能力策略）、`58ac5be`、`200dc76`（第一性原理与结构诊断路线图更新）。
+- 已完成：`WidgetCapabilityPolicy`、`InstanceStore`、`JsonText` 已建；`ScriptWidgetComponent` 全部改调三者（16:21 的 CS0103 `BuildStoreDataJson` 已修为 `_store.ToJsonObjectText()`，当前 `dotnet build` 0 错误）；`DialogRenderer`/`WidgetRenderer`/`LiquidGlass`/`HoverHighlight`/`DialogWindow`/`MediaSourceDialog`/`WidgetManager` 已做 8 区外延化与光照精简。
+- **仍未完成**（16:22 实测）：
+  - `DeclarativeWidgetComponent` 仍自带 `LoadStore/SaveStore/GetRaw/…/AppendJsonString`（3 处私有存储/JSON 方法，T1.1/T1.3 只做了脚本侧）；
+  - `AppendJsonString` 副本仍 4 份（Declarative、Script、MediaProbe:597、SystemPerformanceProbe:279）；
+  - `Color4 C()` 私有副本仍 3 份（DialogRenderer/WidgetRenderer/MediaSourceDialog）；
+  - `HostActions`、`DisplayList`、`DialogSpec`、`ShellWindow`、`ThemeService`、`DesktopMetricsService`、`PerfPresenter`、`Catalog` **均尚未创建**；
+  - `ResidentHost.ApplyMediaSource` 仍走 `JsonObject` 读改写。
+- 待确认清理：`GlassTitleBar.cs` 无引用（已改外延模型）；`Isolation.cs` 无调用方。
 
 ## 2. 目标形态与体积预期
 
