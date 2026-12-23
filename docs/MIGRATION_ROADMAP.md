@@ -49,7 +49,7 @@
 | 数据·JSON 转义   | **4 份** `AppendJsonString` 私有副本                                                                                                                                           | `DeclarativeWidgetComponent.cs:1175`、`ScriptWidgetComponent.cs:460`、`MediaProbe.cs:597`、`SystemPerformanceProbe.cs:279`                                                           | `JsonText` 一处（T1.3）                                      |
 | 数据·能力白名单     | 2 份（已收口）                                                                                                                                                                  | `WidgetCapabilityPolicy.cs`（新增）；`ScriptWidgetComponent.Create` 已调用                                                                                                                | 保留                                                       |
 | 数据·主题/度量     | 三窗口各自 `ReadAppsUseLightTheme/ReadAccentColor/GetDpiForSystem` + `ResidentHost.ResolveDesktop` 与 `WidgetWindow.QueryMetrics` 两份解析                                          | `DialogWindow.cs:110–133`、`MediaSourceDialog.cs:96–104`、`WidgetWindow.cs:2493`、`ResidentHost.cs:914–924`                                                                          | `ThemeService` + `DesktopMetricsService`（T1.5）           |
-| 数据·性能指标      | **2 份**：C# `AppendPerfItems` + JS `buildMetas`                                                                                                                            | `DeclarativeWidgetComponent.cs:512–605`、`publish/widget-v3/widget.js:94–172`                                                                                                      | 单一 `PerfPresenter`（T1.10）；JS 侧改声明式                       |
+| 数据·性能指标      | **2 份**：C# `AppendPerfItems` + JS `buildMetas`                                                                                                                            | `DeclarativeWidgetComponent.cs:512–605`、`publish/widget-v3/widget.js:94–172`（**D5：将删除，不再迁移**）                                                                                                      | 单一 `PerfPresenter`（T1.10）                                     |
 | 数据·媒体源选择     | `selectedApp` 键名 3 处硬编码；`items.media` 与 `media-control` 解析不一致                                                                                                             | `DeclarativeWidgetComponent.cs:729/1006`、`ResidentHost.cs:795`                                                                                                                    | `MediaSelection.Resolve` + 设置入口声明化（T3.3）                 |
 | 数据·窗口数据读取    | 每窗口各自读 DPI/主题/配置/媒体/性能，缺统一缓存                                                                                                                                              | 同上                                                                                                                                                                                | `Catalog`（T1.11，轻量：快照 + 订阅失效）                            |
 
@@ -84,7 +84,7 @@
 | D2 | 分发渠道：Store 还是自签 MSIX                              | T2.4、T2.6                | **已定（17:08）：Store + GitHub Release 双轨并行**——Store 走微软签名与自动更新，GitHub Release 附自签 MSIX + 证书说明；同一产物、同一 `Package.appxmanifest`，两套签名配置 |
 | D3 | 能否接受用户机预装 Windows App Runtime（框架依赖）               | T3.2、T3.5                | **已定（2026-12-23 17:03）：选自包含（`WindowsAppSDKSelfContained=true`），MSIX 包体 ~150–250 MB，换取离线/受限环境“装上即跑”，版本自控**                 |
 | D4 | 是否保留第三方脚本插件生态                                     | T4                       | **已定（17:03）：不保留脚本引擎**——W4 提前并入 W3/W4 主线（删 QuickJS/ScriptHost/`--host`），`dp.folder-tray` 改声明式；`entry` 包在 `--lint` 直接报错     |
-| D5 | `publish/widget-v3/widget.js`（系统资源）是示例还是第一方插件     | T0.3                     | 补 manifest / 改声明式 / 删除                                                                                                    |
+| D5 | `publish/widget-v3/widget.js`（系统资源）是示例还是第一方插件     | T0.3                     | **已定（17:10）：删除**。系统资源不再作为插件保留；`PerfPresenter`（T1.10）只服务声明式 `items.source=perf` 与设置表单 |
 | D6 | 全信任模式是否仅限“自写插件目录”                                 | T3.3                     | **已定（17:08）：开放信任**——任何来源的插件都可能进入分发；但**保留对“访问系统”的风险管控**（见 §3.1，不再以能力位为唯一门控） |
 | D7 | 三窗口内容是否改为**声明式 spec**（内容声明、`DialogWindow` 调用路径不变） | T1.4、T1.6、T1.7、T3.2、T3.3 | **已定（17:03）：混合架构**——前端 `DialogSpec`/`DisplayList` 声明式，后端 `ShellWindow` 自绘 + WinUI 3 XAML 容器/Custom XAML 控件做宿主（见 T3.2 C 案） |
 
@@ -113,9 +113,9 @@
 | ---- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------- |
 | T0.1 | `docs/plugin-spec-v1.md`                      | 新增 §11「扩展点路线」：原语新增机制、`settings.fields` 对脚本生效、`widget-data/` 缓存 API、Canvas 通道；版本升至 v1.2（只增不改）                                                                                                           | 文档评审通过                                    |
 | T0.2 | `docs/schema/widget-manifest.schema.json`     | 同步 schema 说明；如需 `zones.*.buttons` 泛化，加兼容约束                                                                                                                                                             | `--lint` 对旧 manifest 仍通过                  |
-| T0.3 | `publish/widget-v3/widget.js`                 | ⚠ D5：补 `manifest.json`（如 `id: dp.system-resource`，capabilities 取实际所需位）并 `--pack`；或改声明式后从 `publish/` 删除                                                                                                 | `--list-widgets` 可见 / 目录清理干净              |
+| T0.3 | `publish/widget-v3/widget.js`                 | **已定（D5）：删除** `publish/widget-v3/widget.js`（`git rm`）；`publish/widget-v3/` 只保留 `folder-tray`、`media-control` 两个官方插件目录与 zip；相关文档引用（`docs/widget-framework.md`、`docs/widget-architecture-v3.md` 等）标注“脚本示例已移除” | 目录无残留；`--list-widgets` 不出现系统资源 |
 | T0.4 | `publish/widget-v3/folder-tray/manifest.json` | `capabilities` 收紧：按 `BuildContext` 实际使用位核算（Render 1 | Interact 2 | Timer 4 | LocalStorage 16 | Theme 32 | File 1024 | Shell 2048 | FileOps 4096 = **7223**，勿漏；当前 7999 含未用的 Performance/System/Media 等） | `--lint` + `--list-widgets` 通过，文件夹托盘功能不退化 |
-| T0.5 | —                                             | **D1–D7 已定（17:03/17:08）**，记录已写入本文件 §3/§3.1：D1 放弃 Win10 仅 Win11、D2 Store+GitHub Release 双轨、D3 自包含、D4 删脚本引擎、D6 开放信任+系统访问风险管控、D7 混合架构；仅 D5（widget.js 去留）待定。同步落 CONTRIBUTING 规范条目 | 代码阶段可开工 |
+| T0.5 | —                                             | **D1–D7 已全部落定（17:03/17:08/17:10）**，记录写入本文件 §3/§3.1：D1 仅 Win11、D2 Store+GitHub Release 双轨、D3 自包含、D4 删脚本引擎、D5 删除 widget.js、D6 开放信任+系统访问风险管控、D7 混合架构。同步落 CONTRIBUTING 规范条目 | 代码阶段可开工 |
 
 ## W1 · 宿主组件合并（纯重构，不改行为）
 
@@ -221,7 +221,7 @@
 
 - **新建** `src/DesktopPallet.Host/Interop/PerfPresenter.cs`：`BuildItems(perfJson)` 产出 `WidgetFrameItem` 列表（CPU/内存/GPU/各磁盘/网络/音量/电池/运行时间，含 `FmtRate/FmtUptime*` 与 tooltip 文案）
 - **改** `DeclarativeWidgetComponent.AppendPerfItems`（L512–605）→ 调 `PerfPresenter.BuildItems`；删 `FmtRate/FmtUptime/FmtUptimeShort/Fmt`（L1144–1173）副本
-- **改** `publish/widget-v3/widget.js`（D5 决定后）：`buildMetas/defaultOrder/metrics` 改声明式 `items.source=perf`（`ui.primitives`）+ 脚本只保留排序/显隐；或删脚本换成声明式 manifest
+- **删** `publish/widget-v3/widget.js`（D5 已定）：系统资源示例移除；`PerfPresenter` 只服务声明式 `items.source=perf` 与设置表单，不再有 JS 侧 `buildMetas` 对照
 - **验收**：`--list-widgets` 帧条目与改造前一致（对比 `host.json`/探针输出）；C# 侧 `FmtRate` 仅一处
 - **风险**：JS 侧的排序/显隐状态 (`order`/`enabled`) 依赖 `dp.store`，改声明式后由 `settings.fields` 承接（T3.3）
 
@@ -358,7 +358,7 @@
 > - 删 QuickJS 与脚本宿主可作为 **W3 的最后一个任务（T3.6）** 先落地，不等 W4；W4 只剩“声明式等价迁移”验收。
 > - `dp.folder-tray` 改声明式后需回归：`items.source=fs` 的 `hidden` 过滤读 `settings.fields.showHidden`、设置持久化、`titleCommandId:"openFolder"` 打开文件夹、`target` 拖放/Shell 菜单、空文件夹文案。
 > - 脚本类包在 `--lint` 阶段应报错（“本版本核心不支持脚本入口”），不再静默加载。
-> - `publish/widget-v3/widget.js`（D5）若保留为示例，改声明式后重新打包，或直接删除。
+> - `publish/widget-v3/widget.js`（D5 已定）：已删除，不再保留示例脚本。
 
 - **改** `publish/widget-v3/folder-tray/manifest.json` + `widget.js` → 纯声明式（`ui.primitives: items.source=fs` + `settings.fields`），删除脚本
 - **删** `src/DesktopPallet.Core/Widgets/QuickJs.cs`、`ScriptRuntime.cs`
@@ -396,7 +396,7 @@ T0.1–T0.6 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─�
 - **M2**（W3 末）：对话框混合架构（C：DialogSpec + XAML 容器 + 自绘 DisplayList）+ 导入器 + 全局设置 + 删脚本引擎；**自包含 MSIX** 包体 ~150–250 MB（D3 已定）。
 - **M3**（W4，可选）：去 QuickJS，再减 3–4 MB。
 
-**阻塞项提醒（17:08 更新）**：D1（仅 Win11）、D2（Store+GitHub Release 双轨）、D3（自包含）、D4（删脚本引擎）、D6（开放信任+系统访问风险管控，§3.1）、D7（混合架构）**均已定**；仅 D5（widget.js 去留）待定。因此 T2.4/T2.6 直接按 Win11 `MinVersion 10.0.22000.0` + 自包含 + 双签名配置做；T2.5（StartupTask）所需的 WASDK 引用随 T3.2-C 引入，开机启动改造可与 T3.2 同批；T3.6（删 QuickJS）可与 T3.2 并行先行；T3.1/T3.3 必须落实 §3.1 的知情/信任分级/同意/审计/撤销/作用域六项。T0.4 的精确位掩码在 T1.2 后用 `DescribeCaps` 复核。
+**阻塞项提醒（17:10 更新）**：**D1–D7 全部落定**（D5=删除 widget.js）。T2.4/T2.6 直接按 Win11 `MinVersion 10.0.22000.0` + 自包含 + 双签名配置做；T2.5（StartupTask）所需的 WASDK 引用随 T3.2-C 引入，开机启动改造可与 T3.2 同批；T3.6（删 QuickJS）可与 T3.2 并行先行；T3.1/T3.3 必须落实 §3.1 的知情/信任分级/同意/审计/撤销/作用域六项。T0.4 的精确位掩码在 T1.2 后用 `DescribeCaps` 复核。
 
 ## 5. 通用约束（每阶段都适用）
 
