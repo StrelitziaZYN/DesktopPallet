@@ -27,13 +27,10 @@ namespace DesktopPallet.Host.Rendering;
 internal sealed class WidgetRenderer : IDisposable
 {
     private readonly IntPtr _hwnd;
-    // 重量级设备来自进程级共享池，本类只持有窗口级资源（swapchain/target/DC/visual/格式/图标）。
+    // 与对话框共用的单一绘制引擎：进程级设备池 + D2D DeviceContext + DComp 合成交换链。
+    private readonly GlassSurface _surface;
     private readonly RenderDevicePool _pool;
-    private IDCompositionTarget _dcompTarget = null!;
-    private IDCompositionVisual _visual = null!;
-    private ID2D1DeviceContext _dc = null!;
-    private IDXGISwapChain1? _swapChain;
-    private ID2D1Bitmap1? _targetBitmap;
+    private readonly ID2D1DeviceContext _dc;
 
     private IDWriteTextFormat? _labelFormat;
     private IDWriteTextFormat? _glyphFormat;
@@ -63,7 +60,6 @@ internal sealed class WidgetRenderer : IDisposable
     private readonly Dictionary<string, ID2D1Bitmap1> _bitmaps = new(StringComparer.OrdinalIgnoreCase);
     private ID2D1Bitmap1? _canvasBitmap;
     private int _canvasBmpW, _canvasBmpH;
-    private ID2D1Bitmap1? _noiseBitmap;
 
     // 统一悬浮高光动画：功能区块与可交互按钮共用同一套「大范围收敛到目标」聚焦过渡。
     private readonly HoverHighlightGroup _hoverAnim = new();
@@ -100,97 +96,22 @@ internal sealed class WidgetRenderer : IDisposable
         Width = width;
         Height = height;
 
-        // 重量级设备从共享池获取（懒创建，多窗口复用）；本窗口只建自己的合成目标与设备上下文。
-        _pool = RenderDevicePool.Acquire();
-        try
-        {
-            _iconFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyIcons, Fluent2.FontFamilyIconsFallback);
-            _textFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyText, Fluent2.FontFamilyFallback);
-            _pool.DcompDevice.CreateTargetForHwnd(_hwnd, true, out _dcompTarget);
-            _visual = _pool.DcompDevice.CreateVisual();
-            _dcompTarget.SetRoot(_visual);
-
-            _dc = _pool.D2DDevice.CreateDeviceContext(DeviceContextOptions.None);
-            _dc.SetDpi(96f, 96f); // 物理像素坐标
-
-            InitInfo = $"d3d={_pool.Driver}; swapchain=composition(premultiplied); d2d=dpi96; chrome=2/5-grid; shared-devices";
-            CreateSwapChain(width, height);
-        }
-        catch
-        {
-            // 构造失败时不泄漏共享池引用，避免设备永不释放。
-            _pool.Release();
-            throw;
-        }
+        // 与对话框共用同一绘制引擎（GlassSurface + RenderDevicePool）。
+        _surface = new GlassSurface(_hwnd, width, height);
+        _pool = _surface.Pool;
+        _dc = _surface.Dc;
+        _iconFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyIcons, Fluent2.FontFamilyIconsFallback);
+        _textFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyText, Fluent2.FontFamilyFallback);
+        InitInfo = $"{_surface.InitInfo}; chrome=2/5-grid";
     }
 
-    private void CreateSwapChain(int width, int height)
-    {
-        using var factory = DXGI.CreateDXGIFactory2<IDXGIFactory2>(false);
-        var desc = new SwapChainDescription1(
-            (uint)Math.Max(1, width), (uint)Math.Max(1, height),
-            Format.B8G8R8A8_UNorm,
-            false,
-            Usage.RenderTargetOutput,
-            2,
-            Scaling.Stretch,
-            SwapEffect.FlipSequential,
-            DxgiAlphaMode.Premultiplied);
-        _swapChain = factory.CreateSwapChainForComposition(_pool.Device, desc);
-        _visual.SetContent(_swapChain).CheckError();
-        _pool.DcompDevice.Commit().CheckError();
-        CreateTargetBitmap();
-    }
-
-    private void CreateTargetBitmap()
-    {
-        _targetBitmap?.Dispose();
-        using var backBuffer = _swapChain!.GetBuffer<IDXGISurface>(0);
-        var props = new BitmapProperties1(
-            new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
-            96f, 96f,
-            BitmapOptions.Target | BitmapOptions.CannotDraw);
-        _targetBitmap = _dc.CreateBitmapFromDxgiSurface(backBuffer, props);
-        _dc.Target = _targetBitmap;
-    }
-
-    /// <summary>
-    /// 保证合成画布不小于指定尺寸：画布预留成长空间，窗口拖动缩放时无需每个网格步都重建交换链，
-    /// 从而消除缩放闪烁（窗口只裁剪画布）。仅在需要扩张时重建。
-    /// </summary>
     /// <summary>保证合成画布不小于指定尺寸；返回是否重建了交换链目标（重建后调用方需立即补一帧，避免空白帧闪烁）。</summary>
     public bool EnsureCanvas(int minWidth, int minHeight)
     {
-        minWidth = Math.Max(1, minWidth);
-        minHeight = Math.Max(1, minHeight);
-        if (_swapChain != null && Width >= minWidth && Height >= minHeight) return false;
-        int width = Math.Max(minWidth, Width);
-        int height = Math.Max(minHeight, Height);
-        Width = width;
-        Height = height;
-        try
-        {
-            _targetBitmap?.Dispose();
-            _targetBitmap = null;
-            _swapChain!.ResizeBuffers(2, (uint)width, (uint)height, Format.B8G8R8A8_UNorm, SwapChainFlags.None).CheckError();
-            CreateTargetBitmap();
-        }
-        catch
-        {
-            try
-            {
-                _targetBitmap?.Dispose();
-                _targetBitmap = null;
-                _swapChain?.Dispose();
-                _swapChain = null;
-                CreateSwapChain(width, height);
-            }
-            catch
-            {
-                // 保留旧链；下一帧尝试恢复
-            }
-        }
-        return true;
+        bool rebuilt = _surface.EnsureCanvas(minWidth, minHeight);
+        Width = _surface.Width;
+        Height = _surface.Height;
+        return rebuilt;
     }
 
     public bool SetIcon(string path, IconBitmap? icon)
@@ -389,40 +310,6 @@ internal sealed class WidgetRenderer : IDisposable
     private static Color4 C(byte r, byte g, byte b, byte a = 255) => new(r / 255f, g / 255f, b / 255f, a / 255f);
 
     /// <summary>生成 64×64 预乘 BGRA 白色噪点贴图（一次性，用于 Liquid Glass 磨砂颗粒叠加）。</summary>
-    private void EnsureNoiseBitmap()
-    {
-        if (_noiseBitmap != null) return;
-        try
-        {
-            const int n = 64;
-            var px = new byte[n * n * 4];
-            uint state = 0x9E3779B9u;
-            for (int i = 0; i < n * n; i++)
-            {
-                state ^= state << 13;
-                state ^= state >> 17;
-                state ^= state << 5;
-                byte a = (byte)((state >> 3) & 0x1F); // 0..31 预乘alpha的亮噪点
-                px[i * 4] = a;
-                px[i * 4 + 1] = a;
-                px[i * 4 + 2] = a;
-                px[i * 4 + 3] = a;
-            }
-            var props = new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied), 96f, 96f, BitmapOptions.None);
-            unsafe
-            {
-                fixed (byte* p = px)
-                {
-                    _noiseBitmap = _dc.CreateBitmap(new SizeI(n, n), (IntPtr)p, (uint)(n * 4), props);
-                }
-            }
-        }
-        catch
-        {
-            _noiseBitmap = null;
-        }
-    }
-
     /// <summary>外部组件图标别名 → Segoe MDL2 Assets 字形（不依赖文件路径与 Shell 图标）。</summary>
     private static string GlyphForIcon(string key) => key.Trim().ToLowerInvariant() switch
     {
@@ -533,18 +420,16 @@ internal sealed class WidgetRenderer : IDisposable
         float scale = Math.Max(0.5f, s.Scale);
         _hoverAnim.BeginFrame();
 
-        dc.BeginDraw();
-        dc.Clear(new Color4(0, 0, 0, 0));
+        _surface.BeginFrame();
 
         float w = s.Width, h = s.Height;
         float radius = Fluent2.CornerPanel * scale;
         var panelRect = new System.Drawing.RectangleF(0.5f * scale, 0.5f * scale,
             Math.Max(1f, w - 1f * scale), Math.Max(1f, h - 1f * scale));
 
-        // 取消 DWM Mica/Acrylic 路线：底板改为自绘 Liquid Glass 毛玻璃（多层渐变+光晕+镜面高光+噪点+折射描边）。
-        // 指针位置驱动白色光晕焦点：极淡、范围与标准单元格相当；无指针（程序化截图）时锚定上方 1/4。
-        EnsureNoiseBitmap();
-        LiquidGlass.DrawPanel(dc, _noiseBitmap, panelRect, radius, scale, s.IsLight,
+        // 自绘 Liquid Glass 面板：纯色 90% 基底 + 同一路径的灰色 1px 细边框（静态、不随光标）。
+        // 面板内不叠任何白光层；白光只作用于悬浮单元格与有交互的按钮。
+        LiquidGlass.DrawPanel(dc, _surface.Noise, panelRect, radius, scale, s.IsLight,
             s.AccentR, s.AccentG, s.AccentB);
 
         Color4 textColor = Fluent2.TextPrimary(s.IsLight);
@@ -630,8 +515,36 @@ internal sealed class WidgetRenderer : IDisposable
                 float padX = 2f * scale;
                 float padY = 1.5f * scale;
 
-                // 悬浮反馈改为「鼠标位置光晕 + 极轻微 Liquid Glass 单元格描边」：
-                // 光晕已在面板层绘制；单元格描边在内容循环之后统一按标准格描绘（跨格逐格渲染）。
+                // 悬浮 / 拖动落点：先向共享动画状态机取一次 lens 状态（跨格逐格）。
+                // 白光层（内容之下）与 clear glass lens 描边（内容之上）共用同一组状态，
+                // 保证两者矩形、圆角与渐入渐出完全同步，且不重复驱动动画。
+                bool dragging = s.DragFromIndex >= 0;
+                int outline = dragging ? s.DragToIndex : s.HoverIndex;
+                float cellRadius = 8f * scale;
+                var lenses = new List<(System.Drawing.RectangleF Rect, float Strength)>();
+                if (outline >= 0 && outline < total && outline < grid.Placements.Count
+                    && (!dragging || outline != s.DragFromIndex))
+                {
+                    var op = grid.Placements[outline];
+                    for (int dr = 0; dr < op.SpanRows; dr++)
+                    {
+                        for (int dcl = 0; dcl < op.SpanCols; dcl++)
+                        {
+                            var (gx, gy, gw, gh) = WidgetGridLayout.RectOf(
+                                new WidgetGridPlacement(0, op.Col + dcl, op.Row + dr, 1, 1),
+                                cellW, cellH, extX, extY, s.ScrollOffset);
+                            var cell = new System.Drawing.RectangleF(gx, gy, gw, gh);
+                            var lens = _hoverAnim.UseLens($"cell:{outline}:{dr}:{dcl}", cell, scale, dragging);
+                            lenses.Add((lens.Rect, lens.Alpha * (dragging ? 1.25f : 1f)));
+                        }
+                    }
+                }
+
+                // 悬浮框内白色高光：均匀半透明白层，铺满悬浮单元格圆角矩形，
+                // z-order 位于图标/文字之下，只随悬浮出现/消失渐入渐出，不影响内容展示与 rimlight。
+                foreach (var (rect, strength) in lenses)
+                    GlassLight.DrawSheen(dc, rect, cellRadius, s.IsLight, strength);
+
                 for (int i = 0; i < grid.Placements.Count && i < total; i++)
                 {
                     var placement = grid.Placements[i];
@@ -741,31 +654,14 @@ internal sealed class WidgetRenderer : IDisposable
                     dc.PopAxisAlignedClip();
                 }
 
-                // 悬浮 / 拖动落点：对鼠标指向元素所占的每个标准单元格分别绘制 clear glass lens；
-                // 镜片中间不填充、只靠朝光标倾斜的 rim light 与内侧 bevel 阴影体现玻璃厚度，
-                // 跨单元格元素同时渲染多个单元格，反馈连续完整且与玻璃面板边缘语言一致。
-                bool dragging = s.DragFromIndex >= 0;
-                int outline = dragging ? s.DragToIndex : s.HoverIndex;
-                if (outline >= 0 && outline < total && outline < grid.Placements.Count
-                    && (!dragging || outline != s.DragFromIndex))
+                // 悬浮 / 拖动落点：内容之上绘制 clear glass lens 的三层描边 rimlight（保持原样不动），
+                // 镜片中间不填充、只靠朝光标倾斜的 rim light 与内侧 bevel 阴影体现玻璃厚度；
+                // 与上方白光层共用同一组 lens 矩形，反馈连续完整且与玻璃面板边缘语言一致。
+                foreach (var (rect, strength) in lenses)
                 {
-                    var op = grid.Placements[outline];
-                    float cellRadius = 8f * scale;
-                    for (int dr = 0; dr < op.SpanRows; dr++)
-                    {
-                        for (int dcl = 0; dcl < op.SpanCols; dcl++)
-                        {
-                            var (gx, gy, gw, gh) = WidgetGridLayout.RectOf(
-                                new WidgetGridPlacement(0, op.Col + dcl, op.Row + dr, 1, 1),
-                                cellW, cellH, extX, extY, s.ScrollOffset);
-                            var cell = new System.Drawing.RectangleF(gx, gy, gw, gh);
-                            // hover swell：透镜从略大弹性收敛到单元格，宽高幅度不同（wobbly）
-                            var lens = _hoverAnim.UseLens($"cell:{outline}:{dr}:{dcl}", cell, scale, dragging);
-                            HoverHighlight.DrawGlassLens(dc, lens.Rect, cellRadius,
-                                s.PointerX, s.PointerY, s.IsLight, s.AccentR, s.AccentG, s.AccentB,
-                                scale, lens.Alpha * (dragging ? 1.25f : 1f));
-                        }
-                    }
+                    HoverHighlight.DrawGlassLens(dc, rect, cellRadius,
+                        s.PointerX, s.PointerY, s.IsLight, s.AccentR, s.AccentG, s.AccentB,
+                        scale, strength);
                 }
             }
             else if (_hintFormat != null)
@@ -809,9 +705,10 @@ internal sealed class WidgetRenderer : IDisposable
                 return;
             }
             if (s.HoverButton != id) return;
-            // 外延按钮与对话框按钮同源：纯边缘亮线（不随光标倾斜、无填充、无内阴影）
+            // 外延按钮与对话框按钮同源：均匀白光层 + 光向随光标倾斜的 rimlight 亮线。
             HoverHighlight.DrawGlassEdge(dc, rect, btnRadius,
-                s.IsLight, s.AccentR, s.AccentG, s.AccentB, scale, 0.8f);
+                s.IsLight, s.AccentR, s.AccentG, s.AccentB, scale, 0.8f,
+                s.PointerX, s.PointerY);
         }
 
         // 外延区图标（标题文件夹 / 设置）统一图标盒：同一尺寸、同一垂直中心，避免高低与大小不一。
@@ -885,15 +782,16 @@ internal sealed class WidgetRenderer : IDisposable
 
         // 区 5（右下角）为插件开放区：透明度按钮及其气泡已取消，宿主不绘制标准控件。
 
-        // ---- 拖拽文件经过时的落点高亮 ----
+        // ---- 拖拽文件经过时的落点高亮（选中框）：一律使用「带透明度的白色」，不注入系统强调色 ----
         if (s.DropHighlight)
         {
-            using var dropFill = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, (byte)26));
-            using var dropBorder = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, 220));
+            using var dropFill = dc.CreateSolidColorBrush(C(255, 255, 255, (byte)(s.IsLight ? 40 : 30)));
+            using var dropBorder = dc.CreateSolidColorBrush(C(255, 255, 255, (byte)(s.IsLight ? 210 : 170)));
             float inset = 1.5f * scale;
             var dropRect = new System.Drawing.RectangleF(inset, inset, Math.Max(1f, w - inset * 2f), Math.Max(1f, h - inset * 2f));
             dc.FillRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropFill);
-            dc.DrawRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropBorder, 3f * scale);
+            // 恒定 1 物理像素轮廓，避免随 DPI 放大后圆弧粗细不一
+            dc.DrawRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropBorder, 1f);
         }
 
         // ---- 悬停提示（tooltip）：界面只显示关键数值，完整信息在鼠标悬浮时以浮层展示 ----
@@ -993,8 +891,7 @@ internal sealed class WidgetRenderer : IDisposable
         }
 
         _hoverAnim.EndFrame();
-        dc.EndDraw();
-        _swapChain!.Present(1, PresentFlags.None);
+        _surface.EndFrame();
 
         RenderCount++;
         RenderMsTotal += frameWatch.Elapsed.TotalMilliseconds;
@@ -1012,13 +909,6 @@ internal sealed class WidgetRenderer : IDisposable
         ClearIcons();
         _canvasBitmap?.Dispose();
         _canvasBitmap = null;
-        _noiseBitmap?.Dispose();
-        _noiseBitmap = null;
-        _targetBitmap?.Dispose();
-        _swapChain?.Dispose();
-        _visual?.Dispose();
-        _dcompTarget?.Dispose();
-        _dc?.Dispose();
-        _pool.Release();
+        _surface.Dispose();
     }
 }

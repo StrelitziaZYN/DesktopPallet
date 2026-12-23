@@ -74,15 +74,14 @@ internal static class HoverHighlight
         if (rect.Width <= 4f || rect.Height <= 4f) return;
         float s = Math.Max(0.5f, scale);
         float k = Math.Clamp(strength, 0f, 2f);
-        float inset = 0.8f * s;
-        var inner = new RectangleF(rect.X + inset, rect.Y + inset,
-            Math.Max(2f, rect.Width - inset * 2f), Math.Max(2f, rect.Height - inset * 2f));
-        float r = Math.Max(1f, Math.Min(radius, Math.Min(inner.Width, inner.Height) * 0.5f));
-        var rr = new RoundedRectangle(inner, r, r);
+        // 【单一路径】所有描边层共用同一 rect / radius，不做 inset 内缩，
+        // 圆弧段与直线段因此粗细恒定、完全贴合。
+        float r = Math.Max(1f, radius);
+        var rr = new RoundedRectangle(rect, r, r);
 
-        float cx = inner.X + inner.Width * 0.5f;
-        float cy = inner.Y + inner.Height * 0.5f;
-        float reach = Math.Max(inner.Width, inner.Height) * 0.62f;
+        float cx = rect.X + rect.Width * 0.5f;
+        float cy = rect.Y + rect.Height * 0.5f;
+        float reach = Math.Max(rect.Width, rect.Height) * 0.62f;
 
         // 光标方向：无效（无光标/正好落在中心）时退回上方的固定光，与引擎 aimOf 的 -π/2 一致。
         float dx = cursorX - cx, dy = cursorY - cy;
@@ -108,8 +107,7 @@ internal static class HoverHighlight
         byte studioRight = A(0.33f * 0.9f * 255f * gain * 0.58f);
         byte studioLeft = A(0.33f * 0.55f * 255f * gain * 0.58f);
 
-        void Stroke(GradientStop[] stops, System.Numerics.Vector2 start, System.Numerics.Vector2 end,
-            float width, RectangleF box, float boxRadius)
+        void Stroke(GradientStop[] stops, System.Numerics.Vector2 start, System.Numerics.Vector2 end, float width)
         {
             using var col = rt.CreateGradientStopCollection(stops, Gamma.StandardRgb, ExtendMode.Clamp);
             using var brush = rt.CreateLinearGradientBrush(new LinearGradientBrushProperties
@@ -117,7 +115,7 @@ internal static class HoverHighlight
                 StartPoint = start,
                 EndPoint = end,
             }, col);
-            rt.DrawRoundedRectangle(new RoundedRectangle(box, boxRadius, boxRadius), brush, width);
+            rt.DrawRoundedRectangle(rr, brush, width);
         }
 
         // 沿光标方向的渐变：0 = 背离光标，1 = 朝向光标；两侧中段透明，形成透镜亮边而非整圈描边。
@@ -142,8 +140,8 @@ internal static class HoverHighlight
             new GradientStop(0.65f, Fluent2.C(255, 255, 255, A(studioRight * 0.1f))),
             new GradientStop(1f, Fluent2.C(255, 255, 255, A(studioRight * 0.5f))),
         };
-        var studioStart = new System.Numerics.Vector2(inner.X, inner.Y);
-        var studioEnd = new System.Numerics.Vector2(inner.X + inner.Width, inner.Y + inner.Height);
+        var studioStart = new System.Numerics.Vector2(rect.X, rect.Y);
+        var studioEnd = new System.Numerics.Vector2(rect.X + rect.Width, rect.Y + rect.Height);
 
         // ① 朝光标一侧的 fresnel 柔光带（透镜内缘聚光，仅贴边、不覆盖中心）
         var fresnelStops = new[]
@@ -153,149 +151,36 @@ internal static class HoverHighlight
             new GradientStop(0.72f, Fluent2.C(255, 255, 255, A(aimedNear * 0.07f))),
             new GradientStop(1f, Fluent2.C(255, 255, 255, A(aimedNear * 0.16f))),
         };
-        Stroke(fresnelStops, aimedStart, aimedEnd, 9f * s, inner, r);
-        // ② 柔和光环（较宽的渐隐亮边），③ 明亮细线（rim light 本体）
-        Stroke(aimedStops, aimedStart, aimedEnd, 4.2f * s, inner, r);
-        Stroke(studioStops, studioStart, studioEnd, 3.4f * s, inner, r);
-        Stroke(aimedStops, aimedStart, aimedEnd, 1.15f * s, inner, r);
-        Stroke(studioStops, studioStart, studioEnd, 0.9f * s, inner, r);
+        Stroke(fresnelStops, aimedStart, aimedEnd, 6f * s);
+        // ② 柔和光环（较宽的渐隐亮边）：全部共用同一路径，宽度收敛，圆弧粗细恒定。
+        Stroke(aimedStops, aimedStart, aimedEnd, 3f * s);
+        Stroke(studioStops, studioStart, studioEnd, 2.2f * s);
 
-        // ⑤ 外侧稳定细边框：视觉粗细恒定为 1 物理像素，不随 DPI/缩放倍率变化。
-        //    用独立的完整不透明渐变（非中段透明的 aimedStops），保证整圈轮廓连续不断线，
-        //    与内层柔和 rim light 叠加，形成「柔光 + 锐利轮廓」的稳定边界。
-        {
-            var outlineStops = new[]
-            {
-                new GradientStop(0f, Fluent2.C(255, 255, 255, A(aimedFar * 0.55f))),
-                new GradientStop(0.5f, Fluent2.C(255, 255, 255, A(aimedNear * 0.20f))),
-                new GradientStop(1f, Fluent2.C(255, 255, 255, A(aimedNear * 0.55f))),
-            };
-            using var col = rt.CreateGradientStopCollection(outlineStops, Gamma.StandardRgb, ExtendMode.Clamp);
-            using var brush = rt.CreateLinearGradientBrush(new LinearGradientBrushProperties
-            {
-                StartPoint = aimedStart,
-                EndPoint = aimedEnd,
-            }, col);
-            rt.DrawRoundedRectangle(new RoundedRectangle(rect, Math.Max(1f, radius), Math.Max(1f, radius)), brush, 1f);
-        }
-
-        // ③ 内侧 bevel 阴影已移除（用户要求去掉内阴影）。
-
-        // ④ 顶部镜面高光细线（Liquid Glass 标志性 specular）
-        float specH = Math.Max(1f, 1.1f * s);
-        float padX = r * 1.1f;
-        if (inner.Width > padX * 2f + 2f)
-        {
-            var spec = new RectangleF(inner.X + padX, inner.Y + 0.8f * s,
-                Math.Max(1f, inner.Width - padX * 2f), specH);
-            var specStops = new[]
-            {
-                new GradientStop(0f, Fluent2.C(255, 255, 255, 0)),
-                new GradientStop(0.25f, Fluent2.C(255, 255, 255, A((light ? 62 : 46) * k))),
-                new GradientStop(0.75f, Fluent2.C(255, 255, 255, A((light ? 44 : 32) * k))),
-                new GradientStop(1f, Fluent2.C(255, 255, 255, 0)),
-            };
-            using (var sc = rt.CreateGradientStopCollection(specStops, Gamma.StandardRgb, ExtendMode.Clamp))
-            using (var sb = rt.CreateLinearGradientBrush(new LinearGradientBrushProperties
-            {
-                StartPoint = new System.Numerics.Vector2(spec.X, 0f),
-                EndPoint = new System.Numerics.Vector2(spec.X + spec.Width, 0f),
-            }, sc))
-            {
-                rt.FillRoundedRectangle(new RoundedRectangle(spec, specH / 2f, specH / 2f), sb);
-            }
-        }
+        // ③ 效果图「材质层次」高光：顶部镜面高光条 + 外框渐变 rim。
+        //    仍不填充镜片中心，保持「clear glass lens」的内容透出规则。
+        GlassLight.DrawTopSpecular(rt, rect, r, scale, light, k);
+        GlassLight.DrawLensRim(rt, rect, r, light, k);
     }
 
     /// <summary>
-    /// 纯边缘亮线（Liquid Glass rim light，不含内阴影与填充）：为对话框、新建托盘向导的
-    /// 可交互控件与托盘外延按钮提供一圈柔和的玻璃描边 + 顶部镜面高光细线。
-    /// 使用固定的左亮右弱 studio 光（不随光标倾斜），仅画细线与柔光环，不覆盖内容。
+    /// 「有交互的按钮」悬浮反馈：一层均匀半透明白光（衬在按钮内容之下）+ 跟随光标的 rimlight
+    /// 亮线 + 顶部镜面高光细线。光向由 cursorX/cursorY 决定（无效时回退固定光向）；
+    /// 不填充整块面板，只作用于当前 hover 的按钮矩形。
     /// </summary>
     public static void DrawGlassEdge(ID2D1RenderTarget rt, RectangleF rect, float radius,
-        bool light, byte accentR, byte accentG, byte accentB, float scale, float strength = 1f)
+        bool light, byte accentR, byte accentG, byte accentB, float scale, float strength = 1f,
+        float cursorX = -1f, float cursorY = -1f)
     {
         if (rect.Width <= 4f || rect.Height <= 4f) return;
-        float s = Math.Max(0.5f, scale);
         float k = Math.Clamp(strength, 0f, 2f);
-        float inset = 0.8f * s;
-        var inner = new RectangleF(rect.X + inset, rect.Y + inset,
-            Math.Max(2f, rect.Width - inset * 2f), Math.Max(2f, rect.Height - inset * 2f));
-        float r = Math.Max(1f, Math.Min(radius, Math.Min(inner.Width, inner.Height) * 0.5f));
+        float r = Math.Max(1f, radius);
 
-        float gain = 3.1f * k;
-        byte right = A(0.33f * 0.9f * 255f * gain * 0.6f);
-        byte left = A(0.33f * 0.55f * 255f * gain * 0.6f);
-
-        void Stroke(GradientStop[] stops, System.Numerics.Vector2 start, System.Numerics.Vector2 end,
-            float width, RectangleF box, float boxRadius)
-        {
-            using var col = rt.CreateGradientStopCollection(stops, Gamma.StandardRgb, ExtendMode.Clamp);
-            using var brush = rt.CreateLinearGradientBrush(new LinearGradientBrushProperties
-            {
-                StartPoint = start,
-                EndPoint = end,
-            }, col);
-            rt.DrawRoundedRectangle(new RoundedRectangle(box, boxRadius, boxRadius), brush, width);
-        }
-
-        // 固定 studio 光：整圈弱亮边，右亮、左次之。
-        var studioStops = new[]
-        {
-            new GradientStop(0f, Fluent2.C(255, 255, 255, A(left * 0.5f))),
-            new GradientStop(0.35f, Fluent2.C(255, 255, 255, A(left * 0.1f))),
-            new GradientStop(0.65f, Fluent2.C(255, 255, 255, A(right * 0.1f))),
-            new GradientStop(1f, Fluent2.C(255, 255, 255, A(right * 0.5f))),
-        };
-        var studioStart = new System.Numerics.Vector2(inner.X, inner.Y);
-        var studioEnd = new System.Numerics.Vector2(inner.X + inner.Width, inner.Y + inner.Height);
-
-        // 柔和光环（较宽的渐隐亮边）＋ 明亮细线（rim light 本体）
-        Stroke(studioStops, studioStart, studioEnd, 3.4f * s, inner, r);
-        Stroke(studioStops, studioStart, studioEnd, 0.9f * s, inner, r);
-
-        // 外侧稳定细边框：视觉粗细恒定为 1 物理像素，不随 DPI/缩放倍率变化。
-        //    用独立的完整不透明渐变（非中段透明的 studioStops），保证整圈轮廓连续不断线。
-        {
-            var outlineStops = new[]
-            {
-                new GradientStop(0f, Fluent2.C(255, 255, 255, A(left * 0.55f))),
-                new GradientStop(0.5f, Fluent2.C(255, 255, 255, A(right * 0.20f))),
-                new GradientStop(1f, Fluent2.C(255, 255, 255, A(right * 0.55f))),
-            };
-            using var col = rt.CreateGradientStopCollection(outlineStops, Gamma.StandardRgb, ExtendMode.Clamp);
-            using var brush = rt.CreateLinearGradientBrush(new LinearGradientBrushProperties
-            {
-                StartPoint = studioStart,
-                EndPoint = studioEnd,
-            }, col);
-            rt.DrawRoundedRectangle(new RoundedRectangle(rect, Math.Max(1f, radius), Math.Max(1f, radius)), brush, 1f);
-        }
-
-        // 顶部镜面高光细线（Liquid Glass 标志性 specular）
-        float specH = Math.Max(1f, 1.1f * s);
-        float padX = r * 1.1f;
-        if (inner.Width > padX * 2f + 2f)
-        {
-            var spec = new RectangleF(inner.X + padX, inner.Y + 0.8f * s,
-                Math.Max(1f, inner.Width - padX * 2f), specH);
-            var specStops = new[]
-            {
-                new GradientStop(0f, Fluent2.C(255, 255, 255, 0)),
-                new GradientStop(0.25f, Fluent2.C(255, 255, 255, A((light ? 62 : 46) * k))),
-                new GradientStop(0.75f, Fluent2.C(255, 255, 255, A((light ? 44 : 32) * k))),
-                new GradientStop(1f, Fluent2.C(255, 255, 255, 0)),
-            };
-            using (var sc = rt.CreateGradientStopCollection(specStops, Gamma.StandardRgb, ExtendMode.Clamp))
-            using (var sb = rt.CreateLinearGradientBrush(new LinearGradientBrushProperties
-            {
-                StartPoint = new System.Numerics.Vector2(spec.X, 0f),
-                EndPoint = new System.Numerics.Vector2(spec.X + spec.Width, 0f),
-            }, sc))
-            {
-                rt.FillRoundedRectangle(new RoundedRectangle(spec, specH / 2f, specH / 2f), sb);
-            }
-        }
+        // 白光层：均匀半透明，随悬浮渐入渐出，铺满按钮圆角矩形且位于图标/文字之下。
+        GlassLight.DrawSheen(rt, rect, r, light, Math.Min(1f, k));
+        // 光向跟随光标：亮边朝光标、暗边在背面；色阶沿用按钮原有的 Lens 系数。
+        var (dirX, dirY) = GlassLight.Direction(rect, cursorX, cursorY);
+        GlassLight.DrawRim(rt, rect, r, scale, light, dirX, dirY, k);
+        GlassLight.DrawTopSpecular(rt, rect, r, scale, light, k);
     }
 
     private static byte A(float value) => (byte)Math.Clamp((int)Math.Round(value), 0, 255);

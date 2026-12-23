@@ -46,6 +46,7 @@
 | D4 | 是否保留第三方脚本插件生态 | T4 | 是否删 QuickJS |
 | D5 | `publish/widget-v3/widget.js`（系统资源）是示例还是第一方插件 | T0.3 | 补 manifest / 改声明式 / 删除 |
 | D6 | 全信任模式是否仅限“自写插件目录” | T3.3 | 是否保留能力位门控 |
+| D7 | 三窗口内容是否改为**声明式 spec**（内容声明、`DialogWindow` 调用路径不变） | T1.4、T1.6、T1.7、T3.2、T3.3 | 直接决定三窗口由 `ShellWindow`+DisplayList 渲染还是 XAML 重写（见 T3.2 备选 A） |
 
 ---
 
@@ -87,12 +88,16 @@
 - **改** `ScriptWidgetComponent.cs`、`DeclarativeWidgetComponent.cs`（随 T1.1 删除）；`BuildContext()`（L270–360）改 `Utf8JsonWriter` 或复用 `JsonText`
 - **验收**：`host.log` 中 `widget create` 字段一致；`--probe-*` 不变
 
-### T1.4 ExtChrome 合并（标题胶囊 + 关闭按钮）
-- **新建** `src/DesktopPallet.Host/Rendering/ExtChromeRenderer.cs`
-  - `Draw(rt, ChromeLayout chrome, string title, string glyph, bool light, float scale, int px, int py, byte accentR/G/B, bool closeHover, bool closePressed, Measure)`；逻辑取自 `DialogRenderer.DrawExtChrome`（L341–402）+ `MediaSourceDialog.Draw`（L409–451）
-- **改** `DialogRenderer.cs` L341–402 → 调 `ExtChromeRenderer`
-- **改** `MediaSourceDialog.cs` L409–451 → 调 `ExtChromeRenderer`；`MeasureTitle`（L383–392）下沉；`DialogRenderer.MeasureTitleWidth` 保留
-- **验收**：两窗口视觉无差异（像素对比）；`MediaSourceDialog` 无 `_titleFormat` 重复构造
+### T1.4 外延几何统一：`ExtWindowLayout` 跟随 `_metrics`（原 ExtChrome 合并，已按新方案修订）
+> 原计划新建 `ExtChromeRenderer` 合并三处标题胶囊/关闭按钮绘制。**修订**：绘制合并并入 T1.6 的 `ShellWindow`（三窗口共用一份 chrome 绘制），本任务只做几何来源统一，不再单独建渲染器。
+
+- **三步完成（由三方讨论并入：度量同源 + 对话框声明式 + 窗口基类）**：
+  1. 度量：`ExtWindowLayout` 去掉硬编码 `CellW/CellH/ExtX/ExtY`，改为接收 `DesktopMetrics`（`metrics.CellWidth/CellHeight`）与 `ChromeScale`；外延取 `WidgetGeometry.ExtX/ExtY`（`round(0.4×Cell, AwayFromZero)`）同式；**只保留一处缩放**（度量值已是物理像素，勿再乘 `_scale`，修掉当前 `round(0.4×112)×scale` 的半像素误差）。
+  2. 调用方接宿主当前度量快照：`WidgetManagerLayoutCalc.LogicalWidth/LogicalHeight`（`WidgetManager.cs:70–71`）、`DialogLayoutCalculator.LogicalWidth/LogicalHeight`（`DialogRenderer.cs:37–38`）、`MediaSourceDialog`（`:102–104, 148`）全部改签 `DesktopMetrics`；对话框 `_scale = dpi/96` 改 `ChromeScale(_dpiScale)`。
+  3. 浏览器/`--lint` 复核：本机 112×147 → 45/59，外框 cols×112+90 / rows×147+118，与 Ardot 画板 02/03 一致。
+- **改** `Rendering/ExtWindowLayout.cs`、`Widgets/WidgetManager.cs`、`Rendering/DialogRenderer.cs`、`Widgets/MediaSourceDialog.cs`、`Widgets/DialogWindow.cs`（`_titleBarH` L133 等）、`Interop/MetricsResolver.cs`（复用 T1.5 的 `DesktopMetricsService`）
+- **验收**：100%/125%/150% 缩放下三窗口外框与 `TrayChrome.Compute` 结果一致；关闭按钮贴 `w−4−32`；与托盘在同一度量下外延逐像素同值；两窗口视觉与当前无差异
+- **风险**：`DialogWindow._titleBarH`、拖拽热区与 `ExtWindowLayout` 常量耦合，需一并改；若 D7 选 XAML，本任务仍需先完成（XAML 窗口也读同一度量）
 
 ### T1.5 全局服务：主题与桌面度量
 - **新建** `src/DesktopPallet.Host/Services/ThemeService.cs`：`Current{IsLight, AccentR/G/B}`、`Resolve(themeMode)`、`event Changed`；底层复用 `MetricsResolver.ReadAppsUseLightTheme/ReadAccentColor`
@@ -101,15 +106,42 @@
 - **改** `ResidentHost.cs` L893–912（`OnThemeRequested`）→ 广播 `ThemeService.Changed`，对话框同步刷新
 - **改** `WidgetWindow.cs` `QueryMetrics` L2493 → `DesktopMetricsService.Resolve`
 - **验收**：切换主题后打开着的对话框同步变色；度量解析两处结果一致
+- **补充（并入 T1.7）**：本服务同时是 T1.4 的度量来源，所有窗口只读它，不再各自读 DPI 再乘倍率
 
-### T1.6 对话框窗口壳抽象（可后置到 W3 前）
-- **新建** `src/DesktopPallet.Host/Widgets/ExtWindowBase.cs`：`EnsureClass/Instances/StaticWndProc`、`NCCALCSIZE/NCHITTEST(HTCAPTION)/NCACTIVATE/ERASEBKGND`、指针跟踪、`EnsureMouseLeaveTracking`
-- **改** `DialogWindow.cs`、`MediaSourceDialog.cs` 继承/组合；删重复的类注册与 NC 处理
-- **验收**：两窗口拖动、关闭、DPI 行为不变
-- **风险**：`DialogWindow` 有 `_edit` 子窗口与焦点逻辑，保留在其子类内
+### T1.6 窗口壳统一：`ShellWindow`（原 ExtWindowBase，扩展为全产品共用窗口基类）
+> 原计划只合并两对话框窗口壳；三窗口现状是 `WidgetWindow` 2518 行、`DialogWindow` 1391 行各写一套事件分发，应以同一基类收口。
+
+- **新建** `src/DesktopPallet.Host/Widgets/ShellWindow.cs`：
+  - 类注册/实例表/`StaticWndProc`、`NCCALCSIZE/NCHITTEST(HTCAPTION)/NCACTIVATE/ERASEBKGND`、`WM_MOUSEMOVE` 指针跟踪 + `WM_MOUSELEAVE`
+  - **外延 chrome 绘制一份**：区 3 关闭、区 6 标题胶囊、区 1 返回、拖拽移动、Liquid Glass 背景（委托 `LiquidGlass.DrawPanel` + `GlassLight`），几何来自 `TrayChrome.Compute` / T1.4 的 `ExtWindowLayout`
+  - `ChromeLayout` 统一命中（`TrayChrome.HitButton`），不再由各窗口各写
+  - 暴露钩子：`ContentRect`、`OnClick/OnHover/OnKey/OnCommand`；子类只实现内容
+- **改** `DialogWindow.cs`、`MediaSourceDialog.cs` → 组合/继承 `ShellWindow`；删重复类注册与 NC 处理、`DialogRenderer.DrawExtChrome`（L341–402）、`MediaSourceDialog.Draw`（L409–451）
+- **改** `WidgetWindow.cs` → 继承 `ShellWindow`，自己的 `HitChromeButton`（L1650）删去，改走基类 + 插件区2/5/8指令表；保留 `WidgetGrid` 布局、拖拽吸附、滚动、插件帧渲染
+- **验收**：三窗口拖动、关闭、DPI 行为不变；`WidgetWindow` 行数下降 ≥30%（删 chrome/事件）；托盘右键菜单、拖入文件、滚动、插件按钮均不回归
+- **风险**：`DialogWindow` 保留 `_edit` 子窗口与焦点逻辑；`WidgetWindow` 的按钮编号（`TrayButton.TopGroupBase`）与插件槽位需在基类留出“非宿主槽位”透传
+
+### T1.7 通用条目模型 + DisplayList 渲染器（新增，吸收原 W3 对话框绘制相关工作量）
+> 现状：内容绘制四份——`WidgetRenderer.cs`（914 行）、`DialogRenderer.cs`（623 行）、`WidgetManager.cs` 场景（`WidgetManagerLayoutCalc`/`WidgetManagerScene`）、`MediaSourceDialog.cs` 自绘。它们做的是同一件事：把一组条目画成矩形并判定命中。
+
+- **新建** `src/DesktopPallet.Host/Rendering/DisplayList.cs`：
+  - 条目模型：`Text / Icon / Image / Progress / Input / Toggle / Button / ListRow`，每条目带 `Id`、`Rect`、状态（默认/悬停/按下/禁用）
+  - 统一生成一次 `DisplayList`，命中与悬停高亮按 `Id` 查表（替代 `HoverHighlight` 各自持有的 `Entry`、`DialogRenderer.DrawButtonBg/DrawButtonHover` 的多份 box 绘制）
+  - 视觉基础件（圆角/描边/rimlight/白光层）仍走 `Fluent2` + `GlassLight`，不新造材质
+- **改** `WidgetRenderer.cs`（914 行）→ 帧 → DisplayList → 绘制/命中；`WidgetManager.cs` 场景 → DisplayList；`DialogRenderer.cs` → 只保留“对话框字号/密度”参数；`MediaSourceDialog` 自绘 → DisplayList
+- **约束**：`WidgetFrame`（ABI v4 契约）不动，DisplayList 是宿主内部表示；声明式组件的 `Frame` 输出仍是原契约
+- **验收**：三窗口 + 托盘在 DisplayList 下视觉无差异（与改造前截图像素对比）；沙箱 Medium IL 下 `--probe-grid` 通过；`folder-tray` 1.1.0 与 `media-control` 2.0.0 零改动运行
+- **风险**：`WidgetRenderer` 的 lens/拖拽落点/滚动条/网格对齐属托盘特有逻辑，不得被“通用条目”吞掉，应在 DisplayList 之外按槽位叠加
+
+### T1.8 `HostActions` 提升（新增，吸收 T3.1 的 `WidgetManagerContext` 部分）
+- **新建** `src/DesktopPallet.Host/Widgets/HostActions.cs`：把 `WidgetManagerContext`（8 个 `Func`：`LoadItems/LoadInstances/Toggle/AddInstance/Close/Start/RuntimeSummary/RejectedCount`）提升为宿主操作接口，由 `ResidentHost` 实现一次
+- **改** `WidgetWindow.cs` 的 `InvokeWidgetCommand("settings")`、`DialogWindow.cs` 的 `OnDialogSaved`、`Program.cs` CLI 分支（L353 等）→ 共用 `HostActions`，不再三处各写“找组件 → 处理操作”
+- **改** `WidgetManager.cs` → `WidgetManagerContext` 变为 `HostActions` 的视图，删重复委托定义
+- **验收**：CLI、托盘右键、组件管理三条路径效果一致；T3.1 导入器回调（`Inspect/Import/Uninstall`）直接挂到 `HostActions` 上
+- **风险**：`OnWidgetEffect`（L727–772）的“选择媒体源”语义与 T3.3 设置入口声明化耦合，需 T3.3 同批改
 
 ### W1 出口标准
-`dotnet build` 0 警告；exe 10.0–10.6 MB；`--lint`/`--list-widgets`/`--probe-grid` 全通过；现有两插件运行正常。
+`dotnet build` 0 警告；exe 10.0–10.6 MB；`--lint`/`--list-widgets`/`--probe-grid` 全通过；现有两插件运行正常；**新增**：三窗口外延与托盘在 100%/125%/150% 下同源（T1.4）；`WidgetWindow` 行数降 ≥30%（T1.6）；DisplayList 下三窗口与托盘无视觉回归（T1.7）。
 
 ## W2 · MSIX 化（不改前端）
 
@@ -126,7 +158,7 @@
 
 **W2 出口标准**：自签 MSIX 安装 → 启动 → 两插件零改动加载 → `config.json` 在 `%LOCALAPPDATA%\DesktopPallet\config` 生成 → 文件夹托盘能列目录、打开文件。
 
-## W3 · WinUI 3 对话框层 + 插件导入器 + 全局设置 + QuickJS 修复
+## W3 · 对话框层（声明式 A / WinUI 3 B）+ 插件导入器 + 全局设置 + QuickJS 修复
 
 ### T3.1 插件导入器（可先行，不依赖 WinUI 3）
 - **改** `src/DesktopPallet.Core/Widgets/WidgetPackages.cs`
@@ -143,22 +175,25 @@
 - **改** `src/DesktopPallet.Host/Rendering/DialogRenderer.cs`（`DrawManager`）绘制入口按钮
 - **验收**：导入 `media-control.zip` → 列表出现 → 启用 → 运行；损坏 zip 明确报错且不落位；覆盖同 id 保留实例配置
 
-### T3.2 WinUI 3 对话框层
-- **改** `src/DesktopPallet.Host/DesktopPallet.Host.csproj`
-  - `<UseWinUI>true</UseWinUI>`、`<WindowsAppSDKVersion>`、组件子包引用（`Microsoft.WindowsAppSDK.WinUI/Foundation/InteractiveExperiences/Base`，**不引元包**）；TFM 升 `net8.0-windows10.0.22621.0`；`Platforms=x64` 显式
-- **改** `Program.cs`
-  - STA 线程先起 `DispatcherQueueController`，创建 XAML `Application`（无主窗口）；`GetMessageW` 循环保留
-- **新写** `src/DesktopPallet.Host/Ui/Xaml/`（替换现有渲染）：
-  - `CreateTrayDialogView`（`DialogLayoutCalculator`：4×1 格 + 外延）
-  - `ChangePathDialogView`（同布局，初值/错误文案）
-  - `WidgetManagerView`（7×2 格：左 3 列组件列表 + 右 4 列实例区；行高 72、开关 36×20、「增加托盘」62×22、「导入插件…」）
-  - `MediaSourceDialogView`（3×2 格：列表 + 确定/取消）
-  - `ExtWindowShell`：无标题栏、区 6 标题胶囊、区 3 关闭、顶部外延拖动、`DWMWCP_DONOTROUND`、`WS_EX_NOREDIRECTIONBITMAP`（XAML 窗口需 `ExtendsContentIntoTitleBar` + 自绘标题区的等效实现）
-  - 数据绑定到现有 `WidgetManagerContext` / `WidgetEffect` / `WidgetScene` 模型，不直接碰文件系统
-- **保留** `WidgetWindow`（D2D 托盘）与 `WidgetRenderer` 不动
-- **可删/保留**：`DialogRenderer`、`DialogWindow` 切换完成后标记 obsolete 或删除
-- **验收**：三窗口外观与 Ardot 画板 02/03（文件 `761071212560936`）一致；组件管理能开关/增加托盘/导入；媒体源弹窗能选择并写回 `selectedApp`
-- **风险**：XAML 窗口圆角/背景与 `LiquidGlass` 自绘同心路径的兼容性；XAML Islands 与 `WS_EX_NOREDIRECTIONBITMAP` 的组合
+### T3.2 对话框内容声明化（原 WinUI 3 对话框层；方案随 D7 二选一）
+> **修订**：原方案是 XAML 重写三窗口。W1 的 T1.6/T1.7 已把窗口壳与内容渲染统一到 `ShellWindow` + DisplayList，XAML 方案与它重叠，故拆成两个备选，由 D7 决定。
+
+- **备选 A（建议，D7 选“声明式内容”）**：内容改声明式，调用路径不变
+  - 新建 `src/DesktopPallet.Host/Widgets/DialogSpec.cs`（或 `Core/Widgets/DialogSpec.cs`）：`DialogSpec { Title, Cells, Fields[], Actions[], List?, Footer? }`，字段复用 `WidgetSettingField`；三窗口各一份 spec：`CreateTray`（4×1）、`ChangePath`（同布局、初值/错误文案）、`WidgetManager`（7×2）、`MediaSource`（3×2，来自 T3.3 的 `mediaSourcePicker`）
+  - `DialogWindow` 改为 `ShellWindow` 子类，内部把 spec 编译为 DisplayList（T1.7）并渲染；`DialogWindow.Open(mode, …)`、`MediaSourceDialog.Select(…)` 入口与返回值语义不变
+  - 宿主数据适配层：`DialogSpec` 的字段由 `HostActions`（T1.8）注入 context（列表/校验/回调），spec 本身不碰文件系统
+  - 新增输入原语（`Input` 文本/光标/IME、`Toggle`、`ListRow` 选择与滚动）到 DisplayList 的条目模型；现有 `DialogRenderer` 的字号/密度参数保留
+  - 模态与键盘规则（回车确认、Esc 取消、Tab 顺序、焦点陷阱）留在 `ShellWindow`，不进 spec
+  - **可删/保留**：`DialogRenderer` 的 `DrawManager` 与三套手写布局在 spec 等价后删除；`MediaSourceDialog` 并入 `DialogWindow`
+  - **收益**：改布局只改 spec；外延/命中/悬停自动复用；T3.1 导入器、T3.3 设置入口直接加字段/动作即可
+- **备选 B（原方案，D7 选“XAML”）**：本项保持原 WinUI 3 计划不变——
+  - **改** `src/DesktopPallet.Host/DesktopPallet.Host.csproj`：`<UseWinUI>true</UseWinUI>`、`<WindowsAppSDKVersion>`、组件子包引用（`Microsoft.WindowsAppSDK.WinUI/Foundation/InteractiveExperiences/Base`，**不引元包**）；TFM 升 `net8.0-windows10.0.22621.0`；`Platforms=x64` 显式
+  - **改** `Program.cs`：STA 线程先起 `DispatcherQueueController`，创建 XAML `Application`（无主窗口）；`GetMessageW` 循环保留
+  - **新写** `src/DesktopPallet.Host/Ui/Xaml/`：`CreateTrayDialogView`、`ChangePathDialogView`、`WidgetManagerView`、`MediaSourceDialogView`、`ExtWindowShell`（无标题栏、区 6 标题胶囊、区 3 关闭、顶部外延拖动、`DWMWCP_DONOTROUND`、`WS_EX_NOREDIRECTIONBITMAP`）
+  - **保留** `WidgetWindow`（D2D 托盘）与 `WidgetRenderer` 不动；`DialogRenderer`、`DialogWindow` 切换完成后标记 obsolete 或删除
+  - **风险**：XAML 窗口圆角/背景与 `LiquidGlass` 自绘同心路径的兼容性；XAML Islands 与 `WS_EX_NOREDIRECTIONBITMAP` 的组合；与 T1.6/T1.7 的工作量重叠
+- **验收**（A/B 同）：三窗口外观与 Ardot 画板 02/03（文件 `761071212560936`）一致；组件管理能开关/增加托盘/导入；媒体源弹窗能选择并写回 `selectedApp`
+- **注意**：无论 A/B，T1.4（度量同源）与 T1.6（ShellWindow）都必须先做——A 用 DisplayList，B 的 XAML 窗口也读同一份 `DesktopMetrics`
 
 ### T3.3 全局控制升级
 - **改** `ScriptWidgetComponent.cs`
@@ -170,8 +205,10 @@
   - `AppendMediaItems`（L607）与 `SelectedSession`（L725）共用 `MediaSelection.Resolve(store)`（新建 `Framework/MediaSelection.cs`）
 - **改** `MediaSourceDialog.cs` + `Interop/MediaProbe.cs`
   - `MediaProbe` 加 `event SessionsChanged`（或刷新回调）；弹窗订阅后实时刷新列表，取代快照
+  - **并入 T3.2-A**：`MediaSourceDialog`（原生控件窗口 + 自绘 + 自命中，454 行）由 `DialogSpec` + `ShellWindow` 替代，`Select(…)` 仅作薄壳保留调用路径
 - **改** `ResidentHost.cs` L727–772（`OnWidgetEffect`）
   - `selectMediaSource` 处理改为“由插件 `settings.action` 驱动”，而非“有 Media 能力即弹窗”
+  - `OnWidgetEffect` 与 `HostActions`（T1.8）共用同一组操作，不再在 `ResidentHost` 内重复分发
 - **验收**：`folder-tray` 设置页改由宿主渲染且功能等价；`media-control` 设置弹窗不变；`items.media` 与 `media-control` 选中源一致；媒体切换时列表实时刷新
 
 ### T3.4 QuickJS 修复
@@ -202,16 +239,17 @@
 ## 4. 任务依赖与里程碑
 
 ```
-T0.1–T0.5 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─► T1.6
-                                                     │
-                     ┌───────────────────────────────┘
+T0.1–T0.6 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─► T1.6 ─► T1.7 ─► T1.8
+                                          (度量同源) (服务)  (ShellWindow) (DisplayList) (HostActions)
+                                              │
+                     ┌────────────────────────┘
                      ▼
               T2.1–T2.8（MSIX） ──► 里程碑 M1：可安装 MSIX、插件零改动
                      │
                      ▼
         ┌────────────┴────────────┐
         ▼                         ▼
-  T3.1 导入器（可提前）     T3.2 WinUI3 对话框层
+  T3.1 导入器（可提前）     T3.2 对话框内容声明化（A 声明式 / B WinUI3，视 D7）
         │                         │
         └──────────► T3.3 全局设置 ─► T3.4 QuickJS 修复 ─► M2
                                                      │
@@ -220,11 +258,11 @@ T0.1–T0.5 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─�
 ```
 
 - **M0**（W0 末）：决策定稿，规范 v1.2。
-- **M1**（W2 末）：MSIX 可安装、现有插件零改动、10–12 MB。
-- **M2**（W3 末）：WinUI 3 对话框层 + 导入器 + 全局设置 + 脚本稳定，11–15 MB。
+- **M1**（W2 末）：MSIX 可安装、现有插件零改动、10–12 MB；**新增**：三窗口与托盘同一窗口壳与度量（T1.4/T1.6），DisplayList 渲染（T1.7），HostActions 单一路径（T1.8）。
+- **M2**（W3 末）：对话框内容声明化（A）或 WinUI 3 对话框层（B）+ 导入器 + 全局设置 + 脚本稳定，11–15 MB（A 可省 XAML WASDK 增量，具体以实测为准）。
 - **M3**（W4，可选）：去 QuickJS，再减 3–4 MB。
 
-**阻塞项提醒**：T3.2 依赖 D3（框架依赖）与 D1；T2.5 依赖 WASDK 引用（若 W3 才引入，则开机启动的 MSIX 改造顺延到 T3.5）；T4 依赖 D4；T0.3 依赖 D5；T0.4 的精确位掩码需在 T1.2 落地后用 `DescribeCaps` 复核。
+**阻塞项提醒**：T3.2 依赖 D3（框架依赖）与 D1；**D7 决定 T3.2 走 A（声明式，推荐，与 W1 成果衔接）还是 B（XAML 重写）**——选 A 则不引入 WASDK，T3.5 可并入 T2；T2.5 依赖 WASDK 引用（若 W3 才引入，则开机启动的 MSIX 改造顺延到 T3.5）；T4 依赖 D4；T0.3 依赖 D5；T0.4 的精确位掩码需在 T1.2 落地后用 `DescribeCaps` 复核。
 
 ## 5. 通用约束（每阶段都适用）
 
@@ -232,7 +270,7 @@ T0.1–T0.5 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─�
 2. **部署前**：`Get-Process DesktopPallet | Stop-Process -Force`；先备份到 `backup/V0.3.0-pre-<阶段>/`。
 3. **MSIX 相关全部需实测**：`--host` 管道、`SetParent(WorkerW)` 完整性级别、`StartupTask`、XAML 窗口与 `WS_EX_NOREDIRECTIONBITMAP` 组合、DirectComposition 内容截图不可用的限制。
 4. **规范只增不改**：新字段走小版本（`v1.2`），破坏性变更新开 `v2` 文档。
-5. **不改插件契约**：ABI v4、`WidgetFrame`、`IWidgetComponent` 的公开语义在 W1–W3 保持不变；变化只在宿主实现层。
+5. **不改插件契约**：ABI v4、`WidgetFrame`、`IWidgetComponent` 的公开语义在 W1–W3 保持不变；变化只在宿主实现层。**新增**：`DialogWindow.Open` / `MediaSourceDialog.Select` 的调用签名与返回语义在声明式化后也不变（仅内部实现换为 `ShellWindow` + `DialogSpec`）。
 6. **验收用命令**：`--lint`、`--list-widgets`、`--probe-grid`、`--probe-media`、`--pack`；回归基准为 `environments/.tmp/dp-*` 部署产物。
 
 ## 6. 相关文档

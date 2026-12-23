@@ -122,14 +122,18 @@ internal sealed class DialogWindow : IDisposable
         _scene.AccentB = (byte)((accent >> 16) & 0xFF);
         _scene.Scale = _scale;
 
-        int clientW = (int)Math.Round((mode == DialogMode.WidgetManager ? WidgetManagerLayoutCalc.LogicalWidth : DialogLayoutCalculator.LogicalWidth) * _scale);
-        int clientH = (int)Math.Round((mode == DialogMode.WidgetManager ? WidgetManagerLayoutCalc.LogicalHeight : DialogLayoutCalculator.LogicalHeight) * _scale);
-        // 自绘一体化标题栏：窗口去掉系统 WS_CAPTION，改为无边框 WS_POPUP + 保留系统阴影/圆角的 WS_THICKFRAME。
-        // 客户区高度额外增加标题栏高度，标题栏由渲染器自绘。
-        float titleBarH = GlassTitleBar.Height(_scale);
-        clientH += (int)Math.Round(titleBarH);
-        _titleBarH = titleBarH;
+        // 8 区外延模型：窗口 = 整数个标准格的功能区 + 四边各 2/5 格外延；无标题栏。
+        int clientW = mode == DialogMode.WidgetManager
+            ? WidgetManagerLayoutCalc.LogicalWidth(_scale)
+            : DialogLayoutCalculator.LogicalWidth(_scale);
+        int clientH = mode == DialogMode.WidgetManager
+            ? WidgetManagerLayoutCalc.LogicalHeight(_scale)
+            : DialogLayoutCalculator.LogicalHeight(_scale);
+        // 顶部外延带兼作拖动区（无独立标题栏）。
+        _titleBarH = ExtWindowLayout.ExtY * Math.Max(0.5f, _scale);
         const uint style = Win32.WS_POPUP | Win32.WS_THICKFRAME | Win32.WS_CLIPCHILDREN;
+        // 与托盘一致：DComp 合成交换链直接输出，无需系统重定向位图。
+        const uint exStyle = Win32.WS_EX_NOREDIRECTIONBITMAP;
         var rc = new Win32.RECT { Left = 0, Top = 0, Right = clientW, Bottom = clientH };
         Win32.AdjustWindowRectExForDpi(ref rc, style, false, 0, _dpi);
         int winW = rc.Right - rc.Left;
@@ -164,7 +168,7 @@ internal sealed class DialogWindow : IDisposable
                 : "输入或选择新的文件夹路径，保存后立即应用到桌面托盘";
         }
 
-        _hwnd = Win32.CreateWindowExW(0, ClassName, title, style, x, y, winW, winH,
+        _hwnd = Win32.CreateWindowExW(exStyle, ClassName, title, style, x, y, winW, winH,
             IntPtr.Zero, IntPtr.Zero, Win32.GetModuleHandleW(null), IntPtr.Zero);
         if (_hwnd == IntPtr.Zero)
         {
@@ -264,6 +268,10 @@ internal sealed class DialogWindow : IDisposable
 
     private static uint ColorRef(uint rgb) => (rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 0xFF);
 
+    /// <summary>区 3 右上关闭按钮矩形：与托盘同源的 8 区外延几何（TrayChrome.Compute）。</summary>
+    private System.Drawing.RectangleF CloseRect =>
+        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, 0f).Close;
+
     private void BringToFront()
     {
         Win32.ShowWindow(_hwnd, Win32.SW_SHOW);
@@ -278,11 +286,12 @@ internal sealed class DialogWindow : IDisposable
         {
             int dark = _scene.IsLight ? 0 : 1;
             Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
-            int round = Win32.DWMWCP_ROUND;
+            // 【关键】关闭 DWM 系统圆角：系统圆角半径与自绘面板 CornerPanel 不同，
+            // 会在圆角处产生灰色系统弧与自绘填充之间的月牙形空隙。窗口形状完全由
+            // LiquidGlass.DrawPanel 的圆角路径决定（WS_EX_NOREDIRECTIONBITMAP + 预乘 alpha 交换链）。
+            // 同理不再 DwmExtendFrameIntoClientArea，避免系统框架边缘叠在自绘圆角之外。
+            int round = Win32.DWMWCP_DONOTROUND;
             Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
-            // 无边框窗口（WS_POPUP + WS_THICKFRAME）通过把边框延伸进客户区来保留系统阴影与圆角
-            var margins = new Win32.MARGINS(0, 0, 1, 0);
-            Win32.DwmExtendFrameIntoClientArea(_hwnd, ref margins);
         }
         catch { }
     }
@@ -321,10 +330,10 @@ internal sealed class DialogWindow : IDisposable
         _scene.Height = height;
         _scene.Scale = _scale;
         _scene.TitleBarHeight = _titleBarH;
-        _scene.Layout = DialogLayoutCalculator.Compute(width, height, _scale, _titleBarH);
+        _scene.Layout = DialogLayoutCalculator.Compute(width, height, _scale);
         if (_mode == DialogMode.WidgetManager)
         {
-            _managerScene.Layout = WidgetManagerLayoutCalc.Compute(width, height, _scale, _titleBarH);
+            _managerScene.Layout = WidgetManagerLayoutCalc.Compute(width, height, _scale);
             ClampManagerScroll();
         }
     }
@@ -413,18 +422,16 @@ internal sealed class DialogWindow : IDisposable
             }
             case Win32.WM_NCHITTEST:
             {
-                // 标题栏区域返回 HTCAPTION（可拖动），其余交给客户区；关闭按钮返回 HTCLIENT 由自绘按钮处理点击。
+                // 无标题栏：顶部外延带（区 1/2/3 所在带）返回 HTCAPTION 可拖动，
+                // 区 3 关闭按钮返回 HTCLIENT 由自绘按钮处理点击，其余交给客户区。
                 var pt = new Win32.POINT
                 {
                     X = (short)(lParam.ToInt64() & 0xFFFF),
                     Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
                 };
                 Win32.ScreenToClient(hWnd, ref pt);
-                float sc = Math.Max(0.5f, _scale);
-                var titleRect = new System.Drawing.RectangleF(0, 0, _scene.Width, _titleBarH);
-                var closeRect = GlassTitleBar.CloseButtonRect(titleRect, sc);
-                if (closeRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
-                if (titleRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCAPTION);
+                if (CloseRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
+                if (pt.Y >= 0 && pt.Y < _titleBarH) return new IntPtr(Win32.HTCAPTION);
                 return new IntPtr(Win32.HTCLIENT);
             }
             case Win32.WM_NCACTIVATE:
@@ -470,10 +477,15 @@ internal sealed class DialogWindow : IDisposable
             case Win32.WM_MOUSEMOVE:
             {
                 var (x, y) = ClientXY(lParam);
-                // 自绘标题栏关闭按钮 hover 反馈
-                float sc = Math.Max(0.5f, _scale);
-                var closeRect = GlassTitleBar.CloseButtonRect(new System.Drawing.RectangleF(0, 0, _scene.Width, _titleBarH), sc);
-                bool closeHover = closeRect.Contains(x, y);
+                // 面板与按钮的 rimlight 光向随光标倾斜，光标每次移动都需重绘。
+                if (_scene.PointerX != x || _scene.PointerY != y)
+                {
+                    _scene.PointerX = x;
+                    _scene.PointerY = y;
+                    Invalidate();
+                }
+                // 区 3 右上角关闭按钮 hover 反馈
+                bool closeHover = CloseRect.Contains(x, y);
                 if (closeHover != _closeHover)
                 {
                     _closeHover = closeHover;
@@ -506,6 +518,13 @@ internal sealed class DialogWindow : IDisposable
             }
             case Win32.WM_MOUSELEAVE:
                 _trackingLeave = false;
+                // 光向回退固定值：即使此前未命中任何控件，也需重绘清除最后一帧倾斜光。
+                if (_scene.PointerX != -1 || _scene.PointerY != -1)
+                {
+                    _scene.PointerX = -1;
+                    _scene.PointerY = -1;
+                    Invalidate();
+                }
                 if (_closeHover)
                 {
                     _closeHover = false;
@@ -534,10 +553,8 @@ internal sealed class DialogWindow : IDisposable
             case Win32.WM_LBUTTONDOWN:
             {
                 var (x, y) = ClientXY(lParam);
-                // 自绘标题栏关闭按钮：按下给出 pressed 反馈
-                float sc = Math.Max(0.5f, _scale);
-                var closeRect = GlassTitleBar.CloseButtonRect(new System.Drawing.RectangleF(0, 0, _scene.Width, _titleBarH), sc);
-                if (closeRect.Contains(x, y))
+                // 区 3 关闭按钮：按下给出 pressed 反馈
+                if (CloseRect.Contains(x, y))
                 {
                     _closePressed = true;
                     _scene.ClosePressed = true;
@@ -591,10 +608,8 @@ internal sealed class DialogWindow : IDisposable
                     _scene.ClosePressed = false;
                     Win32.ReleaseCapture();
                     var (cx, cy) = ClientXY(lParam);
-                    float csc = Math.Max(0.5f, _scale);
-                    var cclose = GlassTitleBar.CloseButtonRect(new System.Drawing.RectangleF(0, 0, _scene.Width, _titleBarH), csc);
                     Invalidate();
-                    if (cclose.Contains(cx, cy)) Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    if (CloseRect.Contains(cx, cy)) Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                     return IntPtr.Zero;
                 }
                 if (_mode == DialogMode.WidgetManager) return IntPtr.Zero;

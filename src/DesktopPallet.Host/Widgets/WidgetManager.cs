@@ -1,4 +1,5 @@
 using System.Drawing;
+using DesktopPallet.Host.Rendering;
 
 namespace DesktopPallet.Host.Widgets;
 
@@ -65,63 +66,68 @@ internal readonly record struct WidgetManagerLayout(
 
 internal static class WidgetManagerLayoutCalc
 {
-    public const int LogicalWidth = 760;
-    public const int LogicalHeight = 452;
-    public const float LogicalRowHeight = 66f;
+    /// <summary>窗口尺寸由 8 区外延模型给出：7×2 格功能区 + 四边 2/5 格外延 = 874×412 @96dpi。</summary>
+    public static int LogicalWidth(float scale) => ExtWindowLayout.FrameWidth(7, scale);
+    public static int LogicalHeight(float scale) => ExtWindowLayout.FrameHeight(2, scale);
+    public const float LogicalRowHeight = 72f; // 行 62 + 10 间隙
 
     // 行内控件区（左侧组件行右侧的开关 / 增加托盘按钮）与右侧实例行的状态标签 / 操作按钮
     private const float ControlRightPad = 10f;
-    private const float SwitchW = 40f, SwitchH = 22f;
-    private const float AddW = 64f, AddH = 22f;
+    private const float SwitchW = 36f, SwitchH = 20f;
+    private const float AddW = 62f, AddH = 22f;
     private const float ActionW = 50f, ActionH = 26f;
     private const float BadgeW = 54f, BadgeH = 22f;
     private const float ControlGap = 8f;
+    private const float SwitchGroupW = SwitchW + 6f + AddW; // 104：开关 36 + 间隔 6 + 增加托盘 62
 
+    /// <summary>
+    /// 8 区外延布局：功能区 = 整数格，左栏占列 0–2（336）、右栏占列 3–6（448），
+    /// 栏间分隔线落在列 3 界 x=381；行高 72 可见 3 行。内容全部落在功能区内部。
+    /// </summary>
     public static WidgetManagerLayout Compute(int width, int height, float scale, float topOffset = 0f)
     {
         float s = Math.Max(0.5f, scale);
-        float mx = 20f * s;
-        float top = topOffset + 16f * s;
-        float headerH = 20f * s;
-        float bottom = 44f * s;
-        float listY = top + headerH;
-        float listH = Math.Max(1f, height - listY - bottom);
-        float gap = 14f * s;
-        float leftW = Math.Min(316f * s, Math.Max(1f, (width - mx * 2f - gap) * 0.46f));
-        var componentBox = new RectangleF(mx, listY, leftW, listH);
-        float instX = componentBox.Right + gap;
-        var instanceBox = new RectangleF(instX, listY, Math.Max(1f, width - mx - instX), listH);
-        float rowPad = 6f * s;
+        var fn = ExtWindowLayout.FunctionRect(width, height, s);
+        float colW = ExtWindowLayout.CellW * s;
+        float leftX = fn.X + 8f * s;
+        float leftW = 3f * colW - 16f * s;
+        float rightX = fn.X + 3f * colW + 8f * s;
+        float rightW = 4f * colW - 16f * s;
         float rowH = LogicalRowHeight * s;
-        int visibleComp = Math.Max(1, (int)Math.Floor((listH - rowPad * 2f) / rowH));
-        int visibleInst = Math.Max(1, (int)Math.Floor((listH - rowPad * 2f) / rowH));
-        var footer = new RectangleF(mx + 4f * s, listY + listH + 8f * s, Math.Max(1f, width - mx * 2f - 8f * s), 18f * s);
-        var rejected = new RectangleF(mx + 4f * s, footer.Bottom + 1f * s, Math.Max(1f, width - mx * 2f - 8f * s), 16f * s);
-        return new WidgetManagerLayout(componentBox, instanceBox, footer, rejected, rowH, visibleComp, visibleInst, rowPad);
+        int visible = Math.Max(1, (int)Math.Floor((fn.Height - 36f * s - 32f * s) / rowH));
+        float listY = fn.Y + 36f * s;
+        float listH = rowH * visible;
+        var componentBox = new RectangleF(leftX, listY, Math.Max(1f, leftW), Math.Max(1f, listH));
+        var instanceBox = new RectangleF(rightX, listY, Math.Max(1f, rightW), Math.Max(1f, listH));
+        var footer = new RectangleF(fn.X + 16f * s, fn.Bottom - 32f * s, Math.Max(1f, fn.Width - 32f * s), 18f * s);
+        var rejected = new RectangleF(footer.X, footer.Bottom + 1f * s, footer.Width, 16f * s);
+        return new WidgetManagerLayout(componentBox, instanceBox, footer, rejected, rowH, visible, visible, 0f);
     }
 
-    /// <summary>列表行矩形（左侧与右侧各用各的 box；扣除行内边距与 4px 行间距）。</summary>
+    /// <summary>列表行矩形（行高 72、框高 62，落在列边界内）。</summary>
     public static RectangleF RowRect(RectangleF box, in WidgetManagerLayout layout, int visibleRow, float scale)
     {
         float s = Math.Max(0.5f, scale);
-        float pad = layout.RowPad;
         return new RectangleF(
-            box.X + pad,
-            box.Y + pad + visibleRow * layout.RowHeight,
-            Math.Max(1f, box.Width - pad * 2f - 4f * s),
-            Math.Max(1f, layout.RowHeight - 4f * s));
+            box.X,
+            box.Y + visibleRow * layout.RowHeight,
+            Math.Max(1f, box.Width),
+            Math.Max(1f, layout.RowHeight - 10f * s));
     }
 
+    /// <summary>启用开关与「增加托盘」同行居右（用户定稿）。</summary>
     public static RectangleF SwitchRect(RectangleF row, float scale)
     {
         float s = Math.Max(0.5f, scale);
-        return new RectangleF(row.Right - ControlRightPad * s - SwitchW * s, row.Y + 8f * s, SwitchW * s, SwitchH * s);
+        return new RectangleF(row.Right - ControlRightPad * s - SwitchGroupW * s,
+            row.Y + (row.Height - SwitchH * s) / 2f, SwitchW * s, SwitchH * s);
     }
 
     public static RectangleF AddRect(RectangleF row, float scale)
     {
         float s = Math.Max(0.5f, scale);
-        return new RectangleF(row.Right - ControlRightPad * s - AddW * s, row.Y + 34f * s, AddW * s, AddH * s);
+        return new RectangleF(row.Right - ControlRightPad * s - AddW * s,
+            row.Y + (row.Height - AddH * s) / 2f, AddW * s, AddH * s);
     }
 
     public static RectangleF ActionRect(RectangleF row, float scale)
@@ -137,11 +143,11 @@ internal static class WidgetManagerLayoutCalc
         return new RectangleF(action.X - ControlGap * s - BadgeW * s, row.Y + (row.Height - BadgeH * s) / 2f, BadgeW * s, BadgeH * s);
     }
 
-    /// <summary>左侧组件行文字可用宽度（避开右侧开关与「增加托盘」按钮）。</summary>
+    /// <summary>左侧组件行文字可用宽度（避开同行居右的开关与「增加托盘」控件组）。</summary>
     public static float ComponentTextWidth(RectangleF row, float scale)
     {
         float s = Math.Max(0.5f, scale);
-        return Math.Max(10f, row.Width - 12f * s - (ControlRightPad * s + AddW * s) - 8f * s);
+        return Math.Max(10f, row.Width - 12f * s - (ControlRightPad * s + SwitchGroupW * s) - 8f * s);
     }
 
     /// <summary>右侧实例行文字可用宽度（避开状态标签与操作按钮）。</summary>

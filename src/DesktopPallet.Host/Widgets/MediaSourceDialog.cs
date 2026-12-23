@@ -5,8 +5,6 @@ using DesktopPallet.Host.Rendering;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
-using AlphaMode = Vortice.DCommon.AlphaMode;
-using D2DFeatureLevel = Vortice.Direct2D1.FeatureLevel;
 
 namespace DesktopPallet.Host.Widgets;
 
@@ -14,8 +12,9 @@ namespace DesktopPallet.Host.Widgets;
 /// 媒体源选择弹窗：点击插件左下角设置按钮时弹出，
 /// 列出当前向系统注册媒体会话的应用，选中后把 appId 交给宿主写回实例存储并重载托盘；
 /// 无媒体源时显示状态提示并把"确定"作为重新检测入口。
-/// 与宿主共用同一 UI 线程消息循环。窗口采用自绘一体化 Liquid Glass 标题栏（与其它对话框一致），
-/// 列表/按钮仍为原生标准控件。
+/// 与宿主共用同一 UI 线程消息循环，并与托盘 / 其它对话框共用 GlassSurface 绘制引擎；
+/// 窗口按 8 区外延模型：3×2 格功能区（336×294）+ 四边 2/5 格外延（45 / 59），无标题栏，
+/// 标题入区 6 底部居中胶囊、关闭固定在区 3 右上；列表/按钮仍为原生标准控件。
 /// </summary>
 internal sealed class MediaSourceDialog : IDisposable
 {
@@ -49,17 +48,18 @@ internal sealed class MediaSourceDialog : IDisposable
     private readonly Action? _onRetry;
     private bool _disposed;
 
-    // 自绘一体化标题栏
-    private ID2D1Factory1? _d2dFactory;
-    private IDWriteFactory? _dwrite;
-    private ID2D1HwndRenderTarget? _rt;
-    private IDWriteTextFormat? _titleFormat;
-    private float _scale = 1f;
-    private float _titleBarH;
+    // 与托盘共用的单一绘制引擎（RenderDevicePool + ID2D1DeviceContext + DComp 合成交换链）
+    private readonly GlassSurface _surface;
+    private IDWriteTextFormat? _iconFormat;
+    private readonly float _scale = 1f;
+    private readonly float _topBandH;
     private int _width, _height;
-    private bool _light = true;
+    private readonly bool _light;
     private bool _closeHover;
     private bool _closePressed;
+    // 面板 rimlight 光向随光标倾斜；-1 表示已离开窗口，回退固定光向。
+    private int _pointerX = -1, _pointerY = -1;
+    private bool _trackingLeave;
 
     /// <summary>打开（或置前）媒体源选择弹窗。sources 为 (appId, 显示标签)，current 为当前选中 appId。</summary>
     public static MediaSourceDialog? Open(IReadOnlyList<(string AppId, string Label)> sources,
@@ -98,12 +98,12 @@ internal sealed class MediaSourceDialog : IDisposable
         float scale = _scale;
         _light = MetricsResolver.ReadAppsUseLightTheme();
 
-        int clientW = (int)Math.Round(360 * scale);
-        int clientH = (int)Math.Round(250 * scale);
-        // 自绘一体化标题栏：去掉系统 WS_CAPTION，客户区额外增加标题栏高度
-        _titleBarH = GlassTitleBar.Height(scale);
-        clientH += (int)Math.Round(_titleBarH);
+        // 8 区外延模型：3×2 格功能区 + 四边 2/5 格外延 = 426×412 @96dpi，无标题栏。
+        int clientW = ExtWindowLayout.FrameWidth(3, scale);
+        int clientH = ExtWindowLayout.FrameHeight(2, scale);
+        _topBandH = ExtWindowLayout.ExtY * scale;
         const uint style = Win32.WS_POPUP | Win32.WS_THICKFRAME | Win32.WS_CLIPCHILDREN;
+        const uint exStyle = Win32.WS_EX_NOREDIRECTIONBITMAP;
         var rc = new Win32.RECT { Left = 0, Top = 0, Right = clientW, Bottom = clientH };
         Win32.AdjustWindowRectExForDpi(ref rc, style, false, 0, dpi);
         int winW = rc.Right - rc.Left;
@@ -111,7 +111,7 @@ internal sealed class MediaSourceDialog : IDisposable
         int x = (Win32.GetSystemMetrics(0) - winW) / 2;
         int y = (Win32.GetSystemMetrics(1) - winH) / 2;
 
-        _hwnd = Win32.CreateWindowExW(0, ClassName, "选择媒体源", style, x, y, winW, winH,
+        _hwnd = Win32.CreateWindowExW(exStyle, ClassName, "选择媒体源", style, x, y, winW, winH,
             IntPtr.Zero, IntPtr.Zero, Win32.GetModuleHandleW(null), IntPtr.Zero);
         if (_hwnd == IntPtr.Zero)
             throw new InvalidOperationException("CreateWindowExW(media-source) failed, err=" + Marshal.GetLastWin32Error());
@@ -121,61 +121,58 @@ internal sealed class MediaSourceDialog : IDisposable
         _width = Math.Max(1, cr.Right - cr.Left);
         _height = Math.Max(1, cr.Bottom - cr.Top);
 
-        // 自绘标题栏渲染器
-        try
-        {
-            _d2dFactory = D2D1.D2D1CreateFactory<ID2D1Factory1>(Vortice.Direct2D1.FactoryType.SingleThreaded);
-            _dwrite = DWrite.DWriteCreateFactory<IDWriteFactory>();
-            var props = new RenderTargetProperties(RenderTargetType.Default,
-                new Vortice.DCommon.PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied), 96f, 96f,
-                RenderTargetUsage.None, D2DFeatureLevel.Default);
-            _rt = _d2dFactory.CreateHwndRenderTarget(props, new HwndRenderTargetProperties
-            {
-                Hwnd = _hwnd,
-                PixelSize = new SizeI(_width, _height),
-                PresentOptions = PresentOptions.None,
-            });
-            _titleFormat = _dwrite.CreateTextFormat("Segoe UI", FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13f * scale);
-            _titleFormat.WordWrapping = WordWrapping.NoWrap;
-            _titleFormat.TextAlignment = TextAlignment.Leading;
-            _titleFormat.ParagraphAlignment = ParagraphAlignment.Center;
-        }
-        catch { _rt = null; }
+        // 与托盘 / 组件管理 / 创建托盘共用同一 GlassSurface 绘制引擎
+        _surface = new GlassSurface(_hwnd, _width, _height);
+        // 与托盘 _titleGlyphFormat / _btnGlyphFormat 同字号（FontSizeTitle）：外延区图标大小一致。
+        _iconFormat = _surface.Pool.DWriteFactory.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal,
+            FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeTitle * scale);
+        _iconFormat.WordWrapping = WordWrapping.NoWrap;
+        _iconFormat.TextAlignment = TextAlignment.Center;
+        _iconFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
         try
         {
             int darkAttr = _light ? 0 : 1;
             Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkAttr, sizeof(int));
-            int round = Win32.DWMWCP_ROUND;
+            // 【关键】关闭 DWM 系统圆角与框架延伸，窗口形状完全由自绘面板圆角路径决定，
+            // 否则系统圆角半径与 CornerPanel 不一致，圆角处会留下月牙形空隙与系统灰弧。
+            int round = Win32.DWMWCP_DONOTROUND;
             Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref round, sizeof(int));
-            var margins = new Win32.MARGINS(0, 0, 1, 0);
-            Win32.DwmExtendFrameIntoClientArea(_hwnd, ref margins);
         }
         catch { }
 
         _font = Win32.CreateFontW(-(int)Math.Round(14 * scale), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
         bool dark = !_light;
 
+        // 功能区 = (45,59,336,294)；内容边距 14，全部原生控件落在功能区内部。
+        var fn = ExtWindowLayout.FunctionRect(clientW, clientH, scale);
+        int fnX = (int)Math.Round(fn.X), fnY = (int)Math.Round(fn.Y);
+        int fnRight = (int)Math.Round(fn.Right), fnBottom = (int)Math.Round(fn.Bottom);
         int pad = (int)Math.Round(14 * scale);
+        int listX = fnX + pad;
+        int listW = (int)Math.Round(fn.Width - pad * 2);
+        int hintY = fnY + (int)Math.Round(12 * scale);
+        int hintH = (int)Math.Round(18 * scale);
+        int listY = hintY + hintH + (int)Math.Round(8 * scale);
+        int listH = (int)Math.Round(200 * scale);
         int btnW = (int)Math.Round(88 * scale);
         int btnH = (int)Math.Round(30 * scale);
         int gap = (int)Math.Round(8 * scale);
-        int titlePad = (int)Math.Round(_titleBarH);
-        int listTop = titlePad + pad + (int)Math.Round(24 * scale);
-        int listH = clientH - listTop - btnH - pad * 2;
-        int listW = clientW - pad * 2;
+        int btnY = fnBottom - (int)Math.Round(44 * scale);
+        int okX = fnRight - pad - btnW * 2 - gap;
+        int cancelX = fnRight - pad - btnW;
 
         string hintText = sources.Count == 0
             ? "未检测到媒体源，请先在音乐软件或浏览器中播放媒体："
             : "选择要在媒体控制插件中显示的媒体源：";
         var hint = Win32.CreateWindowExW(0, "STATIC", hintText,
-            Win32.WS_CHILD | Win32.WS_VISIBLE, pad, titlePad + pad, listW, (int)Math.Round(20 * scale),
+            Win32.WS_CHILD | Win32.WS_VISIBLE, listX, hintY, listW, hintH,
             _hwnd, IntPtr.Zero, Win32.GetModuleHandleW(null), IntPtr.Zero);
         if (hint != IntPtr.Zero) Win32.SendMessageW(hint, Win32.WM_SETFONT, _font, new IntPtr(1));
 
         _list = Win32.CreateWindowExW(0, "LISTBOX", "",
             Win32.WS_CHILD | Win32.WS_VISIBLE | Win32.WS_TABSTOP | WS_BORDER | WS_VSCROLL | LBS_NOTIFY | LBS_HASSTRINGS,
-            pad, listTop, listW, Math.Max(40, listH),
+            listX, listY, listW, Math.Max(40, listH),
             _hwnd, new IntPtr(IdList), Win32.GetModuleHandleW(null), IntPtr.Zero);
         if (_list != IntPtr.Zero)
         {
@@ -193,14 +190,12 @@ internal sealed class MediaSourceDialog : IDisposable
                 "（当前没有检测到媒体源，点击“确定”重新检测）");
         }
 
-        int btnY = clientH - pad - btnH;
-        int okX = clientW - pad - btnW * 2 - gap;
         var ok = Win32.CreateWindowExW(0, "BUTTON", "确定",
             Win32.WS_CHILD | Win32.WS_VISIBLE | Win32.WS_TABSTOP | BS_DEFPUSHBUTTON,
             okX, btnY, btnW, btnH, _hwnd, new IntPtr(IdOk), Win32.GetModuleHandleW(null), IntPtr.Zero);
         var cancel = Win32.CreateWindowExW(0, "BUTTON", "取消",
             Win32.WS_CHILD | Win32.WS_VISIBLE | Win32.WS_TABSTOP,
-            clientW - pad - btnW, btnY, btnW, btnH, _hwnd, new IntPtr(IdCancel), Win32.GetModuleHandleW(null), IntPtr.Zero);
+            cancelX, btnY, btnW, btnH, _hwnd, new IntPtr(IdCancel), Win32.GetModuleHandleW(null), IntPtr.Zero);
         if (ok != IntPtr.Zero) Win32.SendMessageW(ok, Win32.WM_SETFONT, _font, new IntPtr(1));
         if (cancel != IntPtr.Zero) Win32.SendMessageW(cancel, Win32.WM_SETFONT, _font, new IntPtr(1));
 
@@ -209,6 +204,10 @@ internal sealed class MediaSourceDialog : IDisposable
         Win32.SetForegroundWindow(_hwnd);
         if (_list != IntPtr.Zero) Win32.SetFocus(_list);
     }
+
+    /// <summary>区 3 右上关闭按钮：与托盘同源的 8 区外延几何。</summary>
+    private System.Drawing.RectangleF CloseRect =>
+        ExtWindowLayout.Chrome(_width, _height, _scale, 0f).Close;
 
     private static void EnsureClass()
     {
@@ -250,9 +249,9 @@ internal sealed class MediaSourceDialog : IDisposable
                 Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
             };
             Win32.ScreenToClient(_hwnd, ref pt);
-            var titleRect = new System.Drawing.RectangleF(0, 0, _width, _titleBarH);
-            if (GlassTitleBar.CloseButtonRect(titleRect, _scale).Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
-            if (titleRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCAPTION);
+            // 无标题栏：顶部外延带兼作拖动区，区 3 关闭按钮交给客户区处理
+            if (CloseRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
+            if (pt.Y >= 0 && pt.Y < _topBandH) return new IntPtr(Win32.HTCAPTION);
             return new IntPtr(Win32.HTCLIENT);
         }
         if (msg == Win32.WM_NCACTIVATE) return new IntPtr(1);
@@ -269,7 +268,7 @@ internal sealed class MediaSourceDialog : IDisposable
         {
             _width = Math.Max(1, (int)(lParam.ToInt64() & 0xFFFF));
             _height = Math.Max(1, (int)((lParam.ToInt64() >> 16) & 0xFFFF));
-            try { _rt?.Resize(new SizeI(_width, _height)); } catch { }
+            try { _surface.Resize(_width, _height); } catch { }
             return IntPtr.Zero;
         }
         if (msg == Win32.WM_MOUSEMOVE)
@@ -279,9 +278,28 @@ internal sealed class MediaSourceDialog : IDisposable
                 X = (short)(lParam.ToInt64() & 0xFFFF),
                 Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
             };
-            var titleRect = new System.Drawing.RectangleF(0, 0, _width, _titleBarH);
-            bool hover = GlassTitleBar.CloseButtonRect(titleRect, _scale).Contains(pt.X, pt.Y);
+            // 面板与按钮的 rimlight 光向随光标倾斜，光标每次移动都需重绘。
+            if (_pointerX != pt.X || _pointerY != pt.Y)
+            {
+                _pointerX = pt.X;
+                _pointerY = pt.Y;
+                Invalidate();
+            }
+            EnsureMouseLeaveTracking();
+            bool hover = CloseRect.Contains(pt.X, pt.Y);
             if (hover != _closeHover) { _closeHover = hover; Invalidate(); }
+            return IntPtr.Zero;
+        }
+        if (msg == Win32.WM_MOUSELEAVE)
+        {
+            _trackingLeave = false;
+            if (_pointerX != -1 || _pointerY != -1)
+            {
+                _pointerX = -1;
+                _pointerY = -1;
+                Invalidate();
+            }
+            if (_closeHover) { _closeHover = false; Invalidate(); }
             return IntPtr.Zero;
         }
         if (msg == Win32.WM_LBUTTONDOWN)
@@ -291,8 +309,7 @@ internal sealed class MediaSourceDialog : IDisposable
                 X = (short)(lParam.ToInt64() & 0xFFFF),
                 Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
             };
-            var titleRect = new System.Drawing.RectangleF(0, 0, _width, _titleBarH);
-            if (GlassTitleBar.CloseButtonRect(titleRect, _scale).Contains(pt.X, pt.Y))
+            if (CloseRect.Contains(pt.X, pt.Y))
             {
                 _closePressed = true;
                 Win32.SetCapture(_hwnd);
@@ -313,8 +330,7 @@ internal sealed class MediaSourceDialog : IDisposable
                     Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
                 };
                 Invalidate();
-                if (GlassTitleBar.CloseButtonRect(new System.Drawing.RectangleF(0, 0, _width, _titleBarH), _scale).Contains(pt.X, pt.Y))
-                    Close();
+                if (CloseRect.Contains(pt.X, pt.Y)) Close();
                 return IntPtr.Zero;
             }
             return Win32.DefWindowProcW(_hwnd, msg, wParam, lParam);
@@ -345,39 +361,57 @@ internal sealed class MediaSourceDialog : IDisposable
         if (_hwnd != IntPtr.Zero) Win32.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
+    private void EnsureMouseLeaveTracking()
+    {
+        if (_trackingLeave) return;
+        var tme = new Win32.TRACKMOUSEEVENT
+        {
+            cbSize = (uint)Marshal.SizeOf<Win32.TRACKMOUSEEVENT>(),
+            dwFlags = Win32.TME_LEAVE,
+            hwndTrack = _hwnd,
+            dwHoverTime = 0,
+        };
+        Win32.TrackMouseEvent(ref tme);
+        _trackingLeave = true;
+    }
+
     private void Draw()
     {
-        var rt = _rt;
-        if (rt == null) return;
         float s = Math.Max(0.5f, _scale);
-        rt.BeginDraw();
-        rt.Clear(new Color4(0, 0, 0, 0));
-        // Liquid Glass 背景（覆盖含标题栏的完整客户区）
-        LiquidGlass.DrawGlassPanel(rt, new System.Drawing.RectangleF(0.5f * s, 0.5f * s,
-            Math.Max(1f, _width - 1f * s), Math.Max(1f, _height - 1f * s)), 12f * s, s,
-            _light, 0x00, 0x67, 0xC0);
-        // 一体化标题：不画独立玻璃条，标题文字直接浮在统一玻璃面板上
-        var titleRect = new System.Drawing.RectangleF(0, 0, _width, _titleBarH);
-        if (_titleFormat != null)
-        {
-            using var titleBrush = rt.CreateSolidColorBrush(_light ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA));
-            var textRect = new System.Drawing.RectangleF(titleRect.X + 16f * s, titleRect.Y,
-                Math.Max(1f, titleRect.Width - 16f * s - GlassTitleBar.CloseButtonSize * s), titleRect.Height);
-            rt.DrawText("选择媒体源", _titleFormat, new Rect(textRect.X, textRect.Y, textRect.Width, textRect.Height), titleBrush);
-        }
-        // 关闭按钮
-        var closeRect = GlassTitleBar.CloseButtonRect(titleRect, s);
+        var rt = _surface.Dc;
+        byte ar = 0x00, ag = 0x67, ab = 0xC0;
+        _surface.BeginFrame();
+
+        // 与托盘完全同源的 Liquid Glass 面板（覆盖完整窗口含四边外延带）：纯色 90% 基底
+        // + 同心路径的灰色 1px 细边框，不再叠加任何渐变 rim / 镜面高光。
+        var panel = new System.Drawing.RectangleF(0.5f * s, 0.5f * s,
+            Math.Max(1f, _width - 1f * s), Math.Max(1f, _height - 1f * s));
+        LiquidGlass.DrawPanel(rt, _surface.Noise, panel, Fluent2.CornerPanel * s, s, _light, ar, ag, ab);
+
+        // 区 6 标题胶囊整体移除：胶囊衬底、图标与文字都不再绘制，标题位留空。
+        // Chrome 仍用于取区 3 关闭按钮矩形；titleTextWidth 传 0 不再影响任何绘制。
+        var chrome = ExtWindowLayout.Chrome(_width, _height, s, 0f);
+
+        // 区 3：右上关闭（32×scale），与托盘同源：pressed 用 SubtlePressed 填充，
+        // hover 用 DrawGlassEdge（白光层 + 光向随光标倾斜的 rimlight 亮线）。
+        var closeRect = chrome.Close;
+        float closeR = Fluent2.CornerLarge * s;
         if (_closePressed)
         {
-            using var pressBrush = rt.CreateSolidColorBrush(_light ? C(0, 0, 0, 34) : C(255, 255, 255, 40));
-            rt.FillRoundedRectangle(new RoundedRectangle(closeRect, 8f * s, 8f * s), pressBrush);
+            using var pressBrush = rt.CreateSolidColorBrush(Fluent2.SubtlePressed(_light));
+            rt.FillRoundedRectangle(new RoundedRectangle(closeRect, closeR, closeR), pressBrush);
         }
         else if (_closeHover)
         {
-            using var hoverBrush = rt.CreateSolidColorBrush(_light ? C(0, 0, 0, 20) : C(255, 255, 255, 26));
-            rt.FillRoundedRectangle(new RoundedRectangle(closeRect, 8f * s, 8f * s), hoverBrush);
+            HoverHighlight.DrawGlassEdge(rt, closeRect, closeR, _light, ar, ag, ab, s, 0.8f,
+                _pointerX, _pointerY);
         }
-        rt.EndDraw();
+        // 与托盘一致：字形铺满整个 32×scale 按钮盒、居中。
+        using var glyphBrush2 = rt.CreateSolidColorBrush(Fluent2.IconDefault(_light));
+        rt.DrawText("\uE711", _iconFormat!,
+            new Rect(closeRect.X, closeRect.Y, closeRect.Width, closeRect.Height), glyphBrush2);
+
+        _surface.EndFrame();
     }
 
     private static Color4 C(byte r, byte g, byte b, byte a = 255) => new(r / 255f, g / 255f, b / 255f, a / 255f);
@@ -413,11 +447,8 @@ internal sealed class MediaSourceDialog : IDisposable
         _disposed = true;
         if (_hwnd != IntPtr.Zero) Win32.DestroyWindow(_hwnd);
         if (_font != IntPtr.Zero) Win32.DeleteObject(_font);
-        _titleFormat?.Dispose(); _titleFormat = null;
-        try { _rt?.Dispose(); } catch { }
-        _rt = null;
-        try { _dwrite?.Dispose(); } catch { }
-        try { _d2dFactory?.Dispose(); } catch { }
+        _iconFormat?.Dispose(); _iconFormat = null;
+        try { _surface.Dispose(); } catch { }
         if (ReferenceEquals(_current, this)) _current = null;
     }
 }

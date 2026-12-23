@@ -36,9 +36,9 @@ internal sealed class WidgetInstanceConfig
 /// </summary>
 internal sealed class ScriptWidgetComponent : IWidgetComponent
 {
-    private const int StoreKeyLimit = 64;
-    private const int StoreValueLimitBytes = 8 * 1024;
-    private const int StoreTotalLimitBytes = 32 * 1024;
+
+
+
     private const int ScopeEntryLimit = 2000;
 
     private readonly WidgetDescriptor _descriptor;
@@ -57,7 +57,7 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
     private bool _disposed;
     private long _memoryBytes;
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
-    private Dictionary<string, string> _storeData = new(StringComparer.Ordinal);
+    private readonly InstanceStore _store;
 
     public string IsolationTier => "quickjs-vm";
     public string Version => _version;
@@ -92,6 +92,7 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         {
             _storePath = ConfigPaths.WidgetConfigFile(descriptor.Id, instance.InstanceId);
         }
+        _store = new InstanceStore(_storePath, log);
     }
 
     /// <summary>模板组件（诊断 / 组件管理使用；无实例作用域，不落盘）。</summary>
@@ -109,26 +110,19 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
     {
         try
         {
-            var granted = m.Capabilities & hostContext.GrantedCapabilities;
+            // 能力授予统一走 WidgetCapabilityPolicy（脚本与声明式同一份白名单，Network/Canvas 不授予）
+            var allowed = WidgetCapabilityPolicy.Grant(m.Capabilities, hostContext.GrantedCapabilities);
             var descriptor = new WidgetDescriptor
             {
                 Id = m.Id,
                 DisplayName = string.IsNullOrWhiteSpace(m.Name) ? m.Id : m.Name,
                 Kind = string.IsNullOrWhiteSpace(m.Kind) ? "generic" : m.Kind,
                 AbiVersion = WidgetAbi.Version,
-                Capabilities = granted,
+                Capabilities = allowed,
                 Columns = m.Columns,
                 Rows = m.Rows,
                 IntervalMs = m.IntervalMs,
             }.Normalize();
-            // 基础能力默认授予（仍须 manifest 显式声明）；File/Shell/FileOps 为敏感能力，仅当 manifest 显式声明才授予；
-            // Network 仍不授予。
-            var allowed = granted & (WidgetCapability.Render | WidgetCapability.Interact
-                | WidgetCapability.Timer | WidgetCapability.DesktopMetrics | WidgetCapability.Theme
-                | WidgetCapability.LocalStorage | WidgetCapability.System | WidgetCapability.Performance
-                | WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps
-                | WidgetCapability.Media);
-            descriptor.Capabilities = allowed;
 
             var cmp = new ScriptWidgetComponent(descriptor, script, m.Version,
                 hostContext.Theme, hostContext.DpiScale, 16 * 1024 * 1024, 30, instance, log);
@@ -155,113 +149,19 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         if (_loaded || _disposed) return;
         var client = ScriptHostClient.Shared;
         if (client == null) throw new InvalidOperationException("script host not initialized");
-        LoadStoreLocked();
         if (!client.Load(_runtimeId, _script, BuildContext(), BuildEnv(), _memoryLimit, _budgetMs))
             throw new InvalidOperationException("script host load failed");
         _loaded = true;
     }
 
-    // ---------------- 实例存储（每实例一份 JSON，保存于 widgets\config\<widgetId>\<instanceId>.json） ----------------
-
-    private void LoadStoreLocked()
-    {
-        _storeData = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (_storePath == null) return;
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_storePath)!);
-            if (!File.Exists(_storePath))
-            {
-                ConfigStore.WriteAtomic(_storePath, "{\"schemaVersion\":1}");
-                return;
-            }
-            var json = File.ReadAllText(_storePath);
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
-            foreach (var prop in doc.RootElement.EnumerateObject())
-            {
-                if (prop.Name == "schemaVersion") continue;
-                _storeData[prop.Name] = prop.Value.GetRawText();
-            }
-        }
-        catch (Exception ex)
-        {
-            Audit("store-load-fail", $"path={_storePath} error={ex.Message}");
-        }
-    }
-
-    private string BuildStoreDataJson()
-    {
-        var sb = new StringBuilder(128);
-        sb.Append('{');
-        bool first = true;
-        foreach (var kv in _storeData)
-        {
-            if (!first) sb.Append(',');
-            first = false;
-            AppendJsonString(sb, kv.Key);
-            sb.Append(':').Append(kv.Value);
-        }
-        sb.Append('}');
-        return sb.ToString();
-    }
-
-    private static string BuildStoreFile(Dictionary<string, string> data)
-    {
-        var sb = new StringBuilder(128);
-        sb.Append("{\"schemaVersion\":1");
-        foreach (var kv in data)
-        {
-            sb.Append(',');
-            AppendJsonString(sb, kv.Key);
-            sb.Append(':').Append(kv.Value);
-        }
-        sb.Append('}');
-        return sb.ToString();
-    }
-
+    // 实例存储已收口到 InstanceStore（与声明式组件、宿主写回共用同一实现与限额）。
     private void ApplyStorePatch(string patchJson)
     {
         if ((_descriptor.Capabilities & WidgetCapability.LocalStorage) == 0) return;
-        try
+        lock (_gate)
         {
-            using var doc = JsonDocument.Parse(patchJson);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
-            var candidate = new Dictionary<string, string>(_storeData, StringComparer.Ordinal);
-            foreach (var prop in doc.RootElement.EnumerateObject())
-            {
-                if (prop.Name == "schemaVersion" || prop.Name.Length == 0) continue;
-                if (prop.Value.ValueKind == JsonValueKind.Null) candidate.Remove(prop.Name);
-                else candidate[prop.Name] = prop.Value.GetRawText();
-            }
-            if (candidate.Count > StoreKeyLimit)
-            {
-                Audit("store-reject", $"reason=key-limit count={candidate.Count}");
-                return;
-            }
-            foreach (var kv in candidate)
-            {
-                if (Encoding.UTF8.GetByteCount(kv.Value) > StoreValueLimitBytes)
-                {
-                    Audit("store-reject", $"reason=value-limit key={kv.Key}");
-                    return;
-                }
-            }
-            string fileText = BuildStoreFile(candidate);
-            if (Encoding.UTF8.GetByteCount(fileText) > StoreTotalLimitBytes)
-            {
-                Audit("store-reject", $"reason=total-limit bytes={Encoding.UTF8.GetByteCount(fileText)}");
-                return;
-            }
-            if (_storePath != null)
-            {
-                ConfigStore.WriteAtomic(_storePath, fileText);
-            }
-            _storeData = candidate;
-        }
-        catch (Exception ex)
-        {
-            Audit("store-write-fail", $"error={ex.Message}");
+            if (!_store.TryPatch(patchJson, out string reason))
+                Audit("store-reject", $"reason={reason}");
         }
     }
 
@@ -272,7 +172,7 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         // 手工构造 JSON（AOT 友好，避免 object/匿名类型的源生成限制）
         var sb = new StringBuilder(512);
         sb.Append("{\"dp\":{\"grant\":");
-        AppendJsonString(sb, _descriptor.Capabilities.ToString());
+        JsonText.AppendString(sb, _descriptor.Capabilities.ToString());
 
         // 能力开关：脚本桥接据此决定是否安装 dp.store / dp.fs / dp.shell / dp.perf
         var caps = _descriptor.Capabilities;
@@ -289,26 +189,26 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         for (int i = 0; i < WidgetLayoutSpec.DeclarableSlots.Length; i++)
         {
             if (i > 0) sb.Append(',');
-            AppendJsonString(sb, WidgetLayoutSpec.DeclarableSlots[i]);
+            JsonText.AppendString(sb, WidgetLayoutSpec.DeclarableSlots[i]);
         }
         sb.Append("],\"icons\":[");
         for (int i = 0; i < WidgetLayoutSpec.AllowedIcons.Length; i++)
         {
             if (i > 0) sb.Append(',');
-            AppendJsonString(sb, WidgetLayoutSpec.AllowedIcons[i]);
+            JsonText.AppendString(sb, WidgetLayoutSpec.AllowedIcons[i]);
         }
         sb.Append("]}");
 
         if ((caps & WidgetCapability.Theme) != 0)
         {
             sb.Append(",\"theme\":{\"current\":");
-            AppendJsonString(sb, _theme);
+            JsonText.AppendString(sb, _theme);
             sb.Append(",\"dpiScale\":").Append(_dpiScale.ToString("0.###", CultureInfo.InvariantCulture)).Append('}');
         }
 
         if ((caps & WidgetCapability.LocalStorage) != 0)
         {
-            sb.Append(",\"storeData\":").Append(BuildStoreDataJson());
+            sb.Append(",\"storeData\":").Append(_store.ToJsonObjectText());
         }
 
         if ((caps & WidgetCapability.File) != 0)
@@ -345,7 +245,7 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
               .Append(",\"managedMemMb\":").Append(Math.Round(GC.GetTotalMemory(false) / 1024.0 / 1024.0, 1).ToString("0.#", CultureInfo.InvariantCulture))
               .Append(",\"uptimeSec\":").Append(Environment.TickCount64 / 1000)
               .Append(",\"osVersion\":");
-            AppendJsonString(sb, Environment.OSVersion.VersionString);
+            JsonText.AppendString(sb, Environment.OSVersion.VersionString);
             sb.Append('}');
         }
 
@@ -375,7 +275,7 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
             rootName = "";
         }
         sb.Append("{\"rootName\":");
-        AppendJsonString(sb, rootName);
+        JsonText.AppendString(sb, rootName);
         sb.Append(",\"entries\":[");
         bool truncated = false;
         if (!string.IsNullOrWhiteSpace(root) && Directory.Exists(root))
@@ -388,15 +288,15 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
                 var e = entries[i];
                 if (i > 0) sb.Append(',');
                 sb.Append("{\"ref\":");
-                AppendJsonString(sb, e.Name);
+                JsonText.AppendString(sb, e.Name);
                 sb.Append(",\"name\":");
-                AppendJsonString(sb, e.Name);
+                JsonText.AppendString(sb, e.Name);
                 sb.Append(",\"isDir\":").Append(e.IsDirectory ? "true" : "false");
                 // 隐藏属性（FileAttributes.Hidden）：供文件夹插件设置页“显示/隐藏隐藏文件”过滤
                 sb.Append(",\"hidden\":").Append((e.Attributes & (uint)FileAttributes.Hidden) != 0 ? "true" : "false");
                 sb.Append(",\"size\":").Append(e.Length);
                 sb.Append(",\"modifiedUtc\":");
-                AppendJsonString(sb, e.LastWriteUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
+                JsonText.AppendString(sb, e.LastWriteUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture));
                 sb.Append('}');
             }
         }
@@ -409,13 +309,13 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
         var inst = _instance;
         var sb = new StringBuilder(192);
         sb.Append("{\"id\":");
-        AppendJsonString(sb, inst?.InstanceId ?? "");
+        JsonText.AppendString(sb, inst?.InstanceId ?? "");
         sb.Append(",\"widgetId\":");
-        AppendJsonString(sb, _descriptor.Id);
+        JsonText.AppendString(sb, _descriptor.Id);
         sb.Append(",\"config\":{\"folderPath\":");
-        AppendJsonString(sb, inst?.FolderPath ?? "");
+        JsonText.AppendString(sb, inst?.FolderPath ?? "");
         sb.Append(",\"displayName\":");
-        AppendJsonString(sb, inst?.DisplayName ?? "");
+        JsonText.AppendString(sb, inst?.DisplayName ?? "");
         sb.Append(",\"columns\":").Append(inst?.Columns ?? _descriptor.Columns);
         sb.Append(",\"rows\":").Append(inst?.Rows ?? _descriptor.Rows);
         sb.Append("},\"locale\":\"zh-CN\"}");
