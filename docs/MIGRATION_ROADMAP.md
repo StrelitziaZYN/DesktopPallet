@@ -5,11 +5,18 @@
 
 ---
 
-## 0. 一句话原则
+## 0. 一句话原则（第一性原理：按“输出产物”归类，不按“界面”归类）
+
+产品里所有东西最终只产生三种输出：**画面**（条目/控件 → 矩形 → 绘制/命中）、**宿主动作**（找组件 → 改配置 → 重载）、**数据**（实例存储 / 探测快照 / 文件）。精简的检验标准是：一类输出只有一处实现；不是就合并。
 
 1. **先合并宿主、再换壳**：不先合并重复实现就迁 WinUI 3，会把重复放大一倍。
 2. **迁移是“换加载机制”，不是“重写插件”**：manifest / ABI v4 / `WidgetFrame` / `WidgetSpecLinter` / 声明式引擎 / D2D 托盘渲染与 WinUI 3 无关，**现有 `dp.folder-tray` 1.1.0 与 `dp.media-control` 2.0.0 迁移后无需改一行代码**。
 3. **不拆安全层**：能力位 + 作用域校验挡不住恶意插件（`widgets/` 目录即授权），但它是“防误用 + 进程隔离”的兜底。真正的功能天花板是宿主暴露的**原语/数据/缓存 API**；剪枝应删“脚本引擎”而不是“安全层”。
+4. **窗口统一看“行为输出”，不统一看“实现类”**：对话框与托盘不是两套产品——同一个外延几何、同一套关闭/标题/拖拽/命中、同一种条目绘制；差别只在内容区（托盘=插件帧网格，对话框=表单/列表）。因此应有一个 `ShellWindow` 基类 + 一个 `DisplayList` 内容层，而不是三套渲染器 + 两套窗口壳。
+5. **动作接口只有一个 `HostActions`**：CLI、托盘、组件管理、媒体源弹窗都在重复“找组件实例 → 替它做某事”；应全部落到 `HostActions`，导入器的 `Inspect/Import/Uninstall` 也长在它上面。
+6. **插件的 UI 与宿主的 UI 是同一种语言**：`settings.fields` 既然能渲染成表单，就能渲染对话框内容——三窗口（创建托盘/更改路径/组件管理/媒体源）的内容改成 `DialogSpec` 声明，`DialogWindow` 只做壳 + 编译 spec 为 DisplayList；WinUI 3 则退为“可选换壳”，不再是重写三窗口的理由（见 D7）。
+7. **子进程与文件作用域同源**：`ScriptHostClient` 按“同 exe + 环境变量 + 最小路径集”复制一份文件系统给子进程（而不是只认 `AppContext.BaseDirectory`）——这一步同时解决 MSIX 下 `widgets/` 不在包内、子进程与主程序目录不一致的问题。
+8. **数据三形态统一为“写入校验过的 JSON 文本”**：`InstanceStore` 是唯一存储；`WidgetSpecLinter` 是唯一校验；`JsonText` 是唯一转义；`Catalog`（待建）是唯一数据源清单——不再在窗口/组件里各读一遍 DPI/主题/媒体/性能。
 
 ## 1. 现状基线（已核实）
 
@@ -24,6 +31,34 @@
 | 主要重复 | 实例存储 3 处；能力白名单 2 处；ExtChrome 2 处（将变 3 处）；对话框窗口壳 2 处；性能指标 C#/JS 两份；`AppendJsonString` 4 处 |
 | QuickJS 问题 | `--host` 是同一 exe 再起进程（不能独立裁剪）；`ScriptRuntime.Dispose` 空实现致 JS 堆泄漏；单进程 256 MB Job 上限；`OnInterrupt` 静态 `_currentDeadline`；P/Invoke 靠魔法 tag 常量 |
 | 构建环境 | 离线 NuGet 缓存无 `Microsoft.WindowsAppSDK` / Runtime 包；Windows SDK 10.0.26100 含 `makeappx.exe`；AOT 需手动 MSVC `link.exe @link.rsp` |
+
+### 1.1 结构诊断（第一性原理：按产物归类的重复清单，2026-12-23 复查）
+
+> “画面 / 动作 / 数据”三类输出各自的实现数量。目标：每类只保留一处，其余变成它的参数或视图。
+
+| 输出类 | 现有实现（处数） | 位置 | 归并后的唯一实现 |
+|---|---|---|---|
+| 画面·条目渲染 | **4 处**：托盘帧网格、对话框表单+组件管理列表、媒体源列表、设置面板 | `WidgetRenderer.cs`（914 行）、`DialogRenderer.cs`（623 行，含 `DrawManager`）、`MediaSourceDialog.cs` 自绘、`DeclarativeWidgetComponent.BuildSettingsFrame`（设置页走 `WidgetRenderer` 的 items 绘制） | `DisplayList`（T1.7）统一条目模型 + 绘制/命中；各窗口只提供“内容 spec → 条目列表” |
+| 画面·外延 chrome | **2 处**（将变 3 处）：`DialogRenderer.DrawExtChrome`、`MediaSourceDialog.Draw` 的标题胶囊+关闭按钮 | `DialogRenderer.cs:341–402`、`MediaSourceDialog.cs:409–451` | `ShellWindow`（T1.6）绘制一次；三窗口与托盘共用 |
+| 画面·外延几何 | 硬编码常量 + 每处各自乘 `scale` | `ExtWindowLayout.CellW/CellH/ExtX/ExtY`（112/147/45/59）vs `MetricsResolver` 运行时 112×147；`ExtX*scale` 与 `round(0.4*Cell)` 半像素误差 | `ExtWindowLayout` 改读 `DesktopMetrics`（T1.4），全产品唯一缩放 |
+| 画面·着色/金属色 | `Color4 C()` **4 份** | `Fluent2.cs:55`、`DialogRenderer.cs:130`、`WidgetRenderer.cs:310`、`MediaSourceDialog.cs:417` | `Fluent2.C` 一处（T1.9） |
+| 画面·悬停/白光/rim | 已收口 `GlassLight` 唯一光照原语 | `GlassLight.cs`、`HoverHighlight.cs`、`LiquidGlass.cs` | 保留；删除已无引用的 `GlassTitleBar.cs`（T1.9） |
+| 动作·宿主操作 | `WidgetManagerContext`（8 个 Func）、`ResidentHost.OnWidgetEffect`、`Program.cs` CLI 分支、`DialogWindow.OnDialogSaved` 各自“找组件→处理” | `WidgetManager.cs:40–54`、`ResidentHost.cs:727–772`、`Program.cs:349–353` | `HostActions`（T1.8）一次实现，其余是它的视图 |
+| 动作·事件分发 | 窗口壳/NC 处理/指针跟踪/关闭按钮/命中各写一套：`WidgetWindow`（2518 行）、`DialogWindow`（1391 行）、`MediaSourceDialog`（454 行） | 三文件顶部 ~300 行各自重复（类注册、`Instances`、`StaticWndProc`、`WM_NCCALCSIZE/NCHITTEST/NCACTIVATE/ERASEBKGND`、`EnsureMouseLeaveTracking`） | `ShellWindow`（T1.6）基类 |
+| 数据·实例存储 | **3 处**：`ScriptWidgetComponent`（已迁 `InstanceStore`）、`DeclarativeWidgetComponent`（仍自带 `LoadStore/SaveStore/GetRaw/…` 未迁）、`ResidentHost.ApplyMediaSource`（`JsonObject` 读改写） | `DeclarativeWidgetComponent.cs:119–252`、`ResidentHost.cs:786–796` | `InstanceStore` 唯一（T1.1，**当前未完成，见 §1.2 阻塞**） |
+| 数据·JSON 转义 | **4 份** `AppendJsonString` 私有副本 | `DeclarativeWidgetComponent.cs:1175`、`ScriptWidgetComponent.cs:460`、`MediaProbe.cs:597`、`SystemPerformanceProbe.cs:279` | `JsonText` 一处（T1.3） |
+| 数据·能力白名单 | 2 份（已收口） | `WidgetCapabilityPolicy.cs`（新增）；`ScriptWidgetComponent.Create` 已调用 | 保留 |
+| 数据·主题/度量 | 三窗口各自 `ReadAppsUseLightTheme/ReadAccentColor/GetDpiForSystem` + `ResidentHost.ResolveDesktop` 与 `WidgetWindow.QueryMetrics` 两份解析 | `DialogWindow.cs:110–133`、`MediaSourceDialog.cs:96–104`、`WidgetWindow.cs:2493`、`ResidentHost.cs:914–924` | `ThemeService` + `DesktopMetricsService`（T1.5） |
+| 数据·性能指标 | **2 份**：C# `AppendPerfItems` + JS `buildMetas` | `DeclarativeWidgetComponent.cs:512–605`、`publish/widget-v3/widget.js:94–172` | 单一 `PerfPresenter`（T1.10）；JS 侧改声明式 |
+| 数据·媒体源选择 | `selectedApp` 键名 3 处硬编码；`items.media` 与 `media-control` 解析不一致 | `DeclarativeWidgetComponent.cs:729/1006`、`ResidentHost.cs:795` | `MediaSelection.Resolve` + 设置入口声明化（T3.3） |
+| 数据·窗口数据读取 | 每窗口各自读 DPI/主题/配置/媒体/性能，缺统一缓存 | 同上 | `Catalog`（T1.11，轻量：快照 + 订阅失效） |
+
+### 1.2 当前工作树状态（2026-12-23 16:20 复查，**重要**）
+
+- 另一会话（rebuild-r1）已在工作树做了部分 T1.1–T1.3：新增 `WidgetCapabilityPolicy.cs`、`InstanceStore.cs`、`JsonText.cs`；`ScriptWidgetComponent` 已迁 `InstanceStore`/`WidgetCapabilityPolicy`/`JsonText`；`DialogRenderer`/`WidgetRenderer`/`LiquidGlass`/`HoverHighlight`/`DialogWindow`/`MediaSourceDialog`/`WidgetManager` 有 8 区外延化与光照精简改动（未提交）。
+- **当前工作树编译失败 1 处**：`ScriptWidgetComponent.cs(211,49): CS0103 BuildStoreDataJson 不存在`（`BuildContext` 内 `sb.Append(",\"storeData\":").Append(BuildStoreDataJson())` 仍指向已删除的旧方法 → 应改 `_store.ToJsonObjectText()`）。
+- **未完成**：`DeclarativeWidgetComponent` 仍在用自带 `_store`（T1.1 只做了脚本侧）；`ResidentHost.ApplyMediaSource` 仍走 `JsonObject`；`MediaProbe`/`SystemPerformanceProbe` 仍各有 `AppendJsonString`；`ScriptWidgetComponent` 仍保留一份 `AppendJsonString` 未删；`HostActions`/`DisplayList`/`DialogSpec`/`ShellWindow`/`ThemeService`/`DesktopMetricsService` 均尚未创建。
+- **待清理**：`GlassTitleBar.cs` 已无引用（新方案改外延模型）；`Isolation.cs`（AppContainer 遗留）无调用方（仅 `WidgetPackages.Isolation` 字段默认值引用常量类 `WidgetIsolation`，与 `Isolation.cs` 不是同一类，需确认）。
 
 ## 2. 目标形态与体积预期
 
@@ -62,17 +97,18 @@
 
 ## W1 · 宿主组件合并（纯重构，不改行为）
 
-### T1.1 实例存储合并（最大收益，先做）
-- **新建** `src/DesktopPallet.Core/Widgets/InstanceStore.cs`
+### T1.1 实例存储合并（最大收益，先做；**当前只完成了 1/3，见 §1.2**）
+- **新建** `src/DesktopPallet.Host/Framework/InstanceStore.cs`（已由另一会话新建）
   - `Load(widgetId, instanceId)` / `TryPatch(patchJson, out reason)` / `GetRaw/GetBool/GetStringList/SetRaw` + `Snapshot`
   - 统一表示：值一律 JSON 文本；`schemaVersion` 跳过；64 键 / 8 KB 值 / 32 KB 总量限额（常量从两组件抽出）
   - `ResidentHost.ApplyMediaSource` 的 `JsonObject` 读改写改为调 `InstanceStore.TryPatch`
-- **改** `src/DesktopPallet.Host/Framework/ScriptWidgetComponent.cs`
-  - 删 `LoadStoreLocked/ApplyStorePatch/BuildStoreDataJson/BuildStoreFile/AppendJsonString`（L164–266, L560–579），改调 `InstanceStore`；删 `StoreKeyLimit` 等常量（L39–42）
-- **改** `src/DesktopPallet.Host/Framework/DeclarativeWidgetComponent.cs`
-  - 删 `LoadStore/SaveStore/GetRaw/GetBool/SetRaw/GetStringList/SerializeStringList/SerializeString/TrimJsonString/AppendJsonString`（L119–252, L1175–1194），改调 `InstanceStore`；删 L19–22 常量
-- **改** `src/DesktopPallet.Host/Widgets/ResidentHost.cs` L786–796（`ApplyMediaSource`）
-- **验收**：`--list-widgets` 输出与改前一致；`folder-tray` 的 `showHidden`、`media-control` 的 `selectedApp` 读写正常；`--lint` 通过
+- **改** `src/DesktopPallet.Host/Framework/ScriptWidgetComponent.cs`（已迁大半）
+  - 删 `LoadStoreLocked/ApplyStorePatch/BuildStoreDataJson/BuildStoreFile/AppendJsonString`（L164–266, L460），改调 `InstanceStore`；删 `StoreKeyLimit` 等常量（L39–42）
+  - **立即修复**：`BuildContext` 的 `storeData` 仍调已删除的 `BuildStoreDataJson` → 改 `_store.ToJsonObjectText()`（CS0103）
+- **改** `src/DesktopPallet.Host/Framework/DeclarativeWidgetComponent.cs`（**未完成**）
+  - 删 `LoadStore/SaveStore/GetRaw/GetBool/SetRaw/GetStringList/SerializeStringList/SerializeString/TrimJsonString/AppendJsonString`（L119–252, L1175–1194），字段 `_store` 改 `InstanceStore`；删 L19–22 常量
+- **改** `src/DesktopPallet.Host/Widgets/ResidentHost.cs` L786–796（`ApplyMediaSource`，**未完成**）
+- **验收**：`dotnet build` 0 错误 0 警告；`--list-widgets` 输出与改前一致；`folder-tray` 的 `showHidden`、`media-control` 的 `selectedApp` 读写正常；`--lint` 通过
 - **风险**：`ApplyStorePatch`（Script）是“透传原文”，`GetStringList` 是“解析 JSON 数组”。**先定表示再写**：`SetStringList` 必须写 `SerializeStringList` 产生的 JSON 数组文本；`["*"]` 哨兵由 `IsAllApps` 解释，不属存储层职责。
 
 ### T1.2 能力白名单合并
@@ -84,9 +120,9 @@
 - **验收**：两组件 `caps=` 日志值一致；无新警告
 
 ### T1.3 JSON 工具统一
-- **新建** `src/DesktopPallet.Host/Framework/JsonText.cs`：`AppendString(StringBuilder, string)`（合并 4 份 `AppendJsonString`）
-- **改** `ScriptWidgetComponent.cs`、`DeclarativeWidgetComponent.cs`（随 T1.1 删除）；`BuildContext()`（L270–360）改 `Utf8JsonWriter` 或复用 `JsonText`
-- **验收**：`host.log` 中 `widget create` 字段一致；`--probe-*` 不变
+- **新建** `src/DesktopPallet.Host/Framework/JsonText.cs`（已建）：`AppendString/String/Quote/QuoteList`
+- **改** `ScriptWidgetComponent.cs`（已改用 `JsonText`，但 L460 的私有 `AppendJsonString` 未删）、`DeclarativeWidgetComponent.cs`（随 T1.1 删除 L1175 副本）；`MediaProbe.cs:597`、`SystemPerformanceProbe.cs:279` 的 `AppendJsonString` 改调 `JsonText`；`BuildContext()` 改 `Utf8JsonWriter` 或继续用 `JsonText`
+- **验收**：`grep -rn "AppendJsonString" src/ --include=*.cs` 只剩定义处（或 0）；`host.log` 中 `widget create` 字段一致；`--probe-*` 不变
 
 ### T1.4 外延几何统一：`ExtWindowLayout` 跟随 `_metrics`（原 ExtChrome 合并，已按新方案修订）
 > 原计划新建 `ExtChromeRenderer` 合并三处标题胶囊/关闭按钮绘制。**修订**：绘制合并并入 T1.6 的 `ShellWindow`（三窗口共用一份 chrome 绘制），本任务只做几何来源统一，不再单独建渲染器。
