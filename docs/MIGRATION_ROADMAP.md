@@ -176,8 +176,28 @@
 - **验收**：CLI、托盘右键、组件管理三条路径效果一致；T3.1 导入器回调（`Inspect/Import/Uninstall`）直接挂到 `HostActions` 上
 - **风险**：`OnWidgetEffect`（L727–772）的“选择媒体源”语义与 T3.3 设置入口声明化耦合，需 T3.3 同批改
 
+### T1.9 死代码清理与着色统一（新增，第一性原理“不留第二份”）
+- **删** `src/DesktopPallet.Host/Rendering/GlassTitleBar.cs`（无引用；`DialogWindow`/`MediaSourceDialog` 已改外延模型）
+- **删/改** `src/DesktopPallet.Host/Framework/Isolation.cs`（AppContainer 遗留，无调用方；先 `grep -rn "Isolation" src/` 确认 `WidgetPackages.Isolation` 仅引用 `WidgetIsolation` 常量类，可一并删字段或标 obsolete，保持 manifest 读取兼容——若旧包仍带 `isolation` 字段则保留解析、仅删执行代码）
+- **改** `DialogRenderer.cs:130`、`WidgetRenderer.cs:310`、`MediaSourceDialog.cs:417` 的私有 `Color4 C()` → 调 `Fluent2.C`（删 3 份副本）
+- **改** `WidgetWindow.cs` 中与 `DialogWindow`/`MediaSourceDialog` 同名的 `EnsureMouseLeaveTracking` → T1.6 的 `ShellWindow` 提供基类实现
+- **验收**：`dotnet build` 0 警告；`grep -c "private static Color4 C(" src/ = 1`；无未引用文件
+
+### T1.10 性能指标呈现单一数据源（新增，数据类双份实现）
+- **新建** `src/DesktopPallet.Host/Interop/PerfPresenter.cs`：`BuildItems(perfJson)` 产出 `WidgetFrameItem` 列表（CPU/内存/GPU/各磁盘/网络/音量/电池/运行时间，含 `FmtRate/FmtUptime*` 与 tooltip 文案）
+- **改** `DeclarativeWidgetComponent.AppendPerfItems`（L512–605）→ 调 `PerfPresenter.BuildItems`；删 `FmtRate/FmtUptime/FmtUptimeShort/Fmt`（L1144–1173）副本
+- **改** `publish/widget-v3/widget.js`（D5 决定后）：`buildMetas/defaultOrder/metrics` 改声明式 `items.source=perf`（`ui.primitives`）+ 脚本只保留排序/显隐；或删脚本换成声明式 manifest
+- **验收**：`--list-widgets` 帧条目与改造前一致（对比 `host.json`/探针输出）；C# 侧 `FmtRate` 仅一处
+- **风险**：JS 侧的排序/显隐状态 (`order`/`enabled`) 依赖 `dp.store`，改声明式后由 `settings.fields` 承接（T3.3）
+
+### T1.11 数据目录 `Catalog`（新增，轻量；如时间紧可并入 T1.5）
+- **新建** `src/DesktopPallet.Host/Services/Catalog.cs`：只读快照 + 订阅失效，包含 `Metrics/Theme/PerfSamples/MediaSessions/Config/InstalledWidgets` 六项；底层复用 `DesktopMetricsService`、`ThemeService`、`SystemPerformanceProbe.Shared`、`MediaProbe`、`ConfigStore`、`WidgetRegistry`
+- **改** `WidgetWindow.QueryMetrics`、`DialogWindow`/`MediaSourceDialog` 的主题/度量读取、`WidgetManager.LoadItems/LoadManagerInstances`、`ResidentHost.BuildManagerContext` → 一律从 `Catalog` 取
+- **验收**：各窗口不再直接调用 `MetricsResolver.ReadAppsUseLightTheme/ReadAccentColor/GetDpiForSystem`（`grep` 可验）；切换主题/度量/媒体源后已打开窗口同步
+- **约束**：`Catalog` 不引入新的线程模型；仍由 UI 线程事件驱动（`ThemeService.Changed` 等已有事件转订阅）
+
 ### W1 出口标准
-`dotnet build` 0 警告；exe 10.0–10.6 MB；`--lint`/`--list-widgets`/`--probe-grid` 全通过；现有两插件运行正常；**新增**：三窗口外延与托盘在 100%/125%/150% 下同源（T1.4）；`WidgetWindow` 行数降 ≥30%（T1.6）；DisplayList 下三窗口与托盘无视觉回归（T1.7）。
+`dotnet build` 0 警告；exe 10.0–10.6 MB；`--lint`/`--list-widgets`/`--probe-grid` 全通过；现有两插件运行正常；**新增**：三窗口外延与托盘在 100%/125%/150% 下同源（T1.4）；`WidgetWindow` 行数降 ≥30%（T1.6）；DisplayList 下三窗口与托盘无视觉回归（T1.7）；`AppendJsonString`/`Color4 C()`/`FmtRate` 副本数各 ≤1（T1.9/T1.10）；窗口不直接读 DPI/主题（T1.11）。**严禁**：任何一步破坏插件契约（ABI v4 / `WidgetFrame` / manifest）。
 
 ## W2 · MSIX 化（不改前端）
 
@@ -275,10 +295,10 @@
 ## 4. 任务依赖与里程碑
 
 ```
-T0.1–T0.6 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─► T1.6 ─► T1.7 ─► T1.8
-                                          (度量同源) (服务)  (ShellWindow) (DisplayList) (HostActions)
-                                              │
-                     ┌────────────────────────┘
+T0.1–T0.6 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─► T1.6 ─► T1.7 ─► T1.8 ─► T1.9 ─► T1.10 ─► T1.11
+              (存储)  (能力)  (JSON) (度量同源)(服务) (ShellWindow)(DisplayList)(HostActions)(清理) (Perf)  (Catalog)
+                                                │
+                     ┌──────────────────────────┘
                      ▼
               T2.1–T2.8（MSIX） ──► 里程碑 M1：可安装 MSIX、插件零改动
                      │
@@ -293,7 +313,10 @@ T0.1–T0.6 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─�
                                               T3.5 / T4（视 D1–D6）
 ```
 
+**依赖补充**：T1.9 可在 T1.5 后任意时刻做（独立）；T1.10 依赖 T1.3（`JsonText`）；T1.11 依赖 T1.5（`ThemeService` 事件）；T1.4 依赖 T1.5（度量服务）——所以 W1 的实际串行是 T1.1→T1.2→T1.3→T1.5→T1.4→T1.6→T1.7→T1.8，T1.9/T1.10/T1.11 并行收尾。
+
 - **M0**（W0 末）：决策定稿，规范 v1.2。
+- **M0b**（W1 末，新增）：组件合并完成——存储/能力/JSON/chrome/窗口壳/DisplayList/HostActions/着色/指标/Catalog 全部单份；exe 10.0–10.6 MB；三窗口与托盘同一外壳与度量；`WidgetWindow` 行数降 ≥30%。
 - **M1**（W2 末）：MSIX 可安装、现有插件零改动、10–12 MB；**新增**：三窗口与托盘同一窗口壳与度量（T1.4/T1.6），DisplayList 渲染（T1.7），HostActions 单一路径（T1.8）。
 - **M2**（W3 末）：对话框内容声明化（A）或 WinUI 3 对话框层（B）+ 导入器 + 全局设置 + 脚本稳定，11–15 MB（A 可省 XAML WASDK 增量，具体以实测为准）。
 - **M3**（W4，可选）：去 QuickJS，再减 3–4 MB。
