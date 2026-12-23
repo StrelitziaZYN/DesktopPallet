@@ -82,11 +82,11 @@
 |---|---|---|---|
 | D1 | 是否必须支持 Win10 1809/19041 | T3.2 | WinUI 3 版本与 XAML 对话框风险（XAML Islands 在 Win10 资源管理器深色模式等有已知限制） |
 | D2 | 分发渠道：Store 还是自签 MSIX | T2.4、T2.6 | 签名/证书与更新链路 |
-| D3 | 能否接受用户机预装 Windows App Runtime（框架依赖） | T3.2、T3.5 | **15 MB 与 200 MB 的分水岭** |
-| D4 | 是否保留第三方脚本插件生态 | T4 | 是否删 QuickJS |
+| D3 | 能否接受用户机预装 Windows App Runtime（框架依赖） | T3.2、T3.5 | **已定（2026-12-23 17:03）：选自包含（`WindowsAppSDKSelfContained=true`），MSIX 包体 ~150–250 MB，换取离线/受限环境“装上即跑”，版本自控** |
+| D4 | 是否保留第三方脚本插件生态 | T4 | **已定（17:03）：不保留脚本引擎**——W4 提前并入 W3/W4 主线（删 QuickJS/ScriptHost/`--host`），`dp.folder-tray` 改声明式；`entry` 包在 `--lint` 直接报错 |
 | D5 | `publish/widget-v3/widget.js`（系统资源）是示例还是第一方插件 | T0.3 | 补 manifest / 改声明式 / 删除 |
 | D6 | 全信任模式是否仅限“自写插件目录” | T3.3 | 是否保留能力位门控 |
-| D7 | 三窗口内容是否改为**声明式 spec**（内容声明、`DialogWindow` 调用路径不变） | T1.4、T1.6、T1.7、T3.2、T3.3 | 直接决定三窗口由 `ShellWindow`+DisplayList 渲染还是 XAML 重写（见 T3.2 备选 A） |
+| D7 | 三窗口内容是否改为**声明式 spec**（内容声明、`DialogWindow` 调用路径不变） | T1.4、T1.6、T1.7、T3.2、T3.3 | **已定（17:03）：混合架构**——前端 `DialogSpec`/`DisplayList` 声明式，后端 `ShellWindow` 自绘 + WinUI 3 XAML 容器/Custom XAML 控件做宿主（见 T3.2 C 案） |
 
 ---
 
@@ -236,8 +236,8 @@
 - **改** `src/DesktopPallet.Host/Rendering/DialogRenderer.cs`（`DrawManager`）绘制入口按钮
 - **验收**：导入 `media-control.zip` → 列表出现 → 启用 → 运行；损坏 zip 明确报错且不落位；覆盖同 id 保留实例配置
 
-### T3.2 对话框内容声明化（原 WinUI 3 对话框层；方案随 D7 二选一）
-> **修订**：原方案是 XAML 重写三窗口。W1 的 T1.6/T1.7 已把窗口壳与内容渲染统一到 `ShellWindow` + DisplayList，XAML 方案与它重叠，故拆成两个备选，由 D7 决定。
+### T3.2 对话框内容声明化 + 混合渲染（D7 已定 C 案：spec 前端 + XAML 容器/自绘混合后端）
+> **修订（17:03）**：原方案是 XAML 重写三窗口。W1 的 T1.6/T1.7 已把窗口壳与内容渲染统一到 `ShellWindow` + DisplayList；D7 已定为 **C 案（混合）**：A 的 spec 作前端、B 的 XAML 控件作后端输入层，二者分层共存而非二选一。保留 A/B 描述供对照。
 
 - **备选 A（建议，D7 选“声明式内容”）**：内容改声明式，调用路径不变
   - 新建 `src/DesktopPallet.Host/Widgets/DialogSpec.cs`（或 `Core/Widgets/DialogSpec.cs`）：`DialogSpec { Title, Cells, Fields[], Actions[], List?, Footer? }`，字段复用 `WidgetSettingField`；三窗口各一份 spec：`CreateTray`（4×1）、`ChangePath`（同布局、初值/错误文案）、`WidgetManager`（7×2）、`MediaSource`（3×2，来自 T3.3 的 `mediaSourcePicker`）
@@ -254,7 +254,26 @@
   - **保留** `WidgetWindow`（D2D 托盘）与 `WidgetRenderer` 不动；`DialogRenderer`、`DialogWindow` 切换完成后标记 obsolete 或删除
   - **风险**：XAML 窗口圆角/背景与 `LiquidGlass` 自绘同心路径的兼容性；XAML Islands 与 `WS_EX_NOREDIRECTIONBITMAP` 的组合；与 T1.6/T1.7 的工作量重叠
 - **验收**（A/B 同）：三窗口外观与 Ardot 画板 02/03（文件 `761071212560936`）一致；组件管理能开关/增加托盘/导入；媒体源弹窗能选择并写回 `selectedApp`
-- **注意**：无论 A/B，T1.4（度量同源）与 T1.6（ShellWindow）都必须先做——A 用 DisplayList，B 的 XAML 窗口也读同一份 `DesktopMetrics`
+- **备选 C（已定，17:03）：混合架构——前端声明式 spec、后端 XAML 容器 + 自绘 DisplayList**
+  - **拆两层**：
+    - **前端（数据/声明层，唯一）**：`DialogSpec`（T3.2-A 的 spec）+ `DisplayList`（T1.7 条目模型）→ 渲染无关的“内容树”；宿主数据由 `HostActions`（T1.8）注入
+    - **后端（绘制层，可替换）**：`ShellWindow`（T1.6）保留为“8 区外延 + 玻璃 + 命中”的统一窗口壳；WinUI 3 只提供**容器**（`Window`/`DesktopWindowXamlSource`/自定义 `UserControl` 画布）与**输入控件**（`TextBox`/`ToggleSwitch`/`ListView`/`ContentDialog`），把输入事件与数据源接到同一份 `DisplayList` 上
+  - **职责边界（关键）**：
+    - XAML 负责：窗口生命周期、DPI/焦点/键盘与 IME、文本框/选择器/滚动等原生交互控件、可访问性（AutomationPeer/高对比度）——这些是自绘方案最费力的部分
+    - 自绘/D2D 负责：与外延几何同源的 chrome（标题胶囊/关闭/rimlight/玻璃面板），可直接用现有 `LiquidGlass`/`GlassLight`/`TrayChrome`，保证三窗口与托盘外观逐像素一致
+    - 两层的缝：`DisplayList` 输出“内容矩形 + 条目”；XAML 自定义控件把这些矩形映射为 XAML 元素的 `Canvas.Left/Top`（或 `ItemsRepeater` 虚拟化）；命中/悬停仍可查同一份 `Id` 表
+  - **推荐分工**（不要全 XAML 也不要全自绘）：
+    - 文本输入（创建/更改路径的 `TextBox`）、列表（媒体源/组件/实例 = `ListView`）、开关/按钮 → **XAML 原生控件**（拿 IME、Tab、无障碍）
+    - 面板背景、外延 chrome、图标/进度/文本条目 → **自绘**（沿用 `WidgetRenderer`/`DisplayList` 的 D2D 路径）
+    - 这就是“前端声明式、后端混合”的落点：spec 描述“有哪些控件”，渲染器按控件类型分派到“自绘画”或“XAML 控件”
+  - **改动范围**：
+    - `T3.2-A` 的 `DialogSpec` 仍要做，但**编译器有两套后端**：`SelfDrawnRenderer`（现有 DisplayList）与 `XamlHost`（新建 `Ui/Xaml/`，`CreateTrayDialogView`/`WidgetManagerView`/`MediaSourceDialogView` 只做宿主，不含布局计算）
+    - `T1.6` 的 `ShellWindow` 仍是统一样式/命中来源；XAML 窗口需等效实现区 6 标题胶囊 + 区 3 关闭（可用 `ExtChromeRenderer` 同源绘制或 XAML 重绘）
+    - `T1.7` 的 `DisplayList` 保留（XAML 后端也可把它当“内容树”输入；托盘本体仍只走它）
+  - **验收**（与 A/B 同）：三窗口外观与画板 02/03 一致；组件管理可开关/增加托盘/导入；媒体源弹窗可选择并写回 `selectedApp`；键盘/IME/焦点在三窗口正常；XAML 后端与自绘后端切换渲染同一 spec 时几何一致
+  - **风险**：`WS_EX_NOREDIRECTIONBITMAP` 与 XAML 窗口/`DesktopWindowXamlSource` 的组合需实测（圆角、透明、DComp）；两套后端要防“spec 漂移”（用同一 `DisplayList` 断言几何，A vs C 截图对比）；XAML 追加体积/依赖（自包含下已掏了 150–250 MB，增量相对小）
+  - **与 D3 的关系**：D3 已选自包含，XAML 后端依赖的 Windows App Runtime 随包携带，不再有“用户机没 Runtime”的前置条件；但“框架依赖时 XAML 体积增量”的顾虑也不再有约束意义（体积已由自包含决定，约 150–250 MB）
+- **注意**：无论 A/B/C，T1.4（度量同源）与 T1.6（ShellWindow）都必须先做——A/C 用 DisplayList，B 的 XAML 窗口也读同一份 `DesktopMetrics`；**C 案 = A 的 spec + B 的 XAML 控件，二者不择一而是分层**
 
 ### T3.3 全局控制升级
 - **改** `ScriptWidgetComponent.cs`
@@ -289,12 +308,18 @@
 
 **W3 出口标准**：WinUI 3 对话框层 + 导入器 + 全局设置可用；现有两插件零改动；脚本泄漏修复；exe 11–15 MB（框架依赖）。
 
-## W4 · 可选：精简运行时（D4 决策后）
+## W4 · 精简运行时（**D4 已定：不保留脚本引擎**——从“可选”升为主线的收尾阶段）
+
+> 17:03 决策：D4=不保留脚本引擎、D3=自包含、D7=混合架构。
+> - 删 QuickJS 与脚本宿主可作为 **W3 的最后一个任务（T3.6）** 先落地，不等 W4；W4 只剩“声明式等价迁移”验收。
+> - `dp.folder-tray` 改声明式后需回归：`items.source=fs` 的 `hidden` 过滤读 `settings.fields.showHidden`、设置持久化、`titleCommandId:"openFolder"` 打开文件夹、`target` 拖放/Shell 菜单、空文件夹文案。
+> - 脚本类包在 `--lint` 阶段应报错（“本版本核心不支持脚本入口”），不再静默加载。
+> - `publish/widget-v3/widget.js`（D5）若保留为示例，改声明式后重新打包，或直接删除。
 - **改** `publish/widget-v3/folder-tray/manifest.json` + `widget.js` → 纯声明式（`ui.primitives: items.source=fs` + `settings.fields`），删除脚本
 - **删** `src/DesktopPallet.Core/Widgets/QuickJs.cs`、`ScriptRuntime.cs`
 - **删/改** `Framework/ScriptHostClient.cs`、`ScriptHostRunner.cs`、`ScriptWidgetComponent.cs`（`IWidgetComponent`/`WidgetRegistry` 去掉脚本分支或留空实现）
 - **改** `DesktopPallet.Host.csproj`：删 `DirectPInvoke Include="quickjs"`、`LinkerArg`、`QuickJsLib` 属性
-- **删** `vendor/quickjs-ng/build/*.lib`（保留源码？D4 决定）
+- **删** `vendor/quickjs-ng/build/*.lib`（已定：删除；源码是否保留由仓库策略决定）
 - **验收**：exe 减约 3–4 MB；`--list-widgets` 只列声明式插件；`folder-tray` 功能等价
 
 ## 4. 任务依赖与里程碑
@@ -310,7 +335,7 @@ T0.1–T0.6 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─�
                      ▼
         ┌────────────┴────────────┐
         ▼                         ▼
-  T3.1 导入器（可提前）     T3.2 对话框内容声明化（A 声明式 / B WinUI3，视 D7）
+  T3.1 导入器（可提前）     T3.2 对话框内容声明化 + 混合渲染（C：spec + XAML 容器 + 自绘）
         │                         │
         └──────────► T3.3 全局设置 ─► T3.4 QuickJS 修复 ─► M2
                                                      │
@@ -323,10 +348,10 @@ T0.1–T0.6 ──► T1.1 ─► T1.2 ─► T1.3 ─► T1.4 ─► T1.5 ─�
 - **M0**（W0 末）：决策定稿，规范 v1.2。
 - **M0b**（W1 末，新增）：组件合并完成——存储/能力/JSON/chrome/窗口壳/DisplayList/HostActions/着色/指标/Catalog 全部单份；exe 10.0–10.6 MB；三窗口与托盘同一外壳与度量；`WidgetWindow` 行数降 ≥30%。
 - **M1**（W2 末）：MSIX 可安装、现有插件零改动、10–12 MB；**新增**：三窗口与托盘同一窗口壳与度量（T1.4/T1.6），DisplayList 渲染（T1.7），HostActions 单一路径（T1.8）。
-- **M2**（W3 末）：对话框内容声明化（A）或 WinUI 3 对话框层（B）+ 导入器 + 全局设置 + 脚本稳定，11–15 MB（A 可省 XAML WASDK 增量，具体以实测为准）。
+- **M2**（W3 末）：对话框混合架构（C：DialogSpec + XAML 容器 + 自绘 DisplayList）+ 导入器 + 全局设置 + 删脚本引擎；**自包含 MSIX** 包体 ~150–250 MB（D3 已定）。
 - **M3**（W4，可选）：去 QuickJS，再减 3–4 MB。
 
-**阻塞项提醒**：T3.2 依赖 D3（框架依赖）与 D1；**D7 决定 T3.2 走 A（声明式，推荐，与 W1 成果衔接）还是 B（XAML 重写）**——选 A 则不引入 WASDK，T3.5 可并入 T2；T2.5 依赖 WASDK 引用（若 W3 才引入，则开机启动的 MSIX 改造顺延到 T3.5）；T4 依赖 D4；T0.3 依赖 D5；T0.4 的精确位掩码需在 T1.2 落地后用 `DescribeCaps` 复核。
+**阻塞项提醒（17:03 更新）**：D3=自包含、D4=删脚本引擎、D7=混合架构**均已定**。因此 T2.6/T3.5 直接按自包含 + WASDK 组件子包做；T2.5（StartupTask）所需的 WASDK 引用随 T3.2-C 引入，开机启动改造可与 T3.2 同批；T3.6（删 QuickJS）可与 T3.2 并行先行；D5（widget.js 去留）、D1（Win10 19041 支持）仍待确认，D6（全信任范围）仅影响 T3.3 的门控细节。T0.4 的精确位掩码在 T1.2 后用 `DescribeCaps` 复核。
 
 ## 5. 通用约束（每阶段都适用）
 
