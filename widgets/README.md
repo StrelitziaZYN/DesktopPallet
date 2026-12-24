@@ -1,6 +1,6 @@
 # widgets/ —— 外部组件目录约定
 
-> **规范 v2.0（纯声明式）**：V0.3.0 后组件一律为声明式 `manifest.json`（`ui` 必填、`entry` 必须为空）；QuickJS 脚本引擎、`--host` 子进程与 `entry: "widget.js"` 入口已从代码、构建与仓库中彻底移除，不再加载旧脚本包。现行规则以 [官方插件规范](../docs/plugin-spec-v1.md)（v2.0）、[JSON Schema](../docs/schema/widget-manifest.schema.json) 与 [迁移路线图](../docs/MIGRATION_ROADMAP.md) 为准；v3 脚本架构文档仅作历史参考。
+> **规范 v2.1（纯声明式）**：V0.3.0 后组件一律为声明式 `manifest.json`（`ui` 必填、`entry` 必须为空）；QuickJS 脚本引擎、`--host` 子进程与 `entry: "widget.js"` 入口已从代码、构建与仓库中彻底移除，不再加载旧脚本包。v2.1 只增不改：可选 `dialogs[]`（格 + 元素双层声明）与 `showDialogSpec`，未声明时行为不变。现行规则以 [官方插件规范](../docs/plugin-spec-v1.md)（v2.1）、[JSON Schema](../docs/schema/widget-manifest.schema.json) 与 [迁移路线图](../docs/MIGRATION_ROADMAP.md) 为准；v3 脚本架构文档仅作历史参考。
 
 DesktopPallet 启动时会自动扫描**与本 exe 同目录**的 `widgets/` 文件夹，加载其中所有符合约定的组件。放入即生效，无需安装、无需注册到系统、无需接触源码目录；不做签名/信任校验，`widgets/` 目录即授权。
 

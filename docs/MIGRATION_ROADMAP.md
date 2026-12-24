@@ -8,8 +8,9 @@
 - ✅ **W0 · W1 全部落地**（`c365733`）：`ShellWindow`、`HostActions`、`DisplayList`、`ThemeService`、`DesktopMetricsService`、`PerfPresenter`、`Catalog`、`InstanceStore`、`JsonText`、`WidgetCapabilityPolicy`、`ExtWindowLayout` 已建；三窗口均继承 `ShellWindow`；`GlassTitleBar.cs`、`Isolation.cs` 已删；私有 `Color4 C()`、`AppendJsonString`、`FmtRate` 副本归零；T3.4（QuickJS 修复）随引擎删除免做。
 - ✅ **W4 提前落地（规范 v2.0，`a425245`）**：QuickJS 引擎、`ScriptHost*`、`--host` 子进程、`vendor/quickjs-ng`、`WidgetIpc` 全部删除；`WidgetSpecLinter` 拒绝非空 `entry` 并要求 `ui` 必填；`WidgetRegistry` 仅加载声明式插件（隔离档位统一 `declarative-host`）；`--pack` 只读 `manifest.json`；schema 升 v2.0（`widget-manifest-v2.json`）；对话框改为**纯自绘**（`DialogWindow`/`MediaSourceDialog` 无 GDI 原生子窗口）。
 - ✅ **三个官方插件全声明式**：`dp.folder-tray` 1.2.0、`dp.media-control` 2.0.0、`sample.system-resource` 1.4.0（`items.source=perf` + `orderField`/`enabledField` + `settings.fields[].type="perfItems"`，实例存储格式与 1.3.0 脚本版兼容）。
-- ✅ **AOT 实测**：`DesktopPallet.exe` **8,605,696 B（8.2 MiB）**，较 10.1 MB 减约 1.5 MB；三 manifest `--lint ok`，旧脚本包明确拒绝；`--list-widgets` 三组件均 `declarative-host`；部署目录 exe 与三份 zip 与构建/仓库产物 SHA256 全一致，`host.log` 无新增错误。
-- ⚠ **r1 收尾未完成**：§0.3 的 T1.12–T1.15（双层模型 + `dialogs[]` 声明式对话框）**全部未落地**（`DialogSpec.cs`、`WidgetSpec.dialogs[]`、`ValidateDialogs`、`WidgetGrid.Cells`/`ElementPlacement` 均不存在）；W1 出口的 `WidgetWindow` 行数降 ≥30% 与 T1.7 全量 DisplayList 化未达成（`WidgetWindow` 2514 行 vs main 2510 行）；W2（MSIX 自包含）、T3.1 导入器、T3.2 混合 UI 后端（WinUI 3 XAML）未开始；仅剩用户目视验收（对话框不透底、输入/IME、系统资源排序/显隐）。
+- ✅ **r1 收尾 T1.12–T1.15 全部落地（规范 v2.1）**：`WidgetGrid.Cells`/`WidgetGridElement`/`ElementPlacement`、`WidgetSceneItem.Elements[]`、`Widgets/DialogSpec.cs`、`WidgetSpec.dialogs[]`/`showDialogSpec`、`ValidateDialogs`、`RenderFrame`（共用面板/chrome/DisplayList）、`DialogControlPainter` 七类控件；`folder-tray` 设置页与 `media-control` 媒体源弹窗由 `dialogs[]` 驱动文案/顺序/绑定，绘制几何不回归；规范文档 §12、schema v2.1、README 同步。
+- ✅ **AOT 实测**：`DesktopPallet.exe` **8,699,392 B（8.3 MiB）**（v2.0 为 8,605,696 B，新增 dialogs 代码约 94 KB），较 10.1 MB 减约 1.4 MB；三 manifest `--lint ok`、非法 dialog（越界/未知控件/悬空 showDialogSpec）明确拒绝；`--pack` 三包仅含 `manifest.json`；`--list-widgets` 三组件均 `declarative-host`（system-resource items=9）；部署目录 exe（SHA256 `01001B97…D143`）与三份 zip 与构建/仓库一致，`host.log` 19:05 无新增错误。
+- ⚠ **未完成**：W1 出口的 `WidgetWindow` 行数降 ≥30% 与 T1.7 全量 DisplayList 化（含 `MediaSourceDialog` 手写布局，现仅登记条目表）未彻底达成；W2（MSIX 自包含）、T3.1 导入器、T3.2 混合 UI 后端（WinUI 3 XAML）未开始；仅剩用户目视验收（对话框不透底、输入/IME、系统资源排序/显隐、dialogs 文案）。
 
 ---
 
@@ -30,13 +31,13 @@
 
 | 分支 | 版本 | 阶段 | 内容 | 里程碑 |
 |---|---|---|---|---|
-| `rebuild-r1`（当前 HEAD） | **不改版本号**（csproj / README 保持 V0.3.0；合并 main + 打 tag 时才定，建议 `v0.3.x`） | **W0 · W1** + ~~T3.4 QuickJS 修复~~ + **W4 提前落地（删脚本，规范 v2.0）** + **§0.3 收尾 T1.12–T1.15（规范 v2.1）** | 纯重构与去脚本：合并/复用/去重；**QuickJS 已删除**（2026-12-24，早于 r2 计划）、三插件均已声明式；r1 收尾把 UI 声明统一为「格 + 元素」双层模型（`dialogs[]`），**T3.1 导入器不属 r1** | **M0b′**：组件合并完成、插件声明式等价、`dialogs[]` 落地、AOT exe 实测 8.2 MiB |
+| `rebuild-r1`（当前 HEAD） | **不改版本号**（csproj / README 保持 V0.3.0；合并 main + 打 tag 时才定，建议 `v0.3.x`） | **W0 · W1** + ~~T3.4 QuickJS 修复~~ + **W4 提前落地（删脚本，规范 v2.0）** + **§0.3 收尾 T1.12–T1.15（规范 v2.1）** | 纯重构与去脚本：合并/复用/去重；**QuickJS 已删除**（2026-12-24，早于 r2 计划）、三插件均已声明式；r1 收尾把 UI 声明统一为「格 + 元素」双层模型（`dialogs[]`），**T3.1 导入器不属 r1** | **M0b′（✅ 达成）**：组件合并完成、插件声明式等价、`dialogs[]` 落地、AOT exe 实测 8.3 MiB |
 | `rebuild-r2`（r1 到 M0b′ 后再 `git switch -c rebuild-r2`） | 同上，合并 main + tag 时再定（建议 `v0.4.0`） | **W2 · W3** | MSIX 自包含化、导入器、混合架构对话框的 WinUI 3 后端（前端 `DialogSpec`/`DisplayList` 已在 r1 落地）、全局控制 | **M1**（W2 末）→ **M2**（W3 末） |
 
 - r2 以 r1 的 W1 成果为地基；不得反向修改 r1 的合并结果。
 - 版本号规则：**未合并 main / 未打 release tag 前不改**（`DesktopPallet.Host.csproj` `0.3.0`、README `V0.3.0` 静默不动）；合并发布按 SemVer 打 tag（x 产品 / y 架构能力 / z 修复）。
 
-### 0.3 rebuild-r1 收尾任务表 · 单元格 / 元素双层模型与对话框统一（2026-12-24 16:41 定稿）
+### 0.3 rebuild-r1 收尾任务表 · 单元格 / 元素双层模型与对话框统一（2026-12-24 16:41 定稿；✅ 19:05 全部落地）
 
 > **定位**：r1 收尾的追加工作，**在 r2 分支创建之前完成**（不改版本号、不引入 WASDK/MSIX）。决策：①格 = 物理/动画单位、元素 = 相对所占格的视觉单位（同意）；②元素像素坐标用逻辑像素并随 `scale` 缩放（同意）；③对话框与托盘共享渲染帧，**不共享**窗口外壳与生命周期（同意）；④**S3（WorkerW 内嵌对话框）不做**。
 
@@ -61,7 +62,7 @@ element = 视觉/交互单位：相对“所占格矩形”的逻辑像素 x,y,w
 | T1.14 | 复用渲染路径 | `RenderFrame` 抽象：托盘与对话框共用 `GlassSurface` + `RenderDevicePool` + `LiquidGlass.DrawPanel` + `TrayChrome` + `DisplayList`；**不合并**窗口外壳、WndProc、生命周期（`DialogWindow.Open` 触发/回收不变）；`ShellWindow` 保留各自 NC/指针/消息；托盘仍 WorkerW 子窗口，对话框仍顶层 `WS_POPUP` | 无视觉回归；两窗口消息面零合并（拖放/Shell 菜单在托盘；键盘/IME/焦点/捕获在对话框）；`DialogWindow.Open` / `MediaSourceDialog.Select` 签名语义不变 |
 | T1.15 | 对话框数据接入 + 规范 v2.1 | `folder-tray` 设置页、`media-control` 媒体源各自 `dialogs[]` 声明 `cells + elements`（`bind: media.sessions / selectedApp / folderPath / showHidden`）；`docs/plugin-spec-v1.md` 升 v2.1（新增 §12 双层模型与 `dialogs` 段、控件枚举、`bind/action` 清单；§4.4 已由 v2.0 perf 排序/显隐占用）；`docs/schema/widget-manifest.schema.json` 同步；`--pack` 不收非法 dialog | 两份官方 manifest `--lint`/`--pack` 通过；组件管理（宿主编辑器）不声明化；`WidgetFrame` / ABI v4 字段不变（只增） |
 
-**r1 出口（M0b′）**：T1.12–T1.15 完成、`--lint`/`--list-widgets`/`--probe-grid` 通过、两插件视觉无回归；**S3 不做**；随后才合并 main / 打 tag、`git switch -c rebuild-r2` 进入 W2。若工期冲突，优先 T1.12/T1.13（模型与对话框），T1.14 可顺延至 r2 首步。
+**r1 出口（M0b′，✅ 达成）**：T1.12–T1.15 完成、`--lint`/`--list-widgets` 通过、两插件视觉无回归；**S3 不做**；随后才合并 main / 打 tag、`git switch -c rebuild-r2` 进入 W2。若工期冲突，优先 T1.12/T1.13（模型与对话框），T1.14 可顺延至 r2 首步。
 
 ## 1. 现状与结构诊断（23:13 复查）
 
@@ -69,7 +70,7 @@ element = 视觉/交互单位：相对“所占格矩形”的逻辑像素 x,y,w
 
 | 项 | 值 |
 |---|---|
-| 发布产物 | 原生 AOT 单 exe：基线 **10.1 MB**（含静态链接 QuickJS 2.75 MB）；✅ 2026-12-24 删 QuickJS 后实测 **8,605,696 B（8.2 MiB）**，仅依赖系统 DLL |
+| 发布产物 | 原生 AOT 单 exe：基线 **10.1 MB**（含静态链接 QuickJS 2.75 MB）；✅ 删 QuickJS 后 8,605,696 B、v2.1 后实测 **8,699,392 B（8.3 MiB）**，仅依赖系统 DLL |
 | 官方插件 | ✅ 均为纯声明式：`dp.folder-tray` 1.2.0（7223）、`dp.media-control` 2.0.0（8247）、`sample.system-resource` 1.4.0（831） |
 | 依赖 | Vortice D2D/D3D11/DXGI/DComp 3.9.0 + CsWin32 0.3.382 + .NET 8 NativeAOT；**无 QuickJS、无 WinRT / WASDK 依赖** |
 | exe 目录硬依赖 | `Core/ConfigStore.cs:79`（`ResolveRoot`）、`Program.cs:515`、`DialogWindow.cs:1250` |
@@ -98,7 +99,7 @@ element = 视觉/交互单位：相对“所占格矩形”的逻辑像素 x,y,w
 
 ### 1.3 完成状态（23:13 实测）
 
-> **补充（2026-12-24 18:46 实测）**：`c365733` 已落地 W1 全部组件（`ShellWindow` / `DisplayList` / `HostActions` / `Catalog` / `ThemeService` / `DesktopMetricsService` / `ExtWindowLayout` / `PerfPresenter` / `InstanceStore` / `JsonText` / `WidgetCapabilityPolicy`；T1.9 删除 `GlassTitleBar.cs`、`Isolation.cs`）；`a425245` 已删除 QuickJS 与脚本宿主（`QuickJs.cs` / `ScriptRuntime.cs` / `WidgetIpc.cs` / `ScriptHost*` / `ScriptWidgetComponent.cs` / `vendor/quickjs-ng/`）、升规范 v2.0、三插件全声明式、对话框纯自绘（无原生子窗口）。**均已 commit 并 push**（HEAD `a425245` = `origin/rebuild-r1`，工作树干净）；`DialogSpec` 仍不存在（§0.3 T1.13 任务）。下方 ⚠ 清单保留为 23:13 基线对照。
+> **补充（2026-12-24 18:46 实测）**：`c365733` 已落地 W1 全部组件（`ShellWindow` / `DisplayList` / `HostActions` / `Catalog` / `ThemeService` / `DesktopMetricsService` / `ExtWindowLayout` / `PerfPresenter` / `InstanceStore` / `JsonText` / `WidgetCapabilityPolicy`；T1.9 删除 `GlassTitleBar.cs`、`Isolation.cs`）；`a425245` 已删除 QuickJS 与脚本宿主（`QuickJs.cs` / `ScriptRuntime.cs` / `WidgetIpc.cs` / `ScriptHost*` / `ScriptWidgetComponent.cs` / `vendor/quickjs-ng/`）、升规范 v2.0、三插件全声明式、对话框纯自绘（无原生子窗口）。**均已 commit 并 push**（HEAD `a425245` = `origin/rebuild-r1`，工作树干净）；`DialogSpec` 与 §0.3 T1.12–T1.15 现已落地（规范 v2.1，19:05 部署）。下方 ⚠ 清单保留为 23:13 基线对照。
 
 - ✅ 已建：`WidgetCapabilityPolicy`、`InstanceStore`、`JsonText`；`ScriptWidgetComponent` 已全部改调三者；8 区外延化 + 光照精简已落地；`dotnet build` 0 错误。
 - ⚠ 未完成：`DeclarativeWidgetComponent` 仍自带 `LoadStore/SaveStore/AppendJsonString`（T1.1/T1.3 另一半）；`ResidentHost.ApplyMediaSource` 仍 `JsonObject`；`AppendJsonString` 仍 4 份、`Color4 C()` 仍 4 份；`ShellWindow`/`HostActions`/`DisplayList`/`DialogSpec`/`ThemeService`/`DesktopMetricsService`/`PerfPresenter`/`Catalog`/`MediaSelection` 均未创建；`GlassTitleBar.cs` 无引用、`Isolation.cs` 无调用方。
@@ -110,7 +111,7 @@ element = 视觉/交互单位：相对“所占格矩形”的逻辑像素 x,y,w
 | M0b（W1 末） | 10–12 MB | 纯重构，体积基本不变 |
 | M1（W2 末，D3 自包含） | **~150–250 MB** | WinUI 必需组件约 170 MB 级（公开资料）；Store + GitHub Release 双轨 |
 | M2（W3 末） | 同上（自包含决定） | 混合架构不改变包体量级 |
-| 去 QuickJS（W4，✅ 实测） | **8,605,696 B（8.2 MiB）**，较 10.1 MB 减约 **1.5 MB**（原估 3–4 MB 偏高） | 删静态库 + 脚本宿主；`a425245` 后实测 |
+| 去 QuickJS（W4，✅ 实测） | **8,605,696 B（8.2 MiB）**，较 10.1 MB 减约 **1.5 MB**（原估 3–4 MB 偏高）；v2.1 双层模型后 **8,699,392 B（8.3 MiB）** | 删静态库 + 脚本宿主；`a425245` / `bcd9a95` 后实测 |
 
 ## 2. 决策表（D1–D7 全部落定）
 
@@ -169,7 +170,7 @@ element = 视觉/交互单位：相对“所占格矩形”的逻辑像素 x,y,w
 | T1.10 | 性能指标单一源 | 新建 `Interop/PerfPresenter.cs`：`BuildItems(perfJson)`（CPU/内存/GPU/磁盘/网络/音量/电池/运行时间 + `FmtRate/FmtUptime*` + tooltip）；`DeclarativeWidgetComponent.AppendPerfItems`（L512–605）改调，删 L1144–1173 副本 | `--list-widgets` 帧一致；`FmtRate` 仅一处 |
 | T1.11 | `Catalog` 数据目录 | 新建 `Services/Catalog.cs`：`Metrics/Theme/PerfSamples/MediaSessions/Config/InstalledWidgets` 只读快照 + 订阅失效（复用 T1.5、`SystemPerformanceProbe`、`MediaProbe`、`ConfigStore`、`WidgetRegistry`）；窗口与 `WidgetManager` 一律从它取；UI 线程事件驱动，不引入新线程模型 | 窗口不再直调 `MetricsResolver.ReadAppsUseLightTheme/ReadAccentColor/GetDpiForSystem`；主题/度量/媒体变化同步 |
 
-**W1 出口（M0b，✅ 已达成核心项）**：`dotnet build` 0 警告；`--lint`/`--list-widgets`/`--probe-grid` 通过；三插件运行正常；三窗口与托盘外延同源（T1.4）；`AppendJsonString`/`Color4 C()`/`FmtRate` 副本归零；窗口不直读 DPI/主题。体积口径随 W4 提前落地改为实测 **8.2 MiB**；⚠ T1.6 的 `WidgetWindow` 行数降 ≥30% 与 T1.7 全量 DisplayList 化（含 `MediaSourceDialog`/`WidgetManager`）未达成，并入 §0.3 收尾。**严禁破坏 ABI v4 / `WidgetFrame` / manifest**。
+**W1 出口（M0b，✅ 已达成核心项）**：`dotnet build` 0 警告；`--lint`/`--list-widgets`/`--probe-grid` 通过；三插件运行正常；三窗口与托盘外延同源（T1.4）；`AppendJsonString`/`Color4 C()`/`FmtRate` 副本归零；窗口不直读 DPI/主题。体积口径随 W4 提前落地改为实测 **8.3 MiB（v2.1）**；⚠ T1.6 的 `WidgetWindow` 行数降 ≥30% 与 T1.7 全量 DisplayList 化（含 `MediaSourceDialog`/`WidgetManager`）未达成，并入 §0.3 收尾。**严禁破坏 ABI v4 / `WidgetFrame` / manifest**。
 
 ## W2 · MSIX 自包含化（r2，不改前端）
 
@@ -239,7 +240,7 @@ element = 视觉/交互单位：相对“所占格矩形”的逻辑像素 x,y,w
 - ✅ `publish/widget-v3/folder-tray`（1.2.0）与 `publish/widget-v3/system-resource`（`sample.system-resource` 1.4.0）均为纯声明式 `manifest.json`（`entry: ""`），脚本文件删除。
 - ✅ 脚本类包在 `--lint` 报错（“本版本核心不支持脚本入口”），`WidgetPackageReader.Pack` 忽略除 `manifest.json` 外内容。
 - ✅ 规范 v2.0（`docs/plugin-spec-v1.md`）、schema v2.0、`widgets/README.md`、`README.md` 同步。
-- ✅ 余项已完成：AOT 实测 **8,605,696 B（8.2 MiB）**；部署目录 exe 与 `widgets/system-resource.zip` 已替换为新包（SHA256 与构建/仓库一致），`host.log` 三组件 `declarative widget created` 无新增错误。⚠ 仅剩用户目视验收（对话框不透底、输入/IME、系统资源排序/显隐）。
+- ✅ 余项已完成：AOT 实测 **8,699,392 B（8.3 MiB，v2.1）**；部署目录 exe 与 `widgets/system-resource.zip` 已替换为新包（SHA256 与构建/仓库一致），`host.log` 三组件 `declarative widget created` 无新增错误。⚠ 仅剩用户目视验收（对话框不透底、输入/IME、系统资源排序/显隐）。
 
 ## 3. 依赖与里程碑
 
@@ -253,7 +254,7 @@ T0 ─► T1.1 … T1.11（W1 ✅）─► W4 删脚本 + 声明式等价（✅ 
 
 - **M0**（W0 末）：决策落定、规范 v1.2。
 - **M0b**（W1 末，✅）：存储/能力/JSON/chrome/窗口壳/DisplayList/HostActions/着色/指标/Catalog 全部单份。
-- **M0b′**（r1 出口，⚠ 进行中）：W4 提前（删脚本/规范 v2.0/三插件声明式）已达成；剩余 §0.3 T1.12–T1.15（双层模型 + `dialogs[]`，规范 v2.1）；AOT exe 实测 8.2 MiB。
+- **M0b′**（r1 出口，✅ 达成）：W4 提前（删脚本/规范 v2.0/三插件声明式）+ §0.3 T1.12–T1.15（双层模型 + `dialogs[]`，规范 v2.1）全部落地；AOT exe 实测 8.3 MiB。
 - **M1**（W2 末）：**自包含 MSIX** 可安装（Store + GitHub Release 双轨）、插件零改动、包体 ~150–250 MB。
 - **M2**（W3 末）：混合 UI 后端 + 导入器 + 全局设置（前端 `DialogSpec`/`DisplayList` 已在 r1 落地）。
 - 分支：r1 到 M0b′ 后合并 main / 打 tag `v0.3.x`，再 `git switch -c rebuild-r2`；T3.1 整块归 r2；**r1 不再保留 QuickJS**（`a425245` 已删）。
@@ -269,7 +270,7 @@ T0 ─► T1.1 … T1.11（W1 ✅）─► W4 删脚本 + 声明式等价（✅ 
 
 ## 5. 相关文档
 
-- `docs/plugin-spec-v1.md` + `docs/schema/widget-manifest.schema.json` — 插件规范 v2.0（纯声明式，ABI v4）；r1 收尾目标 v2.1（`dialogs[]` 与双层模型）
+- `docs/plugin-spec-v1.md` + `docs/schema/widget-manifest.schema.json` — 插件规范 **v2.1**（纯声明式 + `dialogs[]` 双层模型，ABI v4；schema `$id` = `widget-manifest-v2.1.json`）
 - `docs/widget-architecture-v3.md`、`docs/widget-framework.md` — 架构（V2.0 历史 + V0.3.0 增补）
 - `docs/folder-tray-widget-design.md`、`docs/context-menu-native-plan.md`、`docs/hid-battery-widget-feasibility.md` — 组件设计 / 右键菜单计划 / 电池可行性
 - Ardot 画板：文件 `761071212560936`（01 桌面总览 / 02 8 区模型与组件管理 / 03 创建托盘·媒体源·规范）

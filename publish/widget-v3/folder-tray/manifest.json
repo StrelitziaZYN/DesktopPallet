@@ -38,5 +38,21 @@
         "help": "切换是否显示具有隐藏属性的文件和文件夹（立即生效并持久保存）"
       }
     ]
-  }
+  },
+  "dialogs": [
+    {
+      "id": "settings",
+      "title": "文件夹托盘 · 设置",
+      "status": "单击切换显示/隐藏 · 更改路径立即生效",
+      "columns": 4,
+      "rows": 3,
+      "elements": [
+        { "type": "text", "col": 0, "row": 0, "spanCols": 4, "spanRows": 1, "text": "设置：由插件 schema 声明，宿主统一渲染" },
+        { "type": "button", "col": 0, "row": 1, "spanCols": 2, "spanRows": 1, "key": "folderPath", "text": "更改文件夹路径…", "action": "setting:folder:folderPath" },
+        { "type": "toggle", "col": 2, "row": 1, "spanCols": 2, "spanRows": 1, "key": "showHidden", "text": "显示隐藏文件", "bind": "showHidden" },
+        { "type": "text", "col": 0, "row": 2, "spanCols": 4, "spanRows": 1, "text": "选择要显示的新文件夹路径（立即生效）" }
+      ]
+    }
+  ],
+  "showDialogSpec": "settings"
 }

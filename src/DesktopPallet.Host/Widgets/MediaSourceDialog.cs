@@ -37,6 +37,8 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
     private static Action<string>? _log;
 
     private readonly IntPtr _hwnd;
+    /// <summary>规范 v2.1：dialogs["mediaSource"] 声明（文案/绑定/动作），几何与绘制仍由本窗口统一自绘。</summary>
+    private readonly DialogSpec? _spec;
     private readonly List<(string AppId, string Label)> _sources = new();
     private readonly Action<string> _onSelected;
     private readonly Action? _onRetry;
@@ -77,7 +79,8 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
 
     /// <summary>打开（或置前）媒体源选择弹窗。sources 为 (appId, 显示标签)，current 为当前选中 appId。</summary>
     public static MediaSourceDialog? Open(IReadOnlyList<(string AppId, string Label)> sources,
-        string current, Action<string> onSelected, Action<string>? log = null, Action? onRetry = null)
+        string current, Action<string> onSelected, Action<string>? log = null, Action? onRetry = null,
+        DialogSpec? spec = null)
     {
         _log = log;
         if (_current != null && !_current._disposed && Win32.IsWindow(_current._hwnd))
@@ -89,7 +92,7 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
         }
         try
         {
-            var dlg = new MediaSourceDialog(sources, current, onSelected, onRetry);
+            var dlg = new MediaSourceDialog(sources, current, onSelected, onRetry, spec);
             _current = dlg;
             return dlg;
         }
@@ -101,10 +104,11 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
     }
 
     private MediaSourceDialog(IReadOnlyList<(string AppId, string Label)> sources,
-        string current, Action<string> onSelected, Action? onRetry)
+        string current, Action<string> onSelected, Action? onRetry, DialogSpec? spec)
     {
         _onSelected = onSelected;
         _onRetry = onRetry;
+        _spec = spec;
         EnsureClass();
 
         // 度量与 chrome 缩放唯一来源：Catalog 快照 + ExtWindowLayout.ChromeScale（弹窗不直读系统 DPI）。
@@ -637,7 +641,8 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
         {
             string hintText = _sources.Count == 0
                 ? "未检测到媒体源，请先在音乐软件或浏览器中播放媒体："
-                : "选择要在媒体控制插件中显示的媒体源：";
+                : (_spec?.Status is { Length: > 0 } st ? st
+                    : SpecText("text", "选择要在媒体控制插件中显示的媒体源："));
             rt.DrawText(hintText, _hintFormat, R(layout.Hint), secondaryBrush);
         }
 
@@ -747,7 +752,7 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
             rt.DrawRoundedRectangle(rr, borderBrush, 1f);
             if (_hoverButton == BtnCancel && _pressedButton == BtnNone)
                 HoverHighlight.DrawGlassEdge(rt, layout.Cancel, btnR, light, AccentR, AccentG, AccentB, s, 0.8f, _pointerX, _pointerY);
-            if (_btnFormat != null) rt.DrawText("取消", _btnFormat, R(layout.Cancel), textBrush);
+            if (_btnFormat != null) rt.DrawText(SpecButtonText("cancel", "取消"), _btnFormat, R(layout.Cancel), textBrush);
         }
 
         // 确定（强调色主按钮）
@@ -760,11 +765,29 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
             if (_btnFormat != null)
             {
                 using var whiteBrush = rt.CreateSolidColorBrush(Fluent2.C(255, 255, 255));
-                rt.DrawText("确定", _btnFormat, R(layout.Ok), whiteBrush);
+                rt.DrawText(SpecButtonText("ok", "确定"), _btnFormat, R(layout.Ok), whiteBrush);
             }
         }
 
         RenderFrame.End(_surface, _display);
+    }
+
+    /// <summary>规范 v2.1：取 dialogs[] 中首个指定类型元素的文案（无声明时回退默认文案）。</summary>
+    private string SpecText(string type, string fallback)
+    {
+        if (_spec != null)
+            foreach (var e in _spec.Elements)
+                if (e.Type == type && e.Text.Length > 0) return e.Text;
+        return fallback;
+    }
+
+    private string SpecButtonText(string action, string fallback)
+    {
+        if (_spec != null)
+            foreach (var e in _spec.Elements)
+                if (e.Type == "button" && e.Action.Equals(action, StringComparison.OrdinalIgnoreCase)
+                    && e.Text.Length > 0) return e.Text;
+        return fallback;
     }
 
     private static Rect R(RectangleF r) => new(r.X, r.Y, r.Width, r.Height);

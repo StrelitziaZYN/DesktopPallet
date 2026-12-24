@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://desktoppallet.local/schema/widget-manifest-v2.json",
-  "title": "DesktopPallet widget manifest (official plugin spec v2)",
-  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v2.0（core ABI v4 / DesktopPallet V0.3.0+）。v2.0 仅支持声明式插件（entry 必须为空、ui 必填），不再支持脚本入口；在 v1.3 基础上只增：ui.status / settings.status / items.source=perf 的 orderField、enabledField / settings.fields[].type=perfItems。跨字段能力位联动由 `DesktopPallet.exe --lint` 校验。",
+  "$id": "https://desktoppallet.local/schema/widget-manifest-v2.1.json",
+  "title": "DesktopPallet widget manifest (official plugin spec v2.1)",
+  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v2.1（core ABI v4 / DesktopPallet V0.3.0+）。v2.0 仅支持声明式插件（entry 必须为空、ui 必填）；v2.1 只增不改：dialogs[]（格 + 元素双层声明）与 showDialogSpec，控件 text/list/button/input/toggle/progress/image。跨字段能力位与格越界联动由 DesktopPallet.exe --lint 校验。",
   "type": "object",
   "required": [
     "id",
@@ -90,6 +90,17 @@
     },
     "zones": {
       "$ref": "#/$defs/zones"
+    },
+    "dialogs": {
+      "type": "array",
+      "description": "声明式对话框（规范 v2.1）：cells + elements 双层语义",
+      "items": {
+        "$ref": "#/$defs/dialog"
+      }
+    },
+    "showDialogSpec": {
+      "type": "string",
+      "description": "默认对话框 id，须指向 dialogs[].id（由 --lint 校验）"
     }
   },
   "allOf": [
@@ -661,6 +672,185 @@
           "type": "string"
         }
       }
+    },
+    "dialog": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "columns",
+        "rows",
+        "elements"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "title": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "columns": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "elements": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/dialogElement"
+          }
+        }
+      }
+    },
+    "dialogElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type"
+      ],
+      "properties": {
+        "type": {
+          "enum": [
+            "text",
+            "list",
+            "button",
+            "input",
+            "toggle",
+            "progress",
+            "image"
+          ]
+        },
+        "col": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "spanCols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "spanRows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "key": {
+          "type": "string"
+        },
+        "bind": {
+          "enum": [
+            "",
+            "media.sessions",
+            "selectedApp",
+            "folderPath",
+            "showHidden",
+            "perf.items"
+          ]
+        },
+        "action": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "help": {
+          "type": "string"
+        },
+        "icon": {
+          "$ref": "#/$defs/iconAlias"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "list"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "bind"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "button"
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "required": [
+              "action"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "enum": [
+                  "toggle",
+                  "input"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "key"
+                ]
+              },
+              {
+                "required": [
+                  "bind"
+                ]
+              }
+            ]
+          }
+        }
+      ]
     }
   }
 }

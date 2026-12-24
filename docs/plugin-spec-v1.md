@@ -1,6 +1,6 @@
-# DesktopPallet 官方插件规范 v2.0
+# DesktopPallet 官方插件规范 v2.1
 
-> 适用版本：core ABI v4（DesktopPallet V0.3.0 起）。演进：v1.1 新增 `media-control` 原语与 `zones.top.buttons` 按钮组；v1.2 增补 §11 后续机制；v1.3 新增 `ui.titleCommand` / `ui.emptyTextHidden` / `items.hiddenField` / `settings.fields[].type="folder"`；**v2.0 为破坏性版本：插件仅支持纯声明式（`ui` 必填、`entry` 必须为空），脚本入口（QuickJS）已从核心移除**。
+> 适用版本：core ABI v4（DesktopPallet V0.3.0 起）。演进：v1.1 新增 `media-control` 原语与 `zones.top.buttons` 按钮组；v1.2 增补 §11 后续机制；v1.3 新增 `ui.titleCommand` / `ui.emptyTextHidden` / `items.hiddenField` / `settings.fields[].type="folder"`；**v2.0 为破坏性版本：插件仅支持纯声明式（`ui` 必填、`entry` 必须为空），脚本入口（QuickJS）已从核心移除**；**v2.1 只增不改：单元格 / 元素双层模型、`dialogs[]` 声明式对话框与 `showDialogSpec`（§12）**。
 
 > 规范由 `DesktopPallet.Core.Widgets.WidgetSpec`（模型 + 校验器）实现，`DesktopPallet.exe --lint` 与组件加载期共用同一套规则；  
 > JSON Schema 见 [`docs/schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（`$id: widget-manifest-v2.json`）。
@@ -43,6 +43,8 @@ media-control.zip
 | `ui` | object | 是 | 声明式 UI（§4）；v2.0 起必填 |
 | `settings` | object | 否 | 设置表单 schema（§5），界面由宿主统一渲染 |
 | `zones` | object | 否 | 插件开放区槽位声明（§5.2） |
+| `dialogs` | array | 否 | 声明式对话框（v2.1，§12）：与托盘共用「格 + 元素」双层语义 |
+| `showDialogSpec` | string | 否 | 默认对话框 id（v2.1），须指向 `dialogs[].id`；由 `--lint` 校验 |
 
 > `isolation` 为历史兼容字段（v2 原生 DLL 沙箱）；v3/v4 曾有脚本宿主，v2.0 起脚本引擎与 `--host` 进程已从核心移除，组件一律由宿主进程内声明式引擎渲染（隔离档位 `declarative-host`）。`memoryLimitMb` 字段随脚本 runtime 一并移除。
 
@@ -319,10 +321,12 @@ media-control.zip
 3. `ui`：`icon` 合法；`titleCommand` ∈ {`openFolder`}（v1.3）；原语 `type ∈ {items, media, media-control, button, value, progress, text}`（`media`/`media-control` 需 `Media` 位）；`items.source ∈ {fs, perf, media, static}`；`fs` 需 `File`、`perf` 需 `Performance`、`media` 需 `Media`；`static` 必须有 `items`；`button` 必须有 `command`；`value`/`progress` 必须有 `field` 且需 `Performance`；`text` 必须有 `text`；`action` 仅 `open`；`hiddenField` 仅 `items.fs` 可声明，且必须引用 `settings.fields[]` 中 `type=toggle` 的键（v1.3）；`orderField` / `enabledField` 仅 `items.source=perf` 支持（v2.0）；布局字段 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值（或空串按默认 `topCenter`），原语及其 `items` 条目均校验。`ui.status` / `settings.status` 为自由文本。
 4. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text, folder, perfItems}`（`folder` 需 `File` 位，v1.3；`perfItems` 需 `Performance` 位且必须声明 `orderField` 与 `enabledField`，v2.0）；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`；`optionsSource` 仅 `media.apps` 且需 `Media`。
 5. `zones`：键 ∈ `{top, bottomRight, left}`；`icon` 合法；`commandId` 必填。声明 `buttons` 时：仅 `top` 区允许、最多 5 项、逐项校验 `icon`（合法别名）与 `commandId`（必填），且忽略单槽位字段。
+6. `dialogs`（v2.1，`ValidateDialogs`）：`id` 格式合法且唯一；`columns ∈ [1,12]`、`rows ∈ [1,16]`；`elements` 至少一项；逐元素 `type ∈ {text, list, button, input, toggle, progress, image}`、`col/row >= 0`、`spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`col+spanCols <= columns` 且 `row+spanRows <= rows`（越出功能格报错）；`bind ∈ {media.sessions, selectedApp, folderPath, showHidden, perf.items}`；`list` 必须有 `bind`、`button` 必须有 `action`、`toggle` / `input` 需要 `key` 或 `bind`；`icon` 合法。`showDialogSpec` 非空时必须指向已声明 id。**一格式允许多元素或零元素，不做格占用互斥**。
+7. `--pack` 复用同一套 `Validate`（含 `ValidateDialogs`）：非法 dialog 不落位成包。
 
 ## 10. JSON Schema
 
-完整机器可读 schema 见 [`schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（JSON Schema Draft 2020-12）。注意：schema 负责结构与枚举约束，跨字段能力位联动（如 `source=media` 需 `Media` 位）由 `--lint` 负责。
+完整机器可读 schema 见 [`schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（JSON Schema Draft 2020-12，v2.1：`$id` = `widget-manifest-v2.1.json`，新增 `$defs/dialog` 与 `$defs/dialogElement`）。注意：schema 负责结构与枚举约束，跨字段能力位联动（如 `source=media` 需 `Media` 位）、格越界与 `showDialogSpec` 指向由 `--lint` 负责。
 
 ## 11. 后续机制（v1.2 增补，只增不改）
 
@@ -363,3 +367,54 @@ v1.3 只增不改，旧 manifest 仍通过 `--lint`；四处同源登记（§11.
 2. `ui.emptyTextHidden`：条目全部被隐藏过滤跳过时的占位文案；为空回退 `ui.emptyText`。实例标题优先取实例显示名（如文件夹名），设置页标题/图标同源。
 3. `items.hiddenField`：仅 `items.source=fs`，引用 `settings.fields[]` 中 `type=toggle` 的键；开关为关/缺省时跳过 `FileAttributes.Hidden` 条目。实现位于 `DeclarativeWidgetComponent.AppendItemsSource`。
 4. `settings.fields[].type = "folder"`：设置表单显示实例 `folderPath`（空则实例显示名或「未设置」），命令 `setting:pick:<key>` 由宿主派发 `pickFolder` 效果弹出更改路径对话框；需 `File` 能力位。
+
+## 12. 双层模型与声明式对话框（v2.1，只增不改）
+
+v2.1 在 v2.0 纯声明式基础上统一「格 + 元素」模型；旧 manifest 不声明 `dialogs` 时行为完全不变。
+
+### 12.1 模型
+
+```
+cell    = 物理/动画单位：整数格坐标（col, row, spanCols, spanRows → 物理像素），唯一由 WidgetGridLayout.RectOf 换算
+element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素 x/y/w/h + type + bind/action，随 scale 缩放
+```
+
+- 格坐标只表达占用与合并；元素坐标锚定到所占格合并矩形（不锚定窗口），随 DPI、桌面图标尺寸、滚动偏移、外延宽度走同一次变换。
+- 格级动画保持：悬停 / 拖动透镜仍按 `1×1` 逐格取 `HoverState`（`cell:index:dr:dcl`），跨格元素不合并格，透镜动画不丢。
+- `1 格 = 1 元素` 时退化为 v2.0 的 `ui.primitives` 条目（`spanCols/spanRows/cellAnchor` 映射），视觉零回归。
+- 对话框与托盘同模型：托盘入口 `ui.primitives[]`，对话框入口 `dialogs[]`；宿主只提供功能区画布，不决策插件内容。**窗口外壳、WndProc 与生命周期不合并**，共用 `GlassSurface` / `RenderDevicePool` / `LiquidGlass.DrawPanel` / `TrayChrome` / `DisplayList`（`RenderFrame`）。
+
+### 12.2 `dialogs[]` 字段
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `id` | string | 同一 manifest 内唯一，如 `settings` / `mediaSource` |
+| `title` / `status` | string | 对话框标题与状态栏文案 |
+| `columns` / `rows` | int | 功能区格数（`[1,12]` / `[1,16]`） |
+| `elements[]` | array | 元素声明（至少一项），字段见下 |
+
+`elements[]`：`type`（控件枚举）、`col` / `row` / `spanCols` / `spanRows`（显式格占用与合并）、`x` / `y` / `w` / `h`（相对合并矩形的逻辑像素，`w/h <= 0` 表示铺满剩余）、`key`（复用 `settings.fields[].key` 语义）、`bind`（数据源）、`action`（点按命令）、`text` / `icon` / `help`。
+
+### 12.3 控件、绑定源与动作
+
+| `type` | 绘制 | 必需字段 |
+| --- | --- | --- |
+| `text` | 单行文本 | — |
+| `list` | 圆角列表 + 选中 / 悬停行 + 滚动 | `bind` |
+| `button` | 圆角按钮（强调色 / 次按钮）+ 按下悬停反馈 | `action` |
+| `input` | 圆角输入框 + 占位提示 | `key` 或 `bind` |
+| `toggle` | 轨道 + 滑块 | `key` 或 `bind` |
+| `progress` | 轨道 + 填充 | — |
+| `image` | 圆角占位 + 图标字形 | — |
+
+`bind` 白名单：`media.sessions`（当前媒体会话）、`selectedApp`（实例选中的媒体源）、`folderPath`（实例文件夹路径）、`showHidden`（隐藏项开关）、`perf.items`（系统指标列表）。`action` 为回传宿主的命令 id；`button` 的 `ok` / `cancel` 由弹窗默认动作解释，其余按 `setting:*` 等既有命令派发。
+
+### 12.4 官方插件接入
+
+- `dp.folder-tray`：`dialogs["settings"]`（4×3）声明 `text` / `button`（`setting:folder:folderPath`）/ `toggle`（`showHidden`）；`showDialogSpec: "settings"`。设置页状态栏文案与字段顺序由声明驱动，命令 id 与 `InstanceStore` 语义不变。
+- `dp.media-control`：`dialogs["mediaSource"]`（4×3）声明 `text` / `list`（`bind: media.sessions`）/ `button`（`ok` / `cancel`）；`showDialogSpec: "mediaSource"`。媒体源弹窗的提示与按钮文案、列表绑定由声明驱动，窗口几何与自绘路径不变（无原生子窗口）。
+- 组件管理（宿主编辑器）不声明化；`WidgetFrame` / ABI v4 字段不变（只增）。
+
+### 12.5 校验与打包
+
+`WidgetSpecLinter.ValidateDialogs` 与 `--lint` / `--pack` 共用同一套规则（§9 第 6 条）；`--pack` 只把合法 `manifest.json` 写入 zip，非法 dialog 明确报错且不落位。

@@ -30,6 +30,8 @@ internal sealed class HostActions
     public Action<string, string> ApplyMediaSource { get; init; } = (_, _) => { };
     /// <summary>媒体源重新检测（弹窗「确定」在无媒体源时的入口）。</summary>
     public Action MediaKick { get; init; } = () => { };
+    /// <summary>规范 v2.1：按 id 取已加载插件声明的对话框（无声明返回 null，弹窗回退内置文案）。</summary>
+    public Func<string, DialogSpec?> DialogSpecFor { get; init; } = _ => null;
 
     /// <summary>组件管理上下文只是本门面的一个视图，不再单独定义操作实现。</summary>
     public WidgetManagerContext AsManagerView() => new()
@@ -85,14 +87,14 @@ internal sealed class HostActions
         }
         if (string.Equals(effect.Type, "selectMediaSource", StringComparison.OrdinalIgnoreCase))
         {
-            OpenMediaSource(effect.InstanceId ?? "", effect.Ref ?? "");
+            OpenMediaSource(effect.InstanceId ?? "", effect.Ref ?? "", DialogSpecFor("mediaSource"));
             return;
         }
         Log($"widget-effect-unhandled: {effect.Type}");
     }
 
     /// <summary>列出当前媒体会话作为可选媒体源，选中后由 ApplyMediaSource 落盘。</summary>
-    private void OpenMediaSource(string instanceId, string current)
+    private void OpenMediaSource(string instanceId, string current, DialogSpec? spec = null)
     {
         try
         {
@@ -109,7 +111,7 @@ internal sealed class HostActions
             // 始终弹窗：0/1 个源时也给出明确状态与「重新检测」入口，避免点击设置按钮无反馈。
             Log($"media-source-dialog: sources={sources.Count}");
             MediaSourceDialog.Open(sources, current,
-                appId => ApplyMediaSource(instanceId, appId), Log, MediaKick);
+                appId => ApplyMediaSource(instanceId, appId), Log, MediaKick, spec);
         }
         catch (Exception ex)
         {

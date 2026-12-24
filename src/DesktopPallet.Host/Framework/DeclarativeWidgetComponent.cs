@@ -5,6 +5,7 @@ using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Native;
+using DesktopPallet.Host.Widgets;
 
 namespace DesktopPallet.Host.Framework;
 
@@ -667,16 +668,46 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 
     // ---------------- 设置表单（宿主统一渲染） ----------------
 
+    /// <summary>
+    /// 规范 v2.1：dialogs["settings"] 的元素声明顺序决定设置行顺序（key 匹配 settings.fields[].key），
+    /// 未声明的字段按 schema 原顺序追加；命令 id 与实例存储语义不变。
+    /// </summary>
+    private static List<WidgetSettingField> OrderFieldsByDialog(
+        List<WidgetSettingField> fields, DialogSpec dlg)
+    {
+        var result = new List<WidgetSettingField>(fields.Count);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var e in dlg.Elements)
+        {
+            if (e.Key.Length == 0) continue;
+            foreach (var f in fields)
+            {
+                if (f == null || string.IsNullOrWhiteSpace(f.Key) || used.Contains(f.Key)) continue;
+                if (!string.Equals(f.Key, e.Key, StringComparison.OrdinalIgnoreCase)) continue;
+                result.Add(f);
+                used.Add(f.Key);
+                break;
+            }
+        }
+        foreach (var f in fields)
+            if (f != null && !used.Contains(f.Key ?? "")) result.Add(f);
+        return result;
+    }
+
     private WidgetFrame BuildSettingsFrame()
     {
         var schema = _manifest.Settings;
+        // 规范 v2.1：设置页可由 dialogs["settings"] 声明状态栏文案与字段顺序（绘制仍走宿主统一帧）。
+        var dlg = DialogSpec.FromManifest(_manifest, "settings");
         var frame = new WidgetFrame
         {
             Title = InstanceTitle + " · 设置",
             Icon = "settings",
-            Status = schema?.Status is { Length: > 0 } customStatus
-                ? customStatus
-                : "设置：由插件 schema 声明，宿主统一渲染",
+            Status = dlg?.Status is { Length: > 0 } dialogStatus
+                ? dialogStatus
+                : (schema?.Status is { Length: > 0 } customStatus
+                    ? customStatus
+                    : "设置：由插件 schema 声明，宿主统一渲染"),
             Sequence = ++_sequence,
         };
         frame.Slots.Add(new WidgetFrameSlot { Slot = "topLeft", Icon = "back", CommandId = "back", Tooltip = "返回" });
@@ -686,7 +717,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             return frame;
         }
 
-        foreach (var f in schema.Fields)
+        var fields = dlg != null ? OrderFieldsByDialog(schema.Fields, dlg) : schema.Fields;
+        foreach (var f in fields)
         {
             if (f == null || string.IsNullOrWhiteSpace(f.Key)) continue;
             string type = (f.Type ?? "toggle").Trim().ToLowerInvariant();

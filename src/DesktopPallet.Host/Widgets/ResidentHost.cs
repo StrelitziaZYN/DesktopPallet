@@ -53,6 +53,7 @@ internal sealed class ResidentHost : IDisposable
             Reload = Reload,
             ApplyMediaSource = ApplyMediaSource,
             MediaKick = () => MediaProbe.Kick(),
+            DialogSpecFor = FindDialogSpec,
         };
         try
         {
@@ -309,6 +310,21 @@ internal sealed class ResidentHost : IDisposable
 
     /// <summary>规范 v2.0 已移除脚本宿主子进程，无跨实例共享运行时的资源摘要。</summary>
     private static string GetRuntimeSummary() => "";
+
+    /// <summary>
+    /// 规范 v2.1：按 id 在已加载的插件包清单中查找 dialogs[] 声明，编译为宿主 DialogSpec。
+    /// 未声明或注册表未注入时返回 null，弹窗回退内置文案（不改变窗口外壳与生命周期）。
+    /// </summary>
+    private DialogSpec? FindDialogSpec(string id)
+    {
+        if (_registry == null) return null;
+        foreach (var m in _registry.GetPackageManifests())
+        {
+            var spec = DialogSpec.FromManifest(m, id);
+            if (spec != null) return spec;
+        }
+        return null;
+    }
 
 
     private static string FormatBytes(long bytes)
