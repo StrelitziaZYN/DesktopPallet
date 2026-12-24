@@ -45,12 +45,10 @@
       "title": "选择媒体源",
       "status": "选择要在媒体控制插件中显示的媒体源",
       "columns": 4,
-      "rows": 3,
+      "rows": 2,
       "elements": [
         { "type": "text", "col": 0, "row": 0, "spanCols": 4, "spanRows": 1, "text": "选择要在媒体控制插件中显示的媒体源：" },
-        { "type": "list", "col": 0, "row": 1, "spanCols": 4, "spanRows": 1, "bind": "media.sessions", "key": "selectedApp" },
-        { "type": "button", "col": 1, "row": 2, "spanCols": 1, "spanRows": 1, "text": "取消", "action": "cancel" },
-        { "type": "button", "col": 2, "row": 2, "spanCols": 1, "spanRows": 1, "text": "确定", "action": "ok" }
+        { "type": "list", "col": 0, "row": 1, "spanCols": 4, "spanRows": 1, "bind": "media.sessions", "key": "selectedApp" }
       ]
     }
   ],

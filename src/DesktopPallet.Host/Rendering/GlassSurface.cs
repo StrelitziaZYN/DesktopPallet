@@ -143,6 +143,12 @@ internal sealed class GlassSurface : IDisposable
     }
 
     /// <summary>结束一帧并提交合成交换链。</summary>
+    /// <remarks>
+    /// 固定 Present(1)：把本帧排到下一个 VSync 与 DWM 合成周期。
+    /// 缩放路径会把 SetWindowPos 排在 Present 之后、再 DwmFlush 等待同批落地，
+    /// 使「窗口矩形变化」与「画布内容变化」进入同一个合成批次。
+    /// Present(0) 会绕过 VSync 抢跑，反而让画布先于窗口矩形生效，制造错位帧。
+    /// </remarks>
     public void EndFrame()
     {
         Dc.EndDraw();

@@ -36,6 +36,13 @@ internal interface IWidgetComponent : IDisposable
     /// <summary>停止后台工作进程（关闭组件时回收资源），之后再次取帧/绘制会自动重启。</summary>
     void StopWorker();
 
+    /// <summary>
+    /// 宿主下发当前窗口网格尺寸（托盘被拖动 resize / 配置变更重建后调用）：
+    /// 组件的自适应布局（如媒体控制封面 span 是否放大）必须按实时网格而非创建时配置判断。
+    /// 默认空实现（不关心尺寸的组件忽略即可）。
+    /// </summary>
+    void SetGridSize(int columns, int rows) { }
+
     // ---- 配置界面展示用的元数据 ----
     /// <summary>隔离档位（规范 v2.0 外部组件均为 declarative-host；内置组件为 inproc）。</summary>
     string IsolationTier { get; }

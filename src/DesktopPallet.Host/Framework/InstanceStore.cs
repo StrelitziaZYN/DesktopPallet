@@ -34,6 +34,39 @@ internal sealed class InstanceStore
     /// <summary>最近一次写入/加载被拒的原因（成功为空串），供调用方审计。</summary>
     public string LastRejectReason { get; private set; } = "";
 
+    /// <summary>
+    /// 重新从磁盘加载（不丢弃内存写回结果：仅当文件确实变化时替换）。
+    /// 宿主（如媒体源选择）会直接写本实例存储文件；若组件内 _store 只在构造时读盘，
+    /// 已运行中的组件会一直持有旧值（selectedApp 永不生效）。写回方调用后组件即可读到新值。
+    /// </summary>
+    public void Reload()
+    {
+        Load();
+    }
+
+    /// <summary>
+    /// 若存储文件被外部（宿主媒体源写回等）修改，重新从磁盘加载；未变化时零开销（仅一次 stat）。
+    /// 单线程锁保护：GetFrame / Invoke 均在组件 _gate 内调用。
+    /// </summary>
+    public bool TryReloadIfChanged()
+    {
+        if (_path == null) return false;
+        try
+        {
+            var stamp = File.GetLastWriteTimeUtc(_path);
+            if (stamp == LastWriteUtc) return false;
+            Load();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>磁盘文件修改时间戳（用于检测外部写回）。</summary>
+    public DateTime LastWriteUtc { get; private set; }
+
     // ---------------- 读取 ----------------
 
     private void Load()
@@ -55,6 +88,7 @@ internal sealed class InstanceStore
                 if (prop.Name == "schemaVersion") continue;
                 _data[prop.Name] = prop.Value.GetRawText();
             }
+            try { LastWriteUtc = File.GetLastWriteTimeUtc(_path); } catch { }
         }
         catch (Exception ex)
         {
@@ -174,6 +208,7 @@ internal sealed class InstanceStore
         try
         {
             ConfigStore.WriteAtomic(_path, BuildFileText(_data));
+            try { LastWriteUtc = File.GetLastWriteTimeUtc(_path); } catch { }
             return true;
         }
         catch (Exception ex)

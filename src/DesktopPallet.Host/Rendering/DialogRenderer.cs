@@ -29,14 +29,14 @@ internal readonly record struct DialogLayout(
     RectangleF EditNative);
 
 /// <summary>
-/// 创建托盘 / 更改路径对话框布局：功能区 = 2 行×4 个标准格（448×294），四边各外延 2/5 格（45 / 59），
-/// 窗口 538×412；内容边距 18，标题/输入/提示/按钮按上下两行分配，全部落在功能区内部
-/// （外延带只放区 6 居中纯文字标题与区 3 关闭）。
+/// 创建托盘 / 更改路径对话框布局：功能区 = 1 行×4 个标准格（448×147），四边各外延 2/5 格（45 / 59），
+/// 窗口 538×265。标签 / 输入 / 提示紧凑排在一行功能区内部；保存动作不再占功能区整行，
+/// 而是固定到区 5（右下外延）的图标按钮；区 3 关闭、区 6 居中纯文字标题由 DrawExtChrome 承担。
 /// </summary>
 internal static class DialogLayoutCalculator
 {
-    public static int LogicalWidth(DesktopMetrics metrics) => ExtWindowLayout.FrameWidth(metrics, 4);
-    public static int LogicalHeight(DesktopMetrics metrics) => ExtWindowLayout.FrameHeight(metrics, 2);
+    public static int LogicalWidth(DesktopMetrics metrics) => ExtWindowLayout.FrameWidth(metrics, ExtWindowLayout.CreateTrayCells.Cols);
+    public static int LogicalHeight(DesktopMetrics metrics) => ExtWindowLayout.FrameHeight(metrics, ExtWindowLayout.CreateTrayCells.Rows);
 
     public static DialogLayout Compute(int width, int height, float chromeScale, DesktopMetrics metrics)
     {
@@ -44,21 +44,20 @@ internal static class DialogLayoutCalculator
         var fn = ExtWindowLayout.FunctionRect(width, height, metrics);
         float mx = fn.X + 18f * s;
         float contentW = Math.Max(1f, fn.Width - 36f * s);
-        var label = new RectangleF(mx, fn.Y + 42f * s, contentW, 18f * s);
+        var label = new RectangleF(mx, fn.Y + 10f * s, contentW, 18f * s);
         float editH = 36f * s;
-        float editY = label.Bottom + 10f * s;
+        float editY = label.Bottom + 6f * s;
         float browseW = 36f * s;
         float editW = Math.Max(1f, contentW - browseW - 10f * s);
         var editBox = new RectangleF(mx, editY, editW, editH);
         var browse = new RectangleF(mx + editW + 10f * s, editY, browseW, editH);
-        var hint = new RectangleF(mx + 2f * s, editBox.Bottom + 14f * s, Math.Max(1f, contentW - 4f * s), 18f * s);
+        var hint = new RectangleF(mx + 2f * s, editBox.Bottom + 8f * s, Math.Max(1f, contentW - 4f * s), 18f * s);
         var error = new RectangleF(hint.X, hint.Y, hint.Width, hint.Height);
-        float btnH = 36f * s;
-        float primaryW = 112f * s;
-        float cancelW = 86f * s;
-        float btnY = fn.Bottom - 18f * s - btnH;
-        var primary = new RectangleF(fn.Right - 18f * s - primaryW, btnY, primaryW, btnH);
-        var cancel = new RectangleF(primary.X - 10f * s - cancelW, btnY, cancelW, btnH);
+        // 区 5（右下外延）：与托盘 8 区同源的 chrome 矩形；保存图标按钮命中/绘制共用同一矩形。
+        var chrome = ExtWindowLayout.Chrome(width, height, s, metrics, 0f);
+        var primary = chrome.BottomRight;
+        // 取消按钮已取消：保留空矩形，使 DisplayList 与命中路径无需分支。
+        var cancel = RectangleF.Empty;
         var editNative = new RectangleF(editBox.X + 10f * s, editBox.Y + (editBox.Height - 21f * s) / 2f, Math.Max(1f, editBox.Width - 20f * s), 21f * s);
         return new DialogLayout(label, editBox, browse, hint, error, cancel, primary, editNative);
     }
@@ -92,6 +91,8 @@ internal sealed class DialogScene
     public string Title { get; set; } = "";
     /// <summary>关闭按钮是否被鼠标悬停。</summary>
     public bool CloseHover { get; set; }
+    /// <summary>外延动作（区 1 取消 / 区 5 保存）是否绘制；声明式对话框开启。</summary>
+    public bool ShowChromeActions { get; set; }
     /// <summary>关闭按钮是否被按下。</summary>
     public bool ClosePressed { get; set; }
     /// <summary>标题栏物理高度（自绘一体化标题栏）。</summary>
@@ -317,27 +318,16 @@ internal sealed class DialogRenderer : IDisposable
             rt.DrawText(s.Error, _errorFormat, R(layout.Error), errBrush);
         }
 
-        // 取消按钮
-        DrawButtonBg(rt, layout.Cancel, DialogButton.Cancel, s, light, true, accent, radius, sc);
-        DrawButtonHover(layout.Cancel, radius, DialogButton.Cancel);
-        if (_btnFormat != null)
+        // 主按钮（区 5 右下外延）：普通按钮效果（中性表面 + 1px 中性描边，无强调色衬底），
+        // 显示保存字形 \uE74E；悬浮/按下反馈与其它按钮同源。
+        // 取消按钮与功能区内的文本按钮行已移除，功能区只承载标签 / 输入 / 浏览 / 提示。
+        float chromeRadius = Fluent2.CornerLarge * sc;
+        DrawButtonBg(rt, layout.Primary, DialogButton.Primary, s, light, true, accent, chromeRadius, sc);
+        DrawButtonHover(layout.Primary, chromeRadius, DialogButton.Primary);
+        if (_titleBarGlyphFormat != null)
         {
-            rt.DrawText("取消", _btnFormat, R(layout.Cancel), textBrush);
-        }
-
-        // 主按钮（强调色）：悬浮时叠加高光背景，不再压暗/混色
-        bool pressedPrimary = s.PressedButton == DialogButton.Primary;
-        Color4 primaryColor = pressedPrimary ? Mix(accent, Fluent2.C(0, 0, 0), 0.22f) : accent;
-        using (var primaryBrush = rt.CreateSolidColorBrush(primaryColor))
-        {
-            rt.FillRoundedRectangle(new RoundedRectangle(layout.Primary, radius, radius), primaryBrush);
-        }
-        // 强调色主按钮：叠加低强度高光（保留白字对比度）
-        DrawButtonHover(layout.Primary, radius, DialogButton.Primary, 0.30f);
-        if (_btnFormat != null)
-        {
-            using var whiteBrush = rt.CreateSolidColorBrush(Fluent2.C(255, 255, 255));
-            rt.DrawText(s.PrimaryText, _btnFormat, R(layout.Primary), whiteBrush);
+            using var glyphBrush = rt.CreateSolidColorBrush(Fluent2.IconDefault(light));
+            rt.DrawText("\uE74E", _titleBarGlyphFormat, R(layout.Primary), glyphBrush);
         }
 
         RenderFrame.End(_surface, _display);
@@ -463,6 +453,37 @@ internal sealed class DialogRenderer : IDisposable
             // 与托盘一致：字形铺满整个 32×scale 按钮盒、居中（TrayChrome.IconBoxFactor 仅用于胶囊图标）。
             using var glyphBrush = rt.CreateSolidColorBrush(Fluent2.IconDefault(light));
             rt.DrawText("\uE711", _titleBarGlyphFormat, R(closeRect), glyphBrush);
+        }
+
+        // 外延动作：仅区 5（右下）保存（与「更改路径」对话框同源几何与普通按钮样式）。
+        // 区 1（左下）取消与 Esc / 右上关闭重复，不再绘制；按钮矩形即 chrome.BottomRight，
+        // 由 DialogWindow.HitMediaEntry 在命中层同口径登记。
+        if (s.ShowChromeActions)
+        {
+            float chromeRadius = Fluent2.CornerLarge * sc;
+            var saveRect = chrome.BottomRight;
+            bool saveHover = s.HoverButton == DialogButton.Primary;
+            bool savePressed = s.PressedButton == DialogButton.Primary;
+            using (var saveBg = rt.CreateSolidColorBrush(savePressed
+                ? Fluent2.SubtlePressed(light)
+                : (light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x2D, 0x2D, 0x2D))))
+            {
+                rt.FillRoundedRectangle(new RoundedRectangle(saveRect, chromeRadius, chromeRadius), saveBg);
+            }
+            using (var saveBorder = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 28) : Fluent2.C(255, 255, 255, 36)))
+            {
+                rt.DrawRoundedRectangle(new RoundedRectangle(saveRect, chromeRadius, chromeRadius), saveBorder, 1f);
+            }
+            if (saveHover && !savePressed)
+            {
+                HoverHighlight.DrawGlassEdge(rt, saveRect, chromeRadius, light,
+                    s.AccentR, s.AccentG, s.AccentB, sc, 0.8f, s.PointerX, s.PointerY);
+            }
+            if (_titleBarGlyphFormat != null)
+            {
+                using var saveGlyph = rt.CreateSolidColorBrush(Fluent2.IconDefault(light));
+                rt.DrawText("\uE74E", _titleBarGlyphFormat, R(saveRect), saveGlyph);
+            }
         }
         return chrome;
     }
@@ -769,20 +790,87 @@ internal sealed class DialogRenderer : IDisposable
 
     /// <summary>
     /// 规范 v2.1：绘制 manifest.dialogs[] 编译出的声明式对话框（纯自绘，无原生子窗口）。
-    /// 复用本渲染器的文本格式与同一个 DisplayList，外延 chrome 由 DrawExtChrome 统一承担。
+    /// 统一帧：面板 + 外延 chrome（区 6 标题 / 区 3 关闭）+ 控件元素 + DisplayList 登记；
+    /// 命中/悬停/按下状态由调用方通过 <see cref="DialogControlData"/> 传入（按钮按 Action/Icon 匹配、
+    /// 列表按行索引匹配），绘制与命中共用同一份 spec.Layout 矩形。
     /// </summary>
     public void DrawSpec(DialogSpec spec, DialogScene s, DialogControlData data,
         RectangleF functionRect, float scale)
     {
-        spec.Layout(s.Metrics.CellWidth, s.Metrics.CellHeight, functionRect.X, functionRect.Y, scale);
+        var rt = _rt;
+        if (rt == null) return;
+        float sc = Math.Max(0.5f, scale);
+        EnsureFormats(s.Scale);
+        bool light = s.IsLight;
+        _display.BeginFrame();
+        _surface.BeginFrame();
+
+        RenderFrame.DrawDialogPanel(rt, _surface, new RectangleF(0.5f * sc, 0.5f * sc,
+            Math.Max(1f, s.Width - 1f * sc), Math.Max(1f, s.Height - 1f * sc)), sc,
+            light, s.AccentR, s.AccentG, s.AccentB);
+        DrawExtChrome(rt, s, sc, light);
+
+        spec.Layout(s.Metrics.CellWidth, s.Metrics.CellHeight, functionRect.X, functionRect.Y, sc);
+        // 统一内容块（2 行布局）：把全部元素当一个整体，在它们合并的单元格区域内垂直居中分配，
+        // 消除每格独立垂直居中导致的中间大片留白。元素位置/尺寸在此覆盖（命中与绘制同源）。
+        LayoutUnifiedBlock(spec, data, functionRect, sc);
         foreach (var e in spec.Elements)
         {
-            var state = new DisplayEntryState(false, false, true);
+            bool isBtn = e.Type == "button";
+            string act = e.Action.Length > 0 ? e.Action : e.Icon;
+            bool btnHover = isBtn && data.HoveredAction.Length > 0
+                && string.Equals(act, data.HoveredAction, StringComparison.OrdinalIgnoreCase);
+            bool btnPressed = isBtn && data.PressedAction.Length > 0
+                && string.Equals(act, data.PressedAction, StringComparison.OrdinalIgnoreCase);
+            var state = new DisplayEntryState(btnHover, btnPressed, true);
             _display.Add(e.DisplayId, DialogControlKind(e.Type), e.Rect,
-                $"dialog:{spec.Id}:{e.DisplayId}", state, commandId: e.Action.Length > 0 ? e.Action : null);
-            DialogControlPainter.DrawElement(_rt, e, state, data,
-                s.IsLight, s.AccentR, s.AccentG, s.AccentB, scale,
-                _labelFormat, _hintFormat, _glyphFormat);
+                $"dialog:{spec.Id}:{e.DisplayId}", state, commandId: act.Length > 0 ? act : null);
+            DialogControlPainter.DrawElement(rt, e, state, data,
+                light, s.AccentR, s.AccentG, s.AccentB, sc,
+                _labelFormat, _hintFormat, _glyphFormat, _btnFormat);
+        }
+        RenderFrame.End(_surface, _display);
+    }
+
+    /// <summary>
+    /// 统一内容块布局：把所有元素当作一个整体，计算它们合并后的单元格区域，
+    /// 在区域内按自然高度（text ≈ 32s、list 随条目数自适应）垂直居中、均匀分配；
+    /// 结果直接写回各元素 Rect（与命中层共用，保证点击/悬停/绘制同源）。
+    /// </summary>
+    public static void LayoutUnifiedBlock(DialogSpec spec, DialogControlData data, RectangleF functionRect, float scale)
+    {
+        if (spec.Elements.Count == 0) return;
+        float sc = Math.Max(0.5f, scale);
+        int total = data.ListItems.Count;
+        float rowH = 32f * sc;
+        float pad = 6f * sc;
+        float padOuter = 18f * sc;
+        float gap = 10f * sc;
+
+        // 参与顺序排布的元素（按 manifest 声明顺序）；button 保持自身声明矩形（外延动作由 chrome 承担）。
+        var flow = spec.Elements.FindAll(e => e.Type is "text" or "list" or "input" or "toggle");
+        if (flow.Count == 0) return;
+
+        float NaturalH(DialogSpecElement e) => e.Type switch
+        {
+            "list" => pad * 2f + Math.Max(1, total) * rowH,
+            "input" => 36f * sc,
+            "toggle" => 24f * sc,
+            _ => 22f * sc, // text：单行提示文本的自然高度
+        };
+
+        // 整个功能区（columns×rows 合并单元格）就是画布：functionRect 即 ExtWindowLayout.FunctionRect，
+        // 尺寸 = columns×CellWidth × rows×CellHeight。元素在画布内自上而下顺序排布。
+        float x = functionRect.X + padOuter;
+        float w = Math.Max(1f, functionRect.Width - padOuter * 2f);
+        float y = functionRect.Y + padOuter;
+
+        // 自上而下顺序排布：提示文本 → 紧接着列表，间距小且统一（剩余空间留在末尾，不分散各元素）。
+        foreach (var e in flow)
+        {
+            float h = NaturalH(e);
+            e.Rect = new RectangleF(x, y, w, h);
+            y += h + gap;
         }
     }
 
@@ -806,6 +894,20 @@ internal sealed class DialogControlData
     public int SelectedIndex { get; set; } = -1;
     public bool Checked { get; set; }
     public double Value { get; set; } = -1;
+    /// <summary>列表空态文案（无条目时绘制，如「当前没有检测到媒体源」）。</summary>
+    public string EmptyText { get; set; } = "";
+    /// <summary>列表悬停行索引（-1 表示无）。</summary>
+    public int HoverIndex { get; set; } = -1;
+    /// <summary>列表滚动起点（可见首行索引，按行吸附）。</summary>
+    public int ScrollRow { get; set; }
+    /// <summary>列表每条高度（逻辑像素，随 scale 缩放）。</summary>
+    public float RowHeight { get; set; } = 32f;
+    /// <summary>列表行文字（默认取 ListItems；可单独提供显示文本）。</summary>
+    public IReadOnlyList<string> ListLabels { get; set; } = Array.Empty<string>();
+    /// <summary>当前悬停的按钮 Action（无则空串）。</summary>
+    public string HoveredAction { get; set; } = "";
+    /// <summary>当前按下的按钮 Action（无则空串）。</summary>
+    public string PressedAction { get; set; } = "";
 }
 
 /// <summary>
@@ -817,7 +919,8 @@ internal static class DialogControlPainter
     public static void DrawElement(ID2D1RenderTarget rt, DialogSpecElement e,
         in DisplayEntryState state, DialogControlData data,
         bool light, byte ar, byte ag, byte ab, float scale,
-        IDWriteTextFormat? text, IDWriteTextFormat? small, IDWriteTextFormat? glyph)
+        IDWriteTextFormat? text, IDWriteTextFormat? small, IDWriteTextFormat? glyph,
+        IDWriteTextFormat? button = null)
     {
         var rect = e.Rect;
         if (rect.Width <= 0.5f || rect.Height <= 0.5f) return;
@@ -862,22 +965,42 @@ internal static class DialogControlPainter
             }
             case "button":
             {
-                Color4 fill = e.Action.Equals("cancel", StringComparison.OrdinalIgnoreCase)
-                    ? (light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x2D, 0x2D, 0x2D))
-                    : Fluent2.C(ar, ag, ab);
+                // 普通按钮：与「更改路径」对话框的按钮/外延按钮同源（无强调色衬底，中性表面 + 悬浮/按下反馈），
+                // 主/次按钮一律同一外观，避免把“确定/保存”画成强调色色块。
+                // 图标按钮：e.Icon 非空且无文字 → 在按钮矩形内绘制居中字形（如保存 ）。
+                Color4 fill = light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x2D, 0x2D, 0x2D);
                 using var fillBrush = rt.CreateSolidColorBrush(fill);
                 rt.FillRoundedRectangle(rr, fillBrush);
-                if (state.Pressed || state.Hovered)
+                using var borderBrush = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 28) : Fluent2.C(255, 255, 255, 36));
+                rt.DrawRoundedRectangle(rr, borderBrush, 1f);
+                if (state.Hovered || state.Pressed)
+                {
+                    // 悬浮/按下反馈：与对话框按钮（DrawButtonBg + DrawButtonHover）同源。
+                    // Hover 走 DrawGlassEdge（白光层 + 光向随光标倾斜的 rimlight 亮线），
+                    // 光标坐标优先用调用方传入的指针位置（无则取矩形中心）。
                     DisplayPainter.DrawButtonFeedback(rt, rect, radius, state, light, ar, ag, ab,
                         s, 0.8f, rect.X + rect.Width / 2f, rect.Y + rect.Height / 2f,
-                        pressedFill: false, Fluent2.C(ar, ag, ab));
+                        pressedFill: false, pressedColor: default);
+                }
                 string t = e.Text.Length > 0 ? e.Text : data.Text;
-                if (t.Length > 0 && text != null)
+                if (t.Length > 0 && (button ?? text) != null)
                 {
-                    using var labelBrush = rt.CreateSolidColorBrush(
-                        e.Action.Equals("cancel", StringComparison.OrdinalIgnoreCase)
-                            ? Fluent2.TextPrimary(light) : Fluent2.C(255, 255, 255));
-                    rt.DrawText(t, text, new Rect(rect.X, rect.Y, rect.Width, rect.Height), labelBrush);
+                    using var labelBrush = rt.CreateSolidColorBrush(Fluent2.TextPrimary(light));
+                    var fmt = button ?? text!;
+                    rt.DrawText(t, fmt, new Rect(rect.X, rect.Y, rect.Width, rect.Height), labelBrush);
+                }
+                else if (e.Icon.Length > 0 && glyph != null)
+                {
+                    string glyphText = e.Icon switch
+                    {
+                        "save" => "",
+                        "folder" => "",
+                        "close" => "",
+                        "check" => "",
+                        _ => e.Icon,
+                    };
+                    using var iconBrush = rt.CreateSolidColorBrush(Fluent2.IconDefault(light));
+                    rt.DrawText(glyphText, glyph, new Rect(rect.X, rect.Y, rect.Width, rect.Height), iconBrush);
                 }
                 break;
             }
@@ -914,28 +1037,87 @@ internal static class DialogControlPainter
             }
             case "list":
             {
-                rt.FillRoundedRectangle(rr, surfaceBrush);
+                // 列表矩形由统一内容块布局（LayoutUnifiedBlock）给出，已是自然高度；
+                // 这里直接以此为容器（兼容未走统一布局的调用：高度不足时仍撑到最小一行高）。
+                float rowH0 = Math.Max(8f * s, data.RowHeight * s);
+                float pad0 = 6f * s;
+                int total0 = data.ListItems.Count;
+                float minH = pad0 * 2f + rowH0;
+                float listH = Math.Max(rect.Height, minH);
+                var listBox = new System.Drawing.RectangleF(rect.X, rect.Y, rect.Width, listH);
+                var listRR = new RoundedRectangle(listBox, radius, radius);
+                rt.FillRoundedRectangle(listRR, surfaceBrush);
                 using var border = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 28) : Fluent2.C(255, 255, 255, 36));
-                rt.DrawRoundedRectangle(rr, border, 1f);
-                float rowH = 24f * s;
-                int count = Math.Min(data.ListItems.Count, (int)(rect.Height / Math.Max(1f, rowH)));
-                rt.PushAxisAlignedClip(new Vortice.RawRectF(rect.X + 1f, rect.Y + 1f, rect.Right - 1f, rect.Bottom - 1f),
+                rt.DrawRoundedRectangle(listRR, border, 1f);
+                float rowH = rowH0;
+                float pad = pad0;
+                float listW = listBox.Width;
+                int total = total0;
+                int visible = Math.Max(1, (int)Math.Floor(Math.Max(1f, listBox.Height - pad * 2f) / rowH));
+                bool needScrollbar = total > visible;
+                float scrollW = needScrollbar ? 10f * s : 0f;
+                int scroll = Math.Clamp(data.ScrollRow, 0, Math.Max(0, total - visible));
+                rt.PushAxisAlignedClip(new Vortice.RawRectF(listBox.X + 1f, listBox.Y + 1f, listBox.Right - 1f, listBox.Bottom - 1f),
                     AntialiasMode.Aliased);
-                for (int i = 0; i < count; i++)
+                try
                 {
-                    float y = rect.Y + i * rowH;
-                    if (i == data.SelectedIndex)
+                    if (total == 0)
                     {
-                        using var sel = rt.CreateSolidColorBrush(Fluent2.C(ar, ag, ab, light ? (byte)48 : (byte)72));
-                        rt.FillRoundedRectangle(new RoundedRectangle(
-                            new System.Drawing.RectangleF(rect.X + 2f * s, y, Math.Max(1f, rect.Width - 4f * s), rowH),
-                            4f * s, 4f * s), sel);
+                        if (small != null && data.EmptyText.Length > 0)
+                        {
+                            var emptyRect = new System.Drawing.RectangleF(listBox.X + 12f * s, listBox.Y + pad * 2f,
+                                Math.Max(1f, listBox.Width - 24f * s), rowH);
+                            rt.DrawText(data.EmptyText, small, new Rect(emptyRect.X, emptyRect.Y, emptyRect.Width, emptyRect.Height), subBrush);
+                        }
                     }
-                    if (text != null)
-                        rt.DrawText(data.ListItems[i], text,
-                            new Rect(rect.X + 10f * s, y, Math.Max(1f, rect.Width - 20f * s), rowH), textBrush);
+                    else
+                    {
+                        for (int r = 0; r < visible; r++)
+                        {
+                            int idx = scroll + r;
+                            if (idx >= total) break;
+                            float y = listBox.Y + pad + r * rowH;
+                            var rowRect = new System.Drawing.RectangleF(listBox.X + 4f * s, y + 1f,
+                                Math.Max(1f, listBox.Width - 8f * s - scrollW), Math.Max(1f, rowH - 2f));
+                            float rowRad = 4f * s;
+                            bool selected = idx == data.SelectedIndex;
+                            if (selected)
+                            {
+                                using var sel = rt.CreateSolidColorBrush(Fluent2.C(ar, ag, ab));
+                                rt.FillRoundedRectangle(new RoundedRectangle(rowRect, rowRad, rowRad), sel);
+                            }
+                            else if (idx == data.HoverIndex)
+                            {
+                                using var hov = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 16) : Fluent2.C(255, 255, 255, 22));
+                                rt.FillRoundedRectangle(new RoundedRectangle(rowRect, rowRad, rowRad), hov);
+                            }
+                            if (text != null)
+                            {
+                                var tr = new System.Drawing.RectangleF(rowRect.X + 12f * s, rowRect.Y,
+                                    Math.Max(1f, rowRect.Width - 24f * s), rowRect.Height);
+                                string label = idx < data.ListLabels.Count && data.ListLabels[idx].Length > 0
+                                    ? data.ListLabels[idx] : data.ListItems[idx];
+                                using var labelBrush = rt.CreateSolidColorBrush(selected ? Fluent2.C(255, 255, 255) : Fluent2.TextPrimary(light));
+                                rt.DrawText(label, text, new Rect(tr.X, tr.Y, tr.Width, tr.Height), labelBrush);
+                            }
+                        }
+                    }
                 }
-                rt.PopAxisAlignedClip();
+                finally { rt.PopAxisAlignedClip(); }
+                if (needScrollbar)
+                {
+                    float trackW = 3f * s;
+                    float trackX = listBox.Right - 7f * s;
+                    float trackY = listBox.Y + 8f * s;
+                    float trackH = Math.Max(1f, listBox.Height - 16f * s);
+                    using var tb = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30));
+                    using var thb = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155));
+                    rt.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(trackX, trackY, trackW, trackH), trackW / 2f, trackW / 2f), tb);
+                    float thumbH = Math.Max(20f * s, trackH * visible / total);
+                    int maxScroll = Math.Max(1, total - visible);
+                    float frac = Math.Clamp(scroll / (float)maxScroll, 0f, 1f);
+                    rt.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(trackX, trackY + (trackH - thumbH) * frac, trackW, thumbH), trackW / 2f, trackW / 2f), thb);
+                }
                 break;
             }
         }

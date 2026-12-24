@@ -55,6 +55,8 @@ internal sealed class ResidentHost : IDisposable
             MediaKick = () => MediaProbe.Kick(),
             DialogSpecFor = FindDialogSpec,
         };
+        // MediaProbe 的控制/快照日志接进 host.log（此前事件无人订阅，控制目标不可诊断）。
+        MediaProbe.Log += WriteLog;
         try
         {
             _tray = new TrayIcon("Desktop Pallet");
@@ -719,7 +721,11 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    /// <summary>弹窗选中媒体源后写回实例私有存储 selectedApp，并重载托盘使新源生效。</summary>
+    /// <summary>
+    /// 弹窗选中媒体源后写回实例私有存储 selectedApp：若该实例的托盘窗口仍在运行，
+    /// 复用同一窗口即时刷新（重读存储 + 取新帧 + 重绘），不整机 Reload 重建全部托盘；
+    /// 窗口未运行时才回退到 Reload 让窗口按新配置启动。
+    /// </summary>
     private void ApplyMediaSource(string instanceId, string appId)
     {
         try
@@ -740,7 +746,18 @@ internal sealed class ResidentHost : IDisposable
                 return;
             }
             WriteLog($"media-source selected: {instanceId} -> {appId}");
-            Reload();
+            if (_windows.TryGetValue(instanceId, out var win))
+            {
+                // 运行中的实例即时切换：组件从同一存储文件重新读取 selectedApp，
+                // RequestRefresh 投递到窗口线程完成取帧 + 重绘。
+                win.RequestRefresh();
+                WriteLog($"media-source refresh: {instanceId} (live window)");
+            }
+            else
+            {
+                Reload();
+                WriteLog($"media-source reload: {instanceId} (window not running)");
+            }
         }
         catch (Exception ex)
         {
@@ -867,6 +884,7 @@ internal sealed class ResidentHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        try { MediaProbe.Log -= WriteLog; } catch { }
         try { _metricsPoll?.Dispose(); } catch { }
         try
         {

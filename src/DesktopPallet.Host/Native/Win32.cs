@@ -30,6 +30,8 @@ internal static unsafe class Win32
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    /// <summary>不把旧客户区内容复制到新客户区（避免缩放动画时右侧出现一帧拉伸/重复旧画面的闪烁）。</summary>
+    public const uint SWP_NOCOPYBITS = 0x0100;
     public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_SHOWWINDOW = 0x0040;
     public const uint SWP_HIDEWINDOW = 0x0080;
@@ -570,6 +572,10 @@ internal static unsafe class Win32
     [DllImport("dwmapi.dll")]
     public static extern int DwmIsCompositionEnabled(out int enabled);
 
+    /// <summary>等待 DWM 完成当前所有挂起的合成（窗口几何 / DComp 提交同批落地）。</summary>
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmFlush();
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -617,6 +623,8 @@ internal static unsafe class Win32
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_APP_SUBMIT = WM_APP + 40;
     public const uint WM_APP_EDIT_CHANGED = WM_APP + 41;
+    /// <summary>媒体源弹窗：后台会话集合变化通知 UI 线程刷新列表（DialogWindow MediaSource 模式）。</summary>
+    public const uint WM_APP_MEDIA_REFRESH = WM_APP + 42;
     public const int GWLP_WNDPROC = -4;
     public const int EM_SETSEL = 0x00B1;
     public const int EM_LIMITTEXT = 0x00C5;

@@ -31,6 +31,12 @@ internal static class MediaProbe
         public double DurationSec { get; init; }
         /// <summary>音视频封面缓存文件路径（无封面为空串）。</summary>
         public string CoverPath { get; set; } = "";
+
+        /// <summary>
+        /// 会话稳定标识：同一 appId 的 GSMTC 会话被系统回收后重建（新 Session 对象、同一 appId）时，
+        /// 用这个标识判断是否仍是同一会话；内容变化会改变该值。
+        /// </summary>
+        public string StableId => AppId + "|" + Title + "|" + Artist + "|" + (Playing ? "1" : "0");
     }
 
     private static readonly object Gate = new();
@@ -43,7 +49,11 @@ internal static class MediaProbe
     /// <summary>当前仍在执行的 GSMTC 读取任务；系统媒体服务无响应时保持挂起，后续刷新跳过而不堆叠新任务。</summary>
     private static Task<List<Session>>? _inflight;
     private static long _inflightStartedTick;
+    /// <summary>最近一次成功刷新后会话摘要（AppId|Title|Artist|Playing 排序），仅在变化时广播 SnapshotChanged。</summary>
+    private static string _lastSignature = "";
     public static event Action<string>? Log;
+    /// <summary>会话集合内容变化（新增/移除/切歌/播放状态变化）时在后台线程触发；订阅方自行切回 UI 线程。</summary>
+    public static event Action? SnapshotChanged;
 
     /// <summary>启动后台刷新计时器（幂等）。</summary>
     public static void EnsureStarted()
@@ -331,12 +341,24 @@ internal static class MediaProbe
         try
         {
             var list = task.GetAwaiter().GetResult();
+            string signature = BuildSignature(list);
+            bool changed = false;
             lock (Gate)
             {
                 Cache.Clear();
                 Cache.AddRange(list);
                 _lastError = "";
                 _lastRefreshTick = Environment.TickCount64;
+                if (!string.Equals(signature, _lastSignature, StringComparison.Ordinal))
+                {
+                    _lastSignature = signature;
+                    changed = true;
+                }
+            }
+            if (changed)
+            {
+                try { SnapshotChanged?.Invoke(); }
+                catch (Exception ex) { Log?.Invoke("[media] snapshot-handler-fail: " + ex.Message); }
             }
         }
         catch (Exception ex)
@@ -344,6 +366,17 @@ internal static class MediaProbe
             var inner = ex.GetBaseException();
             lock (Gate) { _lastError = inner.GetType().Name + ": " + inner.Message; }
         }
+    }
+
+    /// <summary>会话集合摘要（按 AppId+标题+作者+播放态排序），用于仅在内容变化时通知订阅方。</summary>
+    private static string BuildSignature(List<Session> list)
+    {
+        if (list.Count == 0) return "";
+        var parts = new List<string>(list.Count);
+        foreach (var s in list)
+            parts.Add(s.AppId + "|" + s.Title + "|" + s.Artist + "|" + (s.Playing ? "1" : "0"));
+        parts.Sort(StringComparer.Ordinal);
+        return string.Join("\n", parts);
     }
 
     /// <summary>
@@ -397,8 +430,30 @@ internal static class MediaProbe
                     var timeline = s.GetTimelineProperties();
                     if (timeline != null)
                     {
-                        position = Math.Max(0, timeline.Position.TotalSeconds);
                         duration = Math.Max(0, timeline.EndTime.TotalSeconds);
+                        // GSMTC 的 timeline.Position 是最近一次「系统更新」时的快照（LastUpdatedTime），
+                        // 浏览器等播放器不会持续推送时间轴，直接读 Position 会长期不动。
+                        // 播放中按「快照位置 + 快照至今的流逝时间」外推，才能让进度条实时前进。
+                        double basePos = Math.Max(0, timeline.Position.TotalSeconds);
+                        if (playing && duration > 0)
+                        {
+                            double elapsed = 0;
+                            try
+                            {
+                                var updated = timeline.LastUpdatedTime;
+                                var now = DateTimeOffset.UtcNow;
+                                if (updated > DateTimeOffset.MinValue && updated < now)
+                                    elapsed = (now - updated).TotalSeconds;
+                                // 时钟回拨/跨设备偏差：限制外推上限（不超过一个窗口时长），避免进度条瞬间跳到底
+                                elapsed = Math.Clamp(elapsed, 0, Math.Min(3600, Math.Max(1, duration - basePos)));
+                            }
+                            catch { elapsed = 0; }
+                            position = Math.Min(duration, basePos + elapsed);
+                        }
+                        else
+                        {
+                            position = basePos;
+                        }
                     }
                 }
                 catch { /* 时间轴不可用时进度条退化为隐藏 */ }
@@ -443,35 +498,44 @@ internal static class MediaProbe
     }
 
     /// <summary>
-    /// 执行媒体控制动作。appId 为空时作用于首个“正在播放”的会话（否则第一个会话）。
+    /// 执行媒体控制动作。appId 为空时作用于首个“正在播放”的会话（否则第一个会话）；
+    /// resetMs 为请求前的硬性时长上限（0 表示沿用默认 1200ms），返回 (是否成功, 实际作用会话 AppId, 失败原因)。
     /// action: toggle / play / pause / next / prev。调用方负责能力位与用户手势门控。
     /// </summary>
-    public static bool Control(string appId, string action)
+    public static bool Control(string appId, string action, out string actualAppId, out string error, int timeoutMs = 1200)
     {
+        actualAppId = "";
+        error = "";
         action = (action ?? "").Trim().ToLowerInvariant();
-        if (action.Length == 0) return false;
+        if (action.Length == 0) { error = "empty-action"; return false; }
         try
         {
             // 有界等待：GSMTC 无响应时不让宿主 UI 线程无限期卡住；读取结果由后台刷新循环异步更新
             var task = Task.Run(() => ControlAsync(appId ?? "", action));
-            if (!task.Wait(1200))
+            int wait = Math.Clamp(timeoutMs, 300, 3000);
+            if (!task.Wait(wait))
             {
                 lock (Gate) { _lastError = "control-timeout: 系统媒体服务(GSMTC) 未响应"; }
+                error = "control-timeout";
                 return false;
             }
-            return task.GetAwaiter().GetResult();
+            var (ok, used) = task.GetAwaiter().GetResult();
+            actualAppId = used;
+            if (!ok && error.Length == 0) error = used.Length == 0 ? "no-session" : "control-rejected";
+            return ok;
         }
         catch (Exception ex)
         {
             lock (Gate) { _lastError = "control: " + ex.GetBaseException().Message; }
+            error = ex.GetBaseException().GetType().Name + ": " + ex.GetBaseException().Message;
             return false;
         }
     }
 
-    private static bool ControlAsync(string appId, string action)
+    private static (bool Ok, string ActualAppId) ControlAsync(string appId, string action)
     {
         var mgr = Complete(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), 900);
-        if (mgr == null) return false;
+        if (mgr == null) return (false, "");
         var sessions = mgr.GetSessions();
         Windows.Media.Control.GlobalSystemMediaTransportControlsSession? target = null;
         if (appId.Length > 0)
@@ -498,7 +562,7 @@ internal static class MediaProbe
             }
         }
         target ??= sessions.Count > 0 ? sessions[0] : null;
-        if (target == null) return false;
+        if (target == null) return (false, "");
 
         bool ok;
         switch (action)
@@ -508,10 +572,10 @@ internal static class MediaProbe
             case "pause": ok = CompleteBool(target.TryPauseAsync(), 900); break;
             case "next": ok = CompleteBool(target.TrySkipNextAsync(), 900); break;
             case "prev": ok = CompleteBool(target.TrySkipPreviousAsync(), 900); break;
-            default: return false;
+            default: return (false, "");
         }
-        Log?.Invoke($"[media] control appId={appId} action={action} ok={ok}");
-        return ok;
+        Log?.Invoke($"[media] control requestedAppId={appId} actualAppId={target.SourceAppUserModelId} action={action} ok={ok}");
+        return (ok, target.SourceAppUserModelId ?? "");
     }
 
     private const long MaxCoverBytes = 2 * 1024 * 1024;
@@ -574,11 +638,19 @@ internal static class MediaProbe
         if (k.Contains("foobar")) return "foobar2000";
         if (k.Contains("vlc")) return "VLC";
         if (k.Contains("potplayer") || k.Contains("potplayermini")) return "PotPlayer";
+        if (k.Contains("applemusic")) return "Apple Music";
         // 取最后一段并去掉 .exe
         string name = appId;
         int slash = Math.Max(name.LastIndexOf('\\'), name.LastIndexOf('/'));
         if (slash >= 0 && slash + 1 < name.Length) name = name[(slash + 1)..];
         if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name[..^4];
+        // 未命中的 UWP 包标识（如 AppleInc.AppleMusicWin_xxx!App）：取包名段、去哈希后缀。
+        int bang = name.IndexOf('!');
+        if (bang > 0) name = name[..bang];
+        int lastDot = name.LastIndexOf('.');
+        if (lastDot >= 0 && lastDot + 1 < name.Length) name = name[(lastDot + 1)..];
+        int underscore = name.IndexOf('_');
+        if (underscore > 0) name = name[..underscore];
         return string.IsNullOrWhiteSpace(name) ? appId : name;
     }
 

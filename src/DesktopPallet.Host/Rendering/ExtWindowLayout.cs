@@ -43,9 +43,12 @@ internal static class ExtWindowLayout
             Math.Max(1f, FunctionRect(width, height, metrics).Height), titleTextWidth, 0);
     }
 
-    /// <summary>三窗口格数（功能区列×行）：组件管理 3 行×7 列（左 3×3 + 右 3×4），
-    /// 创建托盘 / 更改路径 2 行×4 列，媒体源 3 行×4 列。</summary>
+    /// <summary>窗口格数（功能区列×行）：组件管理 3 行×7 列（左 3×3 + 右 3×4），
+    /// 创建托盘 / 更改路径 1 行×4 列（保存动作移到区 5 外延右下后不再需要整行按钮）。
+    /// 媒体源选择改用插件 manifest dialogs["mediaSource"] 的 columns×rows，由 DialogWindow 按 spec 计算窗口尺寸。</summary>
     public static (int Cols, int Rows) ManagerCells => (7, 3);
-    public static (int Cols, int Rows) CreateTrayCells => (4, 2);
-    public static (int Cols, int Rows) MediaSourceCells => (4, 3);
+    public static (int Cols, int Rows) CreateTrayCells => (4, 1);
+
+    /// <summary>未声明 dialogs["mediaSource"] 时的回退格数（与官方媒体控制 manifest 的 4×3 一致）。</summary>
+    public static (int Cols, int Rows) MediaSourceFallbackCells => (4, 3);
 }

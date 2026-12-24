@@ -35,6 +35,9 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     private readonly Dictionary<string, string> _perfTooltips = new(StringComparer.Ordinal);
     private string _statusOverride = "";
     private long _statusOverrideAt;
+    /// <summary>宿主实时下发的托盘网格尺寸（resize 后更新；0 = 未下发，回退创建时配置）。</summary>
+    private int _liveCols;
+    private int _liveRows;
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
 
     public event Action<WidgetEffect>? EffectRequested;
@@ -45,6 +48,13 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     public WidgetDescriptor Descriptor => _descriptor;
     public bool SupportsCanvas => false;
     public string InstanceId => _instance?.InstanceId ?? "";
+
+    /// <summary>宿主下发实时网格尺寸：resize/重建后更新，组件自适应布局按此判定。</summary>
+    public void SetGridSize(int columns, int rows)
+    {
+        if (columns > 0) _liveCols = columns;
+        if (rows > 0) _liveRows = rows;
+    }
 
     private DeclarativeWidgetComponent(WidgetPackageManifest manifest, WidgetDescriptor descriptor,
         string theme, double dpiScale, WidgetInstanceConfig? instance, Action<string>? log)
@@ -553,18 +563,24 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         var s = SelectedSession();
         if (s == null)
         {
-            // 无会话时给出可见的降级状态与重试入口，而不是空白托盘
+            // 无会话时给出可见的降级状态与重试入口，而不是空白托盘。
+            // 已显式选定 selectedApp 但该应用当前没有会话 → 明确提示「已选媒体源未运行」，并允许点击重试。
             string err = MediaProbe.LastError;
             bool timeout = err.Contains("timeout", StringComparison.OrdinalIgnoreCase)
                 || err.Contains("超时", StringComparison.OrdinalIgnoreCase);
-            string reason = timeout ? "系统媒体服务无响应" : "未检测到正在播放的媒体";
+            string selected = _store.GetString("selectedApp");
+            string reason = timeout ? "系统媒体服务无响应"
+                : (selected.Length > 0 ? "已选媒体源未运行" : "未检测到正在播放的媒体");
+            string sub = selected.Length > 0 ? MediaProbe.FriendlyAppName(selected) + " · 点击重新检测" : "点击重新检测";
+            string reasonTip = selected.Length > 0
+                ? "已选定媒体源：" + MediaProbe.FriendlyAppName(selected) + "（当前没有活动媒体会话）。请启动该应用播放媒体，或点击左下角设置重新选择媒体源。"
+                : reason + "。请确认音乐软件或浏览器正在播放媒体后点击重试。";
             items.Add(new WidgetFrameItem
             {
                 Text = reason,
-                SubText = "点击重新检测",
+                SubText = sub,
                 Icon = "media",
-                Tooltip = reason + "。请确认音乐软件或浏览器正在播放媒体后点击重试。"
-                    + (err.Length > 0 ? "（" + err + "）" : ""),
+                Tooltip = reasonTip + (err.Length > 0 ? "（" + err + "）" : ""),
                 CommandId = "media.retry",
                 SpanCols = 1,
                 SpanRows = 1,
@@ -573,48 +589,54 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             return;
         }
 
-        int cols = Math.Max(1, _instance?.Columns ?? _descriptor.Columns);
-        int rows = Math.Max(1, _instance?.Rows ?? _descriptor.Rows);
-        // 横纵占格数保持一致（正方形），至少 1 格；网格够大时放大到 2×2
-        int coverSpan = (cols >= 4 && rows >= 2) ? 2 : 1;
+        // 优先宿主实时下发的网格尺寸（拖动 resize 后会变）；未下发时回退创建时配置。
+        int cols = Math.Max(1, _liveCols > 0 ? _liveCols : (_instance?.Columns ?? _descriptor.Columns));
+        int rows = Math.Max(1, _liveRows > 0 ? _liveRows : (_instance?.Rows ?? _descriptor.Rows));
         double progress = s.DurationSec > 0 ? Math.Clamp(s.PositionSec / s.DurationSec, 0, 1) : -1;
         string title = string.IsNullOrWhiteSpace(s.Title) ? "未知曲目" : s.Title;
         string artist = string.IsNullOrWhiteSpace(s.Artist) ? "未知作者" : s.Artist;
         string state = s.Playing ? "正在播放" : "已暂停";
         string tip = title + "\n" + artist + " · " + s.AppName + "（" + state + "）";
 
-        // 与宿主一致的 Pack 判定：信息区「一行三列」必须落在可见网格内
-        var probe = WidgetGridLayout.Pack(cols, new[]
-        {
-            new WidgetGridSpan(coverSpan, coverSpan),
-            new WidgetGridSpan(3, 1),
-        });
-        bool infoFits = false;
-        if (probe.Placements.Count > 1)
-        {
-            var ip = probe.Placements[1];
-            // 3 列被夹小说明单元格空间不足：此时信息改走封面悬浮提示，进度条落到封面下方
-            infoFits = ip.SpanCols == 3 && ip.Col + ip.SpanCols <= cols && ip.Row + ip.SpanRows <= rows;
-        }
+        // 媒体控制布局矩阵（已确认，按「行数 × 列数」决定，只有三种形态）：
+        //   形态 A 仅封面           ：封面占满 N×N（N = 行数）；多余列留白，不再拉宽封面。
+        //   形态 B 上封面+下信息条  ：封面 N×N，信息条在封面正下方，宽度 = 封面宽度（N 列）；
+        //   形态 C 封面+信息横向并排：仅 1 行 + 列数 ≥ 3 时触发，封面 1×1，信息在右只随列数加宽。
+        // 逐行规则：
+        //   1 行：1 列=仅封面；2 列=仅封面右侧留白；3 列及以后=形态 C，只加宽信息条；
+        //   2 行：1 列=形态 B；2 列=仅封面；3 列及以后=仅封面右侧留白；
+        //   3 行：1 列=形态 B；2 列=形态 B；3 列=仅封面；4 列及以后=仅封面右侧留白。
+        // 严格按逐行矩阵（行数 = rows，列数 = cols）：
+        //   1 行：1 列 → A 仅封面(1×1)；2 列 → A 仅封面(1×1 右侧留白)；>=3 列 → C 横向并排（信息随列数加宽）。
+        //   2 行：1 列 → B 上封面(1×1)+下信息(1 列)；>=2 列 → A 仅封面(2×2，右侧留白)。
+        //   3 行：1 列 → B(封面 1×1 + 信息 1 列)；2 列 → B(封面 2×2 + 信息 2 列)；
+        //          3 列 → A 仅封面(3×3)；>=4 列 → A 仅封面(3×3 右侧留白)。
+        // 一般化：封面恒为 N×N（N = rows，不放大不缩小）；B 的信息条宽度 = 封面宽度（N 列）。
+        // 泛化（与已确认的逐行矩阵一致并覆盖更高行数）：
+        //   C 横向并排：仅 1 行且 cols >= 3；
+        //   B 上封面下信息：cols < rows（列数不足一行高，信息条放封面下方，宽度 = 封面宽度）；
+        //   A 仅封面：其余（cols >= rows，多维时多余列留白）。
+        bool horizontalInfo = rows == 1 && cols >= 3;
+        bool stackedInfo = !horizontalInfo && cols < rows;
 
-        items.Add(new WidgetFrameItem
+        if (horizontalInfo)
         {
-            Text = "",
-            Icon = "",
-            CoverPath = s.CoverPath,
-            Vinyl = true,
-            Spin = s.Playing,
-            SpanCols = coverSpan,
-            SpanRows = coverSpan,
-            CellAnchor = "center",
-            CommandId = "media.toggle:" + s.AppId,
-            Tooltip = tip,
-            // 信息移入悬浮提示后，进度条挂在封面条目上，绘制在封面下方
-            Value = infoFits ? -1 : progress,
-        });
-
-        if (infoFits)
-        {
+            // 形态 C：1 行 + 列数 ≥ 3。封面 1×1 在左；信息区占剩余列数（只加宽信息，不放大封面）。
+            int infoCols = Math.Max(2, cols - 1);
+            items.Add(new WidgetFrameItem
+            {
+                Text = "",
+                Icon = "",
+                CoverPath = s.CoverPath,
+                Vinyl = true,
+                Spin = s.Playing,
+                SpanCols = 1,
+                SpanRows = 1,
+                CellAnchor = "center",
+                CommandId = "media.toggle:" + s.AppId,
+                Tooltip = tip,
+                Value = -1,
+            });
             items.Add(new WidgetFrameItem
             {
                 Text = title,
@@ -622,16 +644,74 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 Icon = "",
                 Tooltip = tip,
                 Value = progress,
-                SpanCols = 3,
+                Marquee = true,
+                SpanCols = infoCols,
                 SpanRows = 1,
                 CellAnchor = "center",
             });
+            return;
         }
+
+        // 封面 N×N：N = min(行数, 列数)——列数不足时按可用宽度裁剪（如 2 行 1 列 → 封面 1×1）。
+        int coverN = Math.Max(1, Math.Min(rows, cols));
+        if (stackedInfo)
+        {
+            // 形态 B：上封面 + 下信息条；信息条宽度 = 封面宽度（N 列）。
+            items.Add(new WidgetFrameItem
+            {
+                Text = "",
+                Icon = "",
+                CoverPath = s.CoverPath,
+                Vinyl = true,
+                Spin = s.Playing,
+                SpanCols = coverN,
+                SpanRows = coverN,
+                CellAnchor = "center",
+                CommandId = "media.toggle:" + s.AppId,
+                Tooltip = tip,
+                Value = -1,
+            });
+            items.Add(new WidgetFrameItem
+            {
+                Text = title,
+                SubText = artist,
+                Icon = "",
+                Tooltip = tip,
+                Value = progress,
+                Marquee = true,
+                SpanCols = coverN,
+                SpanRows = 1,
+                CellAnchor = "center",
+            });
+            return;
+        }
+
+        // 形态 A：仅封面，占满 coverN×coverN；多余列留白；标题与播放进度在 tooltip。
+        items.Add(new WidgetFrameItem
+        {
+            Text = "",
+            Icon = "",
+            CoverPath = s.CoverPath,
+            Vinyl = true,
+            Spin = s.Playing,
+            SpanCols = coverN,
+            SpanRows = coverN,
+            CellAnchor = "center",
+            CommandId = "media.toggle:" + s.AppId,
+            Tooltip = tip,
+            Value = -1,
+        });
     }
 
-    /// <summary>当前选定媒体源：实例存储 selectedApp 优先，其次首个正在播放，最后首个会话。</summary>
+    /// <summary>
+    /// 当前选定媒体源：实例存储 selectedApp 优先；未选定（空）才回退「首个正在播放 / 首个会话」。
+    /// 注意：selectedApp 一旦显式选定就始终优先，不能因为未在播放而被播放中的其它源抢走。
+    /// </summary>
     private MediaProbe.Session? SelectedSession()
     {
+        // 宿主媒体源选择等外部写回会直接改本实例存储文件；先按文件修改时间判断是否需要重读，
+        // 否则长期驻留的组件只认构造时读到的旧 selectedApp，切换媒体源后看起来「没生效」。
+        _store.TryReloadIfChanged();
         var sessions = MediaProbe.GetSessions();
         if (sessions.Count == 0) return null;
         string selected = _store.GetString("selectedApp");
@@ -639,6 +719,9 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         {
             foreach (var s in sessions)
                 if (string.Equals(s.AppId, selected, StringComparison.OrdinalIgnoreCase)) return s;
+            // 已选定但当前会话列表找不到（应用已关闭/会话尚未注册）：仍返回空，由 AppendMediaControl 给出降级状态，
+            // 不再静默回退到其它正在播放的源，否则用户会看到"切了源却还是旧的"。
+            return null;
         }
         foreach (var s in sessions) if (s.Playing) return s;
         return sessions[0];
@@ -752,7 +835,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                     });
                     break;
                 }
-                case "multiSelect":
+                // type 已 ToLowerInvariant，case 必须同样为全小写；否则驼峰字段类型会静默落入 default
+                case "multiselect":
                 {
                     bool all = IsAllApps(f);
                     frame.Items.Add(new WidgetFrameItem
@@ -808,7 +892,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                     }
                     break;
                 }
-                case "perfItems":
+                case "perfitems":
                 {
                     // 系统指标逐项显隐 + 拖拽排序（v2.0）：列表来自 PerfPresenter 与 orderField/enabledField 合并结果。
                     var raw = BuildPerfRawItems();
@@ -990,6 +1074,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             if (id.StartsWith("media.select:", StringComparison.Ordinal))
             {
                 _store.SetString("selectedApp", id.Substring("media.select:".Length));
+                Log($"media-select: {InstanceId} -> {id.Substring("media.select:".Length)}");
                 _settingsMode = false;
                 return new WidgetResult { Handled = true };
             }
@@ -1116,8 +1201,15 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         action = action.Trim().ToLowerInvariant();
         if (action == "playpause") action = "toggle";
         if (action is not ("toggle" or "play" or "pause" or "next" or "prev")) return;
-        bool ok = MediaProbe.Control(appId, action);
-        Log($"media-command: {action} app={appId} ok={ok}");
+        bool ok = MediaProbe.Control(appId, action, out string actualAppId, out string error);
+        // 诊断日志：同时记录请求目标与 GSMTC 实际命中的会话，目标不一致（例如回退到正在播放的其它源）一目了然。
+        Log($"media-command: {action} app={appId} actual={actualAppId} ok={ok}" + (error.Length > 0 ? " err=" + error : ""));
+        if (!ok || !string.Equals(appId, actualAppId, StringComparison.OrdinalIgnoreCase))
+        {
+            _statusOverride = ok ? "媒体控制已作用于 " + MediaProbe.FriendlyAppName(actualAppId)
+                : "媒体控制失败：" + (error.Length > 0 ? error : "未知原因");
+            _statusOverrideAt = Environment.TickCount64;
+        }
     }
 
     private void ExecuteOpenFolder()

@@ -153,6 +153,12 @@ public sealed class WidgetFrameItem
     public bool Spin { get; set; }
 
     /// <summary>
+    /// 跑马灯：标题/副文本超出可用宽度时横向循环滚动（可选，默认 false 静态截断）。
+    /// 由宿主按 30fps 驱动滚动相位；文本宽度未超宽时仍静态绘制。
+    /// </summary>
+    public bool Marquee { get; set; }
+
+    /// <summary>
     /// 元素内容在其所占单元格区域内的位置（九宫格锚点）：
     /// topLeft / topCenter / topRight / centerLeft / center / centerRight / bottomLeft / bottomCenter / bottomRight；
     /// 默认 topCenter（水平居中、贴单元格顶部，对应桌面条目“图标在上、名称在下”）。未知值回退默认。

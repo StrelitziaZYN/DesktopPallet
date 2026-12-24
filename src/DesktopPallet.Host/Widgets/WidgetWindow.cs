@@ -55,6 +55,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private const uint TIMER_SCROLL = 5;
     private const uint TIMER_HOVER = 6;
     private const uint TIMER_SPIN = 7;
+    private const uint TIMER_SNAP_ANIM = 8;
     private const int AnimationIntervalMs = 15;
     private const int HoverAnimationIntervalMs = 15;
     private const int SpinIntervalMs = 33;
@@ -110,9 +111,14 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private readonly WidgetScene _scene = new();
     private readonly HashSet<string> _requested = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _failed = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>封面已请求的位图边长（按单元格尺寸变化重新以更大尺寸加载）。</summary>
+    private readonly Dictionary<string, int> _coverSizes = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _folderPath;
     private readonly IWidgetComponent? _external;
     private WidgetFrame? _externalFrame;
+    /// <summary>外部组件帧签名（内容+布局+悬停/状态），帧未变化时跳过重绘与 DComp 提交（空闲降载）。</summary>
+    private string _externalFrameSignature = "";
+    private bool _renderDirty = true;
 
     // ---- 内容区自绘（ABI 2）：canvas 模式只画位图 + 热点命中，不构建条目 ----
     private readonly bool _canvasMode;
@@ -163,6 +169,14 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private bool _animating;
     private bool _animResizing;
     private long _animLastTick;
+
+    // 整格吸附动画：唯一允许改变窗口矩形的路径，按 VSync 节奏每帧一次原子提交。
+    // 只让被拖的边逼近目标整格边，锚定边恒不变；快速拖动时只更新目标、不打断当前帧，
+    // 因此同一合成周期内不会堆叠多次 SetWindowPos / Present（消除快拖残留的错位帧）。
+    private bool _snapAnimating;
+    private int _snapAnimEdges;
+    private int _snapAnimTargetL, _snapAnimTargetT, _snapAnimTargetR, _snapAnimTargetB;
+    private long _snapAnimLastTick;
 
     // 滚动动画：视觉偏移从 _scrollFrom 缓动到 _scrollTarget（目标恒为整格，结束后精确对齐网格）
     private bool _scrollAnimating;
@@ -372,7 +386,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
         if (_external != null)
         {
+            _external.SetGridSize(_args.Columns, _args.Rows);
             RefreshExternal();
+            _renderDirty = true;
             StartExternalTimer();
             // File 能力 + 有效 folderPath：监听目录变化，防抖后自动触发一次 tick 拉新帧
             if (ExternalUsesScope) StartWatcher();
@@ -602,8 +618,12 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                     SpanRows = fi.SpanRows,
                     CellAnchor = string.IsNullOrWhiteSpace(fi.CellAnchor) ? WidgetLayoutSpec.DefaultCellAnchor : fi.CellAnchor,
                     CoverPath = fi.CoverPath ?? "",
+                    // 未声明图标/封面、且无真实 target 的纯文本条目（如媒体控制信息区）：
+                    // 不应出现灰色占位图标，也不应占用图标高度。
+                    Iconless = scopeEntry == null && string.IsNullOrEmpty(fi.Icon) && string.IsNullOrEmpty(fi.CoverPath),
                     Vinyl = fi.Vinyl,
                     Spin = fi.Spin,
+                    Marquee = fi.Marquee,
                     // 规范 v2.1：ui.primitives 现有 spanCols/spanRows/cellAnchor 映射为 1 格 1 元素
                     Elements = new List<WidgetGridElement> { WidgetGridElement.Full },
                 });
@@ -649,6 +669,11 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         {
             _scene.ScrollOffset = SnapScroll(_scene.ScrollOffset);
         }
+        // 格尺寸始终按「当前场景网格宽 / 布局行列数」推导（与 ApplyAnimatedGeometry 同一口径），
+        // 动画未开始时也不回退到桌面默认 112px——否则按新列数×旧格宽排布会溢出旧窗口右侧导致闪烁。
+        // 静止态下 GridWidth == cols*CellWidth，故结果与桌面度量一致。
+        _scene.AnimCellWidth = _scene.GridWidth / (float)Math.Max(1, cols);
+        _scene.AnimCellHeight = _scene.GridHeight / (float)Math.Max(1, rows);
         // 周期刷新时保留悬停项（条目数/顺序未变时悬浮高亮与 tooltip 不应闪烁消失）
         _scene.HoverIndex = prevHover >= 0 && prevHover < items.Count ? prevHover : -1;
         if (_selectedPath.Length > 0)
@@ -669,13 +694,13 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         SyncSpinTimer();
     }
 
-    /// <summary>存在「播放中的黑胶封面」时启用低频旋转重绘（33ms ≈ 30fps），暂停/无封面时停表。</summary>
+    /// <summary>存在「播放中的黑胶封面」或存在跑马灯条目时启用低频重绘（33ms ≈ 30fps），否则停表。</summary>
     private void SyncSpinTimer()
     {
         bool active = false;
         foreach (var it in _scene.Items)
         {
-            if (it.Vinyl && it.Spin) { active = true; break; }
+            if ((it.Vinyl && it.Spin) || it.Marquee) { active = true; break; }
         }
         if (active && !_spinTimerOn)
         {
@@ -689,18 +714,29 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         }
     }
 
-    private void SetWindowGeometry(int screenX, int screenY, int width, int height)
+    /// <param name="resizeGeometry">
+    /// true 表示这是「缩放导致的矩形变化」：必须带 SWP_NOCOPYBITS，禁止系统把旧客户区位图
+    /// 复制/平移到新矩形。默认 SetWindowPos 会做这次位图补偿，于是画布锚点随客户区原点
+    /// 左移时，右/下对齐的关闭按钮等内容先被整体平移一格，等新画布到达再被拉回，
+    /// 视觉上就是「边缘 / 关闭按钮位移又弹回」。
+    /// </param>
+    private void SetWindowGeometry(int screenX, int screenY, int width, int height, bool resizeGeometry = false)
     {
+        uint flags = Win32.SWP_NOACTIVATE | (resizeGeometry ? Win32.SWP_NOCOPYBITS : 0);
         if (_mode == "workerw-desktop" && _embedParent != IntPtr.Zero)
         {
             var pt = new Win32.POINT(screenX, screenY);
             Win32.ScreenToClient(_embedParent, ref pt);
-            Win32.SetWindowPos(_hwnd, Win32.HWND_TOP, pt.X, pt.Y, width, height, Win32.SWP_NOACTIVATE);
+            // 桌面嵌入模式：把屏幕矩形换算到父窗口客户区坐标后一次提交。
+            Win32.SetWindowPos(_hwnd, Win32.HWND_TOP, pt.X, pt.Y, width, height, flags);
         }
         else
         {
-            Win32.SetWindowPos(_hwnd, IntPtr.Zero, screenX, screenY, width, height, Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
+            Win32.SetWindowPos(_hwnd, IntPtr.Zero, screenX, screenY, width, height,
+                Win32.SWP_NOZORDER | flags);
         }
+        // 注意：此处不放任何诊断/日志 I/O。缩放路径必须在 Present 之后调用本方法，
+        // 再 DwmFlush 等待窗口矩形与画布在同一次 DWM 合成中落地。
     }
 
     /// <summary>外部（配置热更新）要求移动到指定位置：受互斥/桌面边界约束，吸附网格并平滑过渡；无变化则不动。</summary>
@@ -819,6 +855,10 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _scene.Height = Math.Max(1, _curH);
         _scene.GridWidth = Math.Max(1, _curW - extX * 2);
         _scene.GridHeight = Math.Max(1, _curH - extY * 2);
+        // 拖动缩放动画中的当前帧格尺寸：按窗口动画尺寸插值（布局行列数已切到目标值），
+        // 让元素矩形随拖动平滑变形而非瞬间跳变。
+        _scene.AnimCellWidth = _scene.GridWidth / (float)Math.Max(1, _scene.Columns);
+        _scene.AnimCellHeight = _scene.GridHeight / (float)Math.Max(1, _scene.Rows);
         _scene.ScrollOffset = _scrollAnimating
             ? Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll)
             : SnapScroll(_scene.ScrollOffset);
@@ -890,6 +930,44 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         RenderNow("manual-refresh");
     }
 
+    /// <summary>
+    /// 外部组件内容签名：涵盖全部绘制相关视觉状态（帧内容、标题/槽位、滚动、尺寸、主题与图标就绪状态）。
+    /// 与上一次绘制一致且无动画/交互时，RenderNow 直接跳过 D2D 绘制与 DComp 提交（空闲窗口零渲染开销）。
+    /// 悬停/指针/按下等交互状态不纳入签名：鼠标移动本身会直接触发 RenderNow，
+    /// 而含悬停的 tooltip 锚定光标，若纳入签名会导致空闲 tick 与悬停状态互相覆盖重绘。
+    /// </summary>
+    private string BuildExternalSignature()
+    {
+        if (_external == null || _externalFrame == null) return "";
+        var sb = new StringBuilder(256);
+        var f = _externalFrame;
+        sb.Append(_scene.Width).Append('x').Append(_scene.Height)
+          .Append('|').Append(_scene.ExtX).Append('x').Append(_scene.ExtY)
+          .Append('|').Append(_scene.GridWidth).Append('x').Append(_scene.GridHeight)
+          .Append('|').Append(_scene.IconSize)
+          .Append('|').Append(_isLight ? 'L' : 'D')
+          .Append('|').Append(_scene.AccentR).Append('.').Append(_scene.AccentG).Append('.').Append(_scene.AccentB)
+          .Append('|').Append(Math.Round(_scene.ScrollOffset)).Append('|').Append(_scene.MaxScroll > 0.5f ? _scene.MaxScroll.ToString("0") : "0")
+          .Append('|').Append(_scene.IsEmpty ? 1 : 0).Append('|').Append(_scene.EmptyText)
+          .Append('|').Append(_scene.Title).Append('|').Append(_scene.Status).Append('|').Append(_scene.TitleIcon)
+          .Append('|').Append(_scene.TopLeftVisible ? 1 : 0).Append('|').Append(_scene.TopLeftIcon)
+          .Append('|').Append(_scene.Items.Count);
+        foreach (var kv in _scene.PluginSlots) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Icon);
+        for (int t = 0; t < _scene.TopButtons.Count; t++) sb.Append('|').Append(_scene.TopButtons[t].Icon).Append(':').Append(_scene.TopButtons[t].CommandId);
+        for (int i = 0; i < _scene.Items.Count && i < f.Items.Count; i++)
+        {
+            var it = _scene.Items[i];
+            var fi = f.Items[i];
+            sb.Append('|').Append(it.Name).Append('~').Append(it.SubText).Append('~').Append(it.IconKey)
+              .Append('~').Append(it.Iconless ? 1 : 0).Append('~').Append(it.Vinyl ? 1 : 0).Append('~').Append(it.Spin ? 1 : 0)
+              .Append('~').Append(it.Marquee ? 1 : 0)
+              .Append('~').Append(it.SpanCols).Append('x').Append(it.SpanRows).Append('~').Append(it.CellAnchor)
+              .Append('~').Append(fi.Value.ToString("0.###"));
+            sb.Append('~').Append(_renderer != null && _renderer.HasBitmap(it.CoverPath.Length > 0 ? it.CoverPath : it.Path) ? 1 : 0);
+        }
+        return sb.ToString();
+    }
+
     private void RenderNow(string reason)
     {
         if (_renderer == null || _disposed) return;
@@ -899,6 +977,20 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             _scene.ScrollOffset = _scrollAnimating
                 ? Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll)
                 : SnapScroll(_scene.ScrollOffset);
+            // 空闲降载：外部组件帧与全部交互/布局状态均未变化，且无动画/旋转时跳过本帧绘制与 DComp 提交。
+            // 交互/主题/尺寸/滚动等会改变签名的状态无需依赖 _renderDirty；_renderDirty 仅用于强制补一帧。
+            bool skip = false;
+            string currentSig = _external != null && _externalFrame != null ? BuildExternalSignature() : "";
+            if (_external != null && _externalFrame != null
+                && !_renderDirty && !_animating && !_snapAnimating && !_scrollAnimating && !_spinTimerOn
+                && _pressMode == PressMode.None
+                && !(_renderer.HoverAnimating))
+            {
+                skip = currentSig.Length > 0 && currentSig == _externalFrameSignature;
+            }
+            if (skip) return;
+            _renderDirty = false;
+            _externalFrameSignature = currentSig;
             _renderer.Draw(_scene);
             SyncHoverTimer(_renderer.HoverAnimating);
             // 以本帧实际绘制所用的工具区布局（含标题实测宽度）作为命中检测唯一来源，
@@ -951,6 +1043,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _diag.EntryCount = _entries.Count;
         _requested.Clear();
         _failed.Clear();
+        _coverSizes.Clear();
         _renderer?.ClearIcons();
         if (_selectedPath.Length > 0 && !_entries.Exists(e => string.Equals(e.FullPath, _selectedPath, StringComparison.OrdinalIgnoreCase)))
         {
@@ -993,6 +1086,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         EnsureCanvasFor(_args.Columns, _args.Rows);
         UpdateLayout();
         RequestVisibleIcons();
+        // 注意：这里不置 _renderDirty —— 每 tick 都强制重绘会抵消空闲降载；
+        // 帧内容变化会体现在 BuildExternalSignature（标题/进度/封面等），由 RenderNow 自动判定是否需要重绘。
     }
 
     /// <summary>
@@ -1121,6 +1216,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         int total = _scene.Items.Count;
         if (total == 0) return;
         float cellH = _metrics.CellHeight;
+        float cellW = _metrics.CellWidth;
         float viewTop = _scene.ExtY;
         float viewBottom = _scene.ExtY + _scene.GridHeight;
         var grid = _scene.EnsureGrid();
@@ -1134,17 +1230,26 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             if (bottom <= viewTop + 0.5f || top >= viewBottom - 0.5f) continue;
             var sceneItem = _scene.Items[p.Index];
             if (sceneItem.Entry != null) RequestIcon(sceneItem.Entry);
-            else if (!string.IsNullOrEmpty(sceneItem.CoverPath)) RequestCoverIcon(sceneItem.CoverPath);
+            else if (!string.IsNullOrEmpty(sceneItem.CoverPath))
+            {
+                // 封面绘制尺寸随单元格变化，位图加载尺寸同源，避免放大后模糊。
+                int coverPx = (int)Math.Max(_scene.IconSize,
+                    Math.Min(p.SpanCols * cellW, p.SpanRows * cellH) * 0.9f);
+                RequestCoverIcon(sceneItem.CoverPath, coverPx);
+            }
         }
     }
 
-    /// <summary>音视频封面：复用 Shell 缩略图管线，按缓存文件路径加载位图（内容 hash 去重）。</summary>
-    private void RequestCoverIcon(string path)
+    /// <summary>音视频封面：复用 Shell 缩略图管线，按缓存文件路径加载位图（内容 hash 去重）。
+    /// size 由所占单元格矩形推导；格变大时以更大尺寸重新加载，保证放大后的封面清晰。</summary>
+    private void RequestCoverIcon(string path, int size)
     {
-        if (_requested.Contains(path) || _failed.Contains(path)) return;
-        _requested.Add(path);
+        if (_failed.Contains(path)) return;
+        if (_coverSizes.TryGetValue(path, out int loaded) && loaded >= size) return;
+        _coverSizes[path] = size;
+        _requested.Remove(path);
         _diag.IconsRequested++;
-        _iconLoader.Enqueue(path, Math.Max(1, _scene.IconSize), ShellImageKind.ThumbnailOnly, false, OnIconLoaded);
+        _iconLoader.Enqueue(path, Math.Max(1, size), ShellImageKind.ThumbnailOnly, false, OnIconLoaded);
     }
 
     private void RequestIcon(FolderEntry entry)
@@ -1214,7 +1319,11 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 }
             }
         }
-        if (changed) RenderNow("icons");
+        if (changed)
+        {
+            _renderDirty = true;
+            RenderNow("icons");
+        }
     }
 
     private void StartWatcher()
@@ -1463,6 +1572,10 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 {
                     OnAnimationTick();
                 }
+                else if (id == TIMER_SNAP_ANIM)
+                {
+                    OnSnapAnimTick();
+                }
                 else if (id == TIMER_SCROLL)
                 {
                     OnScrollTick();
@@ -1481,7 +1594,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 {
                     // 黑胶缓慢旋转：约 18°/s（20 秒一圈），暂停时由 SyncSpinTimer 停表
                     _scene.SpinAngle = (_scene.SpinAngle + 0.6f) % 360f;
-                    RenderNow("vinyl-spin");
+                    // 跑马灯：相位每拍前进 1/120（约 4 秒走完一个循环 = 文本宽+间隔），无缝循环
+                    _scene.MarqueePhase = (_scene.MarqueePhase + 1f / 120f) % 1f;
+                    RenderNow("spin-tick");
                 }
                 return IntPtr.Zero;
             }
@@ -1779,6 +1894,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private void BeginResize(int edges)
     {
         FinishAnimationNow();
+        StopSnapAnim(); // 上一次吸附动画若未收敛，以当前实际矩形作为新拖动的起点
         _pressMode = PressMode.ResizeTray;
         _resizeEdges = edges;
         _dragMoved = false;
@@ -2028,30 +2144,113 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         Win32.SetCursor(CursorForClient(x, y));
     }
 
+    /// <summary>
+    /// 单边缩放：只有被拖动的那一条边允许变化，且按整格吸附；其余三边在整个拖动过程中
+    /// 逐像素固定为按下时的矩形（拖左/上锚定右/下，拖右/下锚定左/上）。
+    ///
+    /// 鼠标位移先投影成「期望的连续格数」，再在半格边界吸附（带滞回）得到整数列/行；
+    /// 窗口尺寸恒为 PanelWidth(cols)/PanelHeight(rows)，被拖边由锚定边反推。
+    /// 同一格内鼠标怎么动都不触发任何 SetWindowPos / Present，因此没有连续跟手、
+    /// 没有松手再吸附的两阶段动画，也不会有橡皮筋回弹或溢出被切。
+    /// </summary>
     private void ApplyResizeFromDrag(int dx, int dy)
     {
-        var startRect = new TrayRect(_pressStartRect.Left, _pressStartRect.Top, _pressStartRect.Width, _pressStartRect.Height);
-        TrayLayoutGuard.ResolveResize(
-            _metrics, _resizeEdges, _resizeStartCols, _resizeStartRows, startRect, dx, dy, _hwnd,
-            out int cols, out int rows, out int x, out int y);
-        int newW = WidgetGeometry.PanelWidth(_metrics, cols);
-        int newH = WidgetGeometry.PanelHeight(_metrics, rows);
-        ApplyResize(cols, rows, x, y, newW, newH);
+        var start = new TrayRect(_pressStartRect.Left, _pressStartRect.Top,
+            _pressStartRect.Width, _pressStartRect.Height);
+        int cw = Math.Max(1, _metrics.CellWidth);
+        int ch = Math.Max(1, _metrics.CellHeight);
+        int extX2 = 2 * WidgetGeometry.ExtX(_metrics);
+        int extY2 = 2 * WidgetGeometry.ExtY(_metrics);
+        const double HysteresisCells = 0.18;
+
+        // 当前已吸附到的整格行列，作为滞回基准
+        int curCols = _args.Columns, curRows = _args.Rows;
+        int cols = curCols, rows = curRows;
+
+        if ((_resizeEdges & (EdgeLeft | EdgeRight)) != 0)
+        {
+            int anchor = (_resizeEdges & EdgeLeft) != 0 ? start.Right : start.Left;
+            int edge = (_resizeEdges & EdgeLeft) != 0 ? start.Left + dx : start.Right + dx;
+            double exact = (Math.Abs(edge - anchor) - extX2) / (double)cw;
+            if (exact > curCols + 0.5 + HysteresisCells || exact < curCols - 0.5 - HysteresisCells)
+            {
+                cols = (int)Math.Clamp(Math.Round(exact, MidpointRounding.AwayFromZero),
+                    WidgetLimits.MinColumns, WidgetLimits.MaxColumns);
+            }
+        }
+        if ((_resizeEdges & (EdgeTop | EdgeBottom)) != 0)
+        {
+            int anchor = (_resizeEdges & EdgeTop) != 0 ? start.Bottom : start.Top;
+            int edge = (_resizeEdges & EdgeTop) != 0 ? start.Top + dy : start.Bottom + dy;
+            double exact = (Math.Abs(edge - anchor) - extY2) / (double)ch;
+            if (exact > curRows + 0.5 + HysteresisCells || exact < curRows - 0.5 - HysteresisCells)
+            {
+                rows = (int)Math.Clamp(Math.Round(exact, MidpointRounding.AwayFromZero),
+                    WidgetLimits.MinRows, WidgetLimits.MaxRows);
+            }
+        }
+
+        var work = TrayLayoutGuard.GetWorkAreaForRect(start.X, start.Y, start.W, start.H);
+        var others = WidgetWindow.GetOtherTargetRects(_hwnd);
+
+        // 候选矩形：锚定边恒取自 start，被拖边由整格尺寸反推；四边/四角行为完全一致。
+        bool Try(int c, int r, out TrayRect rect)
+        {
+            int w = WidgetGeometry.PanelWidth(_metrics, c);
+            int h = WidgetGeometry.PanelHeight(_metrics, r);
+            int x = start.X, y = start.Y;
+            if ((_resizeEdges & EdgeLeft) != 0) x = start.Right - w;
+            if ((_resizeEdges & EdgeTop) != 0) y = start.Bottom - h;
+            rect = new TrayRect(x, y, w, h);
+            return TrayLayoutGuard.IsInside(rect, work)
+                && !TrayLayoutGuard.OverlapsAny(rect, others);
+        }
+
+        if (!Try(cols, rows, out var final))
+        {
+            // 越界或与其它托盘重叠：朝按下时的尺寸逐格收紧，绝不移动锚定边、绝不换位置。
+            int c = cols, r = rows;
+            bool ok = false;
+            for (int i = 0; i < WidgetLimits.MaxColumns + WidgetLimits.MaxRows; i++)
+            {
+                if (Try(c, r, out final)) { cols = c; rows = r; ok = true; break; }
+                bool moved = false;
+                if (c != _resizeStartCols) { c -= Math.Sign(c - _resizeStartCols); moved = true; }
+                if (r != _resizeStartRows) { r -= Math.Sign(r - _resizeStartRows); moved = true; }
+                if (!moved) break;
+            }
+            if (!ok)
+            {
+                final = start;
+                cols = _resizeStartCols;
+                rows = _resizeStartRows;
+            }
+        }
+
+        // 同一整格内不提交：由 ApplyResize 与「当前吸附目标」比对后直接返回（动画中间几何不参与判定）。
+        ApplyResize(cols, rows, final.X, final.Y, final.W, final.H);
     }
 
     private void ApplyResize(int cols, int rows, int x, int y, int width, int height)
     {
-        if (cols == _args.Columns && rows == _args.Rows && x == _args.X && y == _args.Y) return;
         bool sizeChanged = cols != _args.Columns || rows != _args.Rows;
+        // 与「当前吸附目标」比较；动画中与显示几何比较会把每次鼠标消息都误判成新目标
+        int cmpX = _snapAnimating ? _snapAnimTargetL : _curX;
+        int cmpY = _snapAnimating ? _snapAnimTargetT : _curY;
+        int cmpW = _snapAnimating ? _snapAnimTargetR - _snapAnimTargetL : _curW;
+        int cmpH = _snapAnimating ? _snapAnimTargetB - _snapAnimTargetT : _curH;
+        bool geomChanged = x != cmpX || y != cmpY || width != cmpW || height != cmpH;
+        if (!sizeChanged && !geomChanged) return;
         _args.Columns = cols;
         _args.Rows = rows;
         _args.X = x;
         _args.Y = y;
-        bool canvasReallocated = false;
         if (sizeChanged)
         {
-            // 先确保画布足够（仅在跨档位/超出预留空间时才重建），随后按整格目标平滑动画缩放
-            canvasReallocated = EnsureCanvasFor(cols, rows);
+            // 先确保画布足够（仅在跨档位/超出预留空间时才重建）
+            EnsureCanvasFor(cols, rows);
+            // 宿主实时网格尺寸下发给组件：封面放大等自适应布局按 resize 后尺寸判定
+            _external?.SetGridSize(cols, rows);
         }
         UpdateLayout();
         if (sizeChanged) RequestVisibleIcons();
@@ -2059,11 +2258,69 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _diag.Y = y;
         _diag.Width = width;
         _diag.Height = height;
-        StartAnimation(x, y, width, height, resize: true);
-        if (canvasReallocated)
+        // 此处绝不直接改窗口矩形：只把「整格目标」重定向给吸附动画。
+        // 动画按 VSync 节奏每帧做一次原子提交，因此无论鼠标消息来得多快，
+        // 一个合成周期内最多只有一次 SetWindowPos + Present，不会堆叠出错位帧。
+        _snapAnimEdges = _resizeEdges;
+        _snapAnimTargetL = x;
+        _snapAnimTargetT = y;
+        _snapAnimTargetR = x + width;
+        _snapAnimTargetB = y + height;
+        if (_curX == x && _curY == y && _curW == width && _curH == height)
         {
-            // 交换链刚重建：立刻补一帧，避免等待下一次动画定时器造成空白闪烁
-            RenderNow("resize-canvas");
+            ApplyAnimatedGeometry();
+            StopSnapAnim();
+            return;
+        }
+        if (!_snapAnimating)
+        {
+            _snapAnimating = true;
+            _snapAnimLastTick = Stopwatch.GetTimestamp();
+            Win32.SetTimer(_hwnd, (UIntPtr)TIMER_SNAP_ANIM, AnimationIntervalMs, IntPtr.Zero);
+            OnSnapAnimTick(); // 立刻起步，不等第一个定时器间隔
+        }
+    }
+
+    private void StopSnapAnim()
+    {
+        if (!_snapAnimating) return;
+        _snapAnimating = false;
+        Win32.KillTimer(_hwnd, (UIntPtr)TIMER_SNAP_ANIM);
+    }
+
+    /// <summary>
+    /// 整格吸附动画：只让被拖的边单调逼近目标整格边，锚定边（其余三边）恒定不动。
+    /// 每帧 = 一次原子提交（同尺寸画布 Present(1) → SetWindowPos(SWP_NOCOPYBITS) → DwmFlush），
+    /// 画布内容与窗口矩形始终在同一 DWM 批次生效。Approach 无过冲，因此没有橡皮筋回弹。
+    /// </summary>
+    private void OnSnapAnimTick()
+    {
+        if (!_snapAnimating) return;
+        long now = Stopwatch.GetTimestamp();
+        double dt = (now - _snapAnimLastTick) * 1000.0 / Stopwatch.Frequency;
+        _snapAnimLastTick = now;
+        dt = Math.Clamp(dt, 1.0, 50.0);
+        double k = 1.0 - Math.Exp(-dt / 30.0);
+
+        int L = _curX, T = _curY, R = _curX + _curW, B = _curY + _curH;
+        if ((_snapAnimEdges & EdgeLeft) != 0) L = Approach(L, _snapAnimTargetL, k);
+        if ((_snapAnimEdges & EdgeRight) != 0) R = Approach(R, _snapAnimTargetR, k);
+        if ((_snapAnimEdges & EdgeTop) != 0) T = Approach(T, _snapAnimTargetT, k);
+        if ((_snapAnimEdges & EdgeBottom) != 0) B = Approach(B, _snapAnimTargetB, k);
+        int nx = L, ny = T, nw = Math.Max(1, R - L), nh = Math.Max(1, B - T);
+
+        if (nx != _curX || ny != _curY || nw != _curW || nh != _curH)
+        {
+            _curX = nx; _curY = ny; _curW = nw; _curH = nh;
+            ApplyAnimatedGeometry();
+            RenderNow("snap-anim");
+            SetWindowGeometry(_curX, _curY, _curW, _curH, resizeGeometry: true);
+            try { Win32.DwmFlush(); } catch { }
+        }
+        if (L == _snapAnimTargetL && T == _snapAnimTargetT
+            && R == _snapAnimTargetR && B == _snapAnimTargetB)
+        {
+            StopSnapAnim();
         }
     }
 
@@ -2266,15 +2523,14 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
     private void CommitGeometry(string reason)
     {
-        int finalW = WidgetGeometry.PanelWidth(_metrics, _args.Columns);
-        int finalH = WidgetGeometry.PanelHeight(_metrics, _args.Rows);
-        _diag.X = _args.X;
-        _diag.Y = _args.Y;
-        _diag.Width = finalW;
-        _diag.Height = finalH;
-        Log($"{reason}: target={_args.X},{_args.Y} {finalW}x{finalH} cols={_args.Columns} rows={_args.Rows}");
+        // 拖动过程中已按整格吸附，松手不再改变任何几何：只把最终整格状态写回配置。
+        // 这样不存在「松手跳一格 / 弹回」的二次位移，四边行为与拖动时完全一致。
+        Log($"{reason}: target={_args.X},{_args.Y} cols={_args.Columns} rows={_args.Rows} animating={_snapAnimating}");
+        EnsureCanvasFor(_args.Columns, _args.Rows);
+        // 松手时吸附动画可能尚未收敛：写回整格目标而非动画中间位置，且不打断动画，
+        // 让它自然收敛，不制造「松手跳一格」。
         GeometryCommitted?.Invoke(_args.Id, _args.X, _args.Y, _args.Columns, _args.Rows);
-        if (_canvasMode)
+        if (_canvasMode && !_snapAnimating)
         {
             // 尺寸变化后画布像素尺寸随之变化：重新拉取一帧自绘内容
             RefreshExternal();
@@ -2476,6 +2732,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private void ResetGeometryAfterMetricChange(int currentLeft, int currentTop)
     {
         StopAnimation();
+        StopSnapAnim();
         _uiScale = _metrics.ChromeScale(_dpiScale);
         var placed = TrayLayoutGuard.ResolvePlacement(_metrics, _args.Columns, _args.Rows, currentLeft, currentTop, _hwnd);
         int sx = placed.X, sy = placed.Y;

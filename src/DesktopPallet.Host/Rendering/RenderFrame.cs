@@ -8,7 +8,7 @@ namespace DesktopPallet.Host.Rendering;
 ///
 /// 共享：GlassSurface（进程级 RenderDevicePool + D2D DeviceContext + DComp 交换链）、
 /// LiquidGlass.DrawPanel（面板基底与边框）、TrayChrome（外延几何/命中）、DisplayList（帧条目表）。
-/// 不共享：窗口外壳、WndProc、消息面与生命周期（DialogWindow.Open / MediaSourceDialog.Select 语义不变）；
+/// 不共享：窗口外壳、WndProc、消息面与生命周期（DialogWindow.Open / MediaSource 模式由 DialogSpec 声明）；
 /// 托盘仍 WorkerW 子窗口，对话框仍顶层 WS_POPUP。
 /// </summary>
 internal static class RenderFrame

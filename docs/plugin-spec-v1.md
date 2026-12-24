@@ -409,10 +409,12 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 
 `bind` 白名单：`media.sessions`（当前媒体会话）、`selectedApp`（实例选中的媒体源）、`folderPath`（实例文件夹路径）、`showHidden`（隐藏项开关）、`perf.items`（系统指标列表）。`action` 为回传宿主的命令 id；`button` 的 `ok` / `cancel` 由弹窗默认动作解释，其余按 `setting:*` 等既有命令派发。
 
+**按钮样式与动作**：对话框所有按钮（含 `ok` / `cancel`）统一为普通按钮效果（中性表面 + 1px 中性描边 + 悬浮/按下反馈），不再使用强调色衬底；外延动作与「更改路径」对话框同源——**区 1（左下）取消、区 5（右下）保存/确定**，由宿主按 `DialogWindow` 的 chrome 统一提供，无需在 `elements` 中声明。
+
 ### 12.4 官方插件接入
 
 - `dp.folder-tray`：`dialogs["settings"]`（4×3）声明 `text` / `button`（`setting:folder:folderPath`）/ `toggle`（`showHidden`）；`showDialogSpec: "settings"`。设置页状态栏文案与字段顺序由声明驱动，命令 id 与 `InstanceStore` 语义不变。
-- `dp.media-control`：`dialogs["mediaSource"]`（4×3）声明 `text` / `list`（`bind: media.sessions`）/ `button`（`ok` / `cancel`）；`showDialogSpec: "mediaSource"`。媒体源弹窗的提示与按钮文案、列表绑定由声明驱动，窗口几何与自绘路径不变（无原生子窗口）。
+- `dp.media-control`：`dialogs["mediaSource"]`（**4 列 × 2 行**）声明 `text`（提示）/ `list`（`bind: media.sessions`）；`showDialogSpec: "mediaSource"`。功能区只放提示与列表，取消/保存在外延 chrome（区 1 / 区 5），窗口 538×412；媒体源弹窗已并入统一声明式对话框管线（`DialogWindow` 的 `MediaSource` 模式 + `DialogRenderer.DrawSpec`，无 `MediaSourceDialog` 手写窗口）。
 - 组件管理（宿主编辑器）不声明化；`WidgetFrame` / ABI v4 字段不变（只增）。
 
 ### 12.5 校验与打包

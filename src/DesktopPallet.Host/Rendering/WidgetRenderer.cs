@@ -36,6 +36,8 @@ internal sealed class WidgetRenderer : IDisposable
     private IDWriteTextFormat? _glyphFormat;
     private IDWriteTextFormat? _hintFormat;
     private IDWriteTextFormat? _subFormat;
+    private IDWriteTextFormat? _marqueeFormat;
+    private IDWriteTextFormat? _marqueeSubFormat;
     private IDWriteTextFormat? _titleFormat;
     private IDWriteTextFormat? _titleGlyphFormat;
     private IDWriteTextFormat? _btnGlyphFormat;
@@ -156,6 +158,9 @@ internal sealed class WidgetRenderer : IDisposable
         _bitmaps.Clear();
     }
 
+    /// <summary>是否已有该路径的图标/封面位图（外部帧签名用：位图就绪会改变画面）。</summary>
+    public bool HasBitmap(string path) => !string.IsNullOrEmpty(path) && _bitmaps.ContainsKey(path);
+
     private void EnsureTextFormats(float scale, float iconSizePx)
     {
         if (Math.Abs(_formatScale - scale) < 0.001f
@@ -189,6 +194,17 @@ internal sealed class WidgetRenderer : IDisposable
         _subFormat.TextAlignment = TextAlignment.Center;
         _subFormat.ParagraphAlignment = ParagraphAlignment.Near;
         _subFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+
+        // 跑马灯格式：单行、不换行、左对齐、无省略号裁剪（超宽时整段绘制并循环平移）。
+        _marqueeFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBody * scale);
+        _marqueeFormat.WordWrapping = WordWrapping.NoWrap;
+        _marqueeFormat.TextAlignment = TextAlignment.Leading;
+        _marqueeFormat.ParagraphAlignment = ParagraphAlignment.Near;
+
+        _marqueeSubFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeCaption * scale);
+        _marqueeSubFormat.WordWrapping = WordWrapping.NoWrap;
+        _marqueeSubFormat.TextAlignment = TextAlignment.Leading;
+        _marqueeSubFormat.ParagraphAlignment = ParagraphAlignment.Near;
 
         _titleFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBodyStrong * scale);
         _titleFormat.WordWrapping = WordWrapping.NoWrap;
@@ -240,6 +256,8 @@ internal sealed class WidgetRenderer : IDisposable
         _glyphFormat?.Dispose(); _glyphFormat = null;
         _hintFormat?.Dispose(); _hintFormat = null;
         _subFormat?.Dispose(); _subFormat = null;
+        _marqueeFormat?.Dispose(); _marqueeFormat = null;
+        _marqueeSubFormat?.Dispose(); _marqueeSubFormat = null;
         _titleFormat?.Dispose(); _titleFormat = null;
         _titleGlyphFormat?.Dispose(); _titleGlyphFormat = null;
         _btnGlyphFormat?.Dispose(); _btnGlyphFormat = null;
@@ -247,6 +265,36 @@ internal sealed class WidgetRenderer : IDisposable
         _popLabelFormat?.Dispose(); _popLabelFormat = null;
         _gpuLabelFormat?.Dispose(); _gpuLabelFormat = null;
         _tooltipFormat?.Dispose(); _tooltipFormat = null;
+    }
+
+    /// <summary>
+    /// 条目文本绘制：Marquee 条目且文本宽度超出可用宽度时，按 s.MarqueePhase 横向循环滚动（跑马灯），
+    /// 否则按静态单行绘制（对齐方式沿用格式）。裁剪由调用方负责。
+    /// </summary>
+    private unsafe void DrawItemText(ID2D1DeviceContext dc, WidgetSceneItem item, string text,
+        IDWriteTextFormat format, float x, float y, float w, float h, ID2D1Brush brush, WidgetScene s, float scale)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        if (!item.Marquee)
+        {
+            dc.DrawText(text, format, new Rect(x, y, w, h), brush);
+            return;
+        }
+        var fmt = (format == _subFormat ? _marqueeSubFormat : _marqueeFormat) ?? format;
+        float textW = MeasureTextWidth(text, fmt);
+        if (textW <= w - 2f * scale)
+        {
+            dc.DrawText(text, format, new Rect(x, y, w, h), brush);
+            return;
+        }
+        // 循环周期 = 文本宽度 + 间隔；用文本布局 + 水平偏移绘制两段实现无缝滚动。
+        float gap = 24f * scale;
+        float total = textW + gap;
+        float offset = (s.MarqueePhase % 1f) * total;
+        using var layout = _pool.DWriteFactory.CreateTextLayout(text, fmt, 8192f, h);
+        // 第一段（从 x-offset 起）、第二段（x-offset+total 补齐右端）
+        dc.DrawTextLayout(new Vector2(x - offset, y), layout, brush);
+        dc.DrawTextLayout(new Vector2(x - offset + total, y), layout, brush);
     }
 
     /// <summary>测量任意文本在指定格式下的物理宽度（用于文本卡片单行/两行自适应）。</summary>
@@ -433,8 +481,8 @@ internal sealed class WidgetRenderer : IDisposable
         Color4 textColor = Fluent2.TextPrimary(s.IsLight);
         using var textBrush = dc.CreateSolidColorBrush(textColor);
 
-        float cellW = s.Metrics.CellWidth;
-        float cellH = s.Metrics.CellHeight;
+        float cellW = s.CellW;
+        float cellH = s.CellH;
         int cols = Math.Max(1, s.Columns);
         int total = s.Items.Count;
         float iconSize = s.IconSize;
@@ -548,26 +596,45 @@ internal sealed class WidgetRenderer : IDisposable
                 {
                     bool hasSub = item.SubText.Length > 0;
                     bool hasValue = item.Value >= 0;
+                    // 黑胶封面条目（Vinyl）：纯封面（无标题/副文本/进度）时按单元格内最大正方形居中绘制，
+                    // 不预留文字高度；若有进度条（信息区不可同排时的降级布局），封面占上部、进度条在下。
+                    bool vinylOnly = item.Vinyl && !hasSub && !hasValue && string.IsNullOrEmpty(item.Name);
+                    if (vinylOnly)
+                    {
+                        float side = Math.Min(itemW, itemH) * 0.9f;
+                        float vx = itemX + (itemW - side) / 2f;
+                        float vy = itemY + (itemH - side) / 2f;
+                        dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
+                        if (item.Vinyl && side > 0.5f)
+                            DrawVinyl(dc, s, item, vx, vy, side, textBrush, scale);
+                        dc.PopAxisAlignedClip();
+                        return;
+                    }
                     float innerW = Math.Max(1f, itemW);
                     float innerH = Math.Max(1f, itemH - padY * 2f);
                     // 项目内容 = 图标 + 名称 + 可选副文本/进度条：按所占单元格实际大小适配（必要时缩小图标），
                     // 内容框再按插件声明的 cellAnchor 九宫格锚点放入单元格，保证不越出单元格。
                     float measuredTextH = MeasureLabelHeight(item.Name, Math.Max(1f, innerW - padX * 2f));
+                    // 黑胶封面以所占单元格矩形为准（随桌面格尺寸/跨格数变化），普通条目仍用桌面图标尺寸。
+                    float preferredIcon = item.Vinyl ? Math.Min(itemW, itemH) * 0.9f : iconSize;
+                    bool hasIcon = !item.Iconless;
                     var fit = WidgetGridLayout.FitCellContent(
-                        innerW, innerH, iconSize, scale, measuredTextH, hasSub, hasValue, padX);
+                        innerW, innerH, preferredIcon, scale, measuredTextH, hasSub, hasValue, padX, hasIcon);
                     // 内容框宽度：多行/含副文本/进度条时占满可用宽度；单行短文本收紧到内容实际宽度，
                     // 使 cellAnchor 的水平方向（left/center/right）真正影响内容块在单元格内的位置。
                     float boxW = Math.Max(1f, fit.BoxWidth);
                     if (!hasSub && !hasValue && measuredTextH <= lineH * 1.25f && _labelFormat != null)
                     {
                         float naturalTextW = MeasureTextWidth(item.Name, _labelFormat);
-                        float desiredW = Math.Max(Math.Min(iconSize, boxW), naturalTextW + 4f * scale);
-                        boxW = Math.Clamp(desiredW, Math.Min(boxW, Math.Min(iconSize, boxW)), boxW);
+                        float iconReserve = hasIcon ? Math.Min(iconSize, boxW) : 0f;
+                        float desiredW = Math.Max(iconReserve, naturalTextW + 4f * scale);
+                        boxW = Math.Clamp(desiredW, Math.Min(boxW, iconReserve), boxW);
                     }
                     var (contentX, contentY) = WidgetGridLayout.PlaceContent(
                         itemX, itemY, itemW, itemH, boxW, fit.ContentHeight, item.CellAnchor, padX, padY);
-                    float iconDraw = fit.IconSize;
-                    float labelTop = contentY + iconDraw + fit.GapY;
+                    float iconDraw = hasIcon ? fit.IconSize : 0f;
+                    // 无图标元素：直接从内容框顶部起排文字/进度条（媒体控制信息区上移）。
+                    float labelTop = contentY + iconDraw + (hasIcon ? fit.GapY : 0f);
                     float labelH = fit.LabelHeight;
 
                     // 整项绘制裁到所占单元格内，避免任何溢出；悬浮高光已在循环前按整格绘制在内容下方
@@ -613,7 +680,7 @@ internal sealed class WidgetRenderer : IDisposable
                         float nameH = extraH > 0f ? Math.Min(labelH, lineH * 1.32f) : labelH;
                         // 文本布局框均裁剪在自身行框内，长文件名不会压到副文本/进度条
                         dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, labelTop, contentX + boxW, labelTop + Math.Max(1f, nameH)), AntialiasMode.Aliased);
-                        dc.DrawText(item.Name, _labelFormat!, new Rect(contentX, labelTop, boxW, Math.Max(1f, nameH)), textBrush);
+                        DrawItemText(dc, item, item.Name, _labelFormat!, contentX, labelTop, boxW, Math.Max(1f, nameH), textBrush, s, scale);
                         dc.PopAxisAlignedClip();
 
                         float labelBottom = labelTop + labelH;
@@ -622,7 +689,7 @@ internal sealed class WidgetRenderer : IDisposable
                         {
                             float subLineH = Math.Min(subH, Math.Max(1f, labelBottom - extraTop));
                             dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, extraTop, contentX + boxW, extraTop + subLineH), AntialiasMode.Aliased);
-                            dc.DrawText(item.SubText, _subFormat, new Rect(contentX, extraTop, boxW, subLineH), subBrush);
+                            DrawItemText(dc, item, item.SubText, _subFormat, contentX, extraTop, boxW, subLineH, subBrush, s, scale);
                             dc.PopAxisAlignedClip();
                             extraTop += subH;
                         }

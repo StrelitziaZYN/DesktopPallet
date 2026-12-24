@@ -256,27 +256,30 @@ public sealed class WidgetGridLayout
     /// <summary>
     /// 计算标准单元格内“图标 - 名称 - 可选副文本/进度条”的适配尺寸：
     /// 优先使用桌面图标尺寸 preferredIcon；单元格过矮/过窄时同比缩小图标，保证图标与标签完整落在单元格内。
+    /// hasIcon=false 用于纯文本/文本+进度条元素：不预留图标盒与图标间距，内容从单元格顶部起排。
     /// </summary>
     public static WidgetCellContentFit FitCellContent(
         float itemW, float itemH, float preferredIcon, float scale,
-        float measuredTextHeight, bool hasSubText, bool hasValue, float padX = 0f)
+        float measuredTextHeight, bool hasSubText, bool hasValue, float padX = 0f,
+        bool hasIcon = true)
     {
         float s = Math.Max(0.5f, scale);
-        float gapY = 5.0f * s;
+        float gapY = hasIcon ? 5.0f * s : 0f;
         float barH = 4.0f * s;
         float subH = 10.5f * s * 1.35f;
         float lineH = 12.0f * s * 1.34f;
-        // 含副文本/进度条时名称行按 1.32 行高排版（与渲染端 nameH 口径一致），并预留行间距与进度条高度
+        // 含副文本/进度条时名称行按 1.32 行高排版（与渲染端 nameH 口径一致），并预留行间距与进度条高度。
+        // extraH 与渲染端 extraH（barH + 4f*scale）严格同口径，保证内容框高度与绘制高度一致、居中不偏。
         float nameWithExtra = lineH * 1.32f;
-        float extraH = (hasSubText ? subH : 0f) + (hasValue ? barH + 2.0f * s : 0f);
+        float extraH = (hasSubText ? subH : 0f) + (hasValue ? barH + 4.0f * s : 0f);
         float boxW = Math.Max(1f, itemW - padX * 2f);
         float minTextH = extraH > 0f ? nameWithExtra + extraH : lineH;
         float fullTextH = Math.Min(
             extraH > 0f ? minTextH : Math.Max(lineH, measuredTextHeight),
             itemH);
-        float wantIcon = Math.Min(preferredIcon, boxW);
+        float wantIcon = hasIcon ? Math.Min(preferredIcon, boxW) : 0f;
         float maxIcon = itemH - gapY - minTextH;
-        float icon = Math.Max(Math.Min(4.0f * s, itemH), Math.Min(wantIcon, maxIcon));
+        float icon = hasIcon ? Math.Max(Math.Min(4.0f * s, itemH), Math.Min(wantIcon, maxIcon)) : 0f;
         // 单元格小到连最小图标 + 最小文字都放不下时，进一步压缩图标，优先保证标签一行可读
         if (icon + gapY + minTextH > itemH)
         {

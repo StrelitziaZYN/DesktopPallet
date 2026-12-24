@@ -31,10 +31,14 @@ internal sealed class WidgetSceneItem
     public string CellAnchor { get; init; } = WidgetLayoutSpec.DefaultCellAnchor;
     /// <summary>音视频封面缓存文件路径（非空时宿主按该路径加载图片作图标）。</summary>
     public string CoverPath { get; init; } = "";
+    /// <summary>纯文本元素：未声明图标/封面且无 target 映射，不预留图标盒、不绘制灰色占位方块。</summary>
+    public bool Iconless { get; init; }
     /// <summary>黑胶唱片样式：圆形裁剪 + 纹路 + 中心孔。</summary>
     public bool Vinyl { get; init; }
     /// <summary>播放中缓慢旋转（Vinyl 为真时生效）。</summary>
     public bool Spin { get; init; }
+    /// <summary>标题过长时横向滚动（跑马灯）：内容（名称/副文本）超出可用宽度时由渲染端循环平移。</summary>
+    public bool Marquee { get; init; }
     /// <summary>
     /// Elements 层（规范 v2.1）：相对所占格合并矩形的逻辑像素元素列表。
     /// null / 空表示退化为「1 格 1 元素」（占满合并矩形），与 v2.0 逐项绘制完全等价。
@@ -76,6 +80,8 @@ internal sealed class WidgetScene
     public List<WidgetSceneSlot> TopButtons { get; } = new();
     /// <summary>黑胶封面旋转角度（度），由宿主窗口定时器按播放状态推进。</summary>
     public float SpinAngle { get; set; }
+    /// <summary>跑马灯滚动相位（0..1，每 33ms 前进一个步进；仅在存在 Marquee 条目时驱动）。</summary>
+    public float MarqueePhase { get; set; }
     /// <summary>外部组件状态摘要（可选）；文件夹托盘为空。</summary>
     public string Status { get; set; } = "";
 
@@ -89,6 +95,17 @@ internal sealed class WidgetScene
     public DesktopMetrics Metrics { get; set; } = new(48, 112, 147, "default");
     public int Columns { get; set; } = 3;
     public int Rows { get; set; } = 4;
+
+    /// <summary>
+    /// 拖动缩放动画中的「当前帧」格宽/格高（物理像素）：0 表示用桌面度量默认值。
+    /// 由 WidgetWindow.ApplyAnimatedGeometry 按窗口动画当前尺寸插值写入，
+    /// 渲染器用它排布元素，使元素随拖动行列数平滑变形而非瞬间跳变。
+    /// </summary>
+    public float AnimCellWidth { get; set; }
+    public float AnimCellHeight { get; set; }
+
+    public float CellW => AnimCellWidth > 0.5f ? AnimCellWidth : Metrics.CellWidth;
+    public float CellH => AnimCellHeight > 0.5f ? AnimCellHeight : Metrics.CellHeight;
 
     /// <summary>显示区（文件夹内容网格）在窗口内的左上角 = 四边 2/5 格外延。</summary>
     public int ExtX { get; set; }

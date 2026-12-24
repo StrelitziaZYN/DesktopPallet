@@ -93,30 +93,57 @@ internal sealed class HostActions
         Log($"widget-effect-unhandled: {effect.Type}");
     }
 
-    /// <summary>列出当前媒体会话作为可选媒体源，选中后由 ApplyMediaSource 落盘。</summary>
+    /// <summary>
+    /// 列出当前媒体会话作为可选媒体源，选中后由 ApplyMediaSource 落盘。
+    /// 统一声明式对话框管线：界面来自插件 manifest 的 dialogs["mediaSource"]（<paramref name="spec"/>），
+    /// 由 DialogWindow 的 MediaSource 模式 + DialogRenderer.DrawSpec（DialogControlPainter / DisplayList）绘制；
+    /// 未声明 spec 时记录并回退无对话框（不再有手写自绘窗口）。
+    /// </summary>
     private void OpenMediaSource(string instanceId, string current, DialogSpec? spec = null)
     {
         try
         {
-            var sources = new List<(string AppId, string Label)>();
-            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var s in MediaProbe.GetSessions())
-            {
-                if (string.IsNullOrWhiteSpace(s.AppId) || !seen.Add(s.AppId)) continue;
-                string label = s.AppName;
-                if (!string.IsNullOrWhiteSpace(s.Title)) label += " — " + s.Title;
-                if (s.Playing) label += "（正在播放）";
-                sources.Add((s.AppId, label));
-            }
+            var sources = BuildMediaSourceList();
             // 始终弹窗：0/1 个源时也给出明确状态与「重新检测」入口，避免点击设置按钮无反馈。
             Log($"media-source-dialog: sources={sources.Count}");
-            MediaSourceDialog.Open(sources, current,
-                appId => ApplyMediaSource(instanceId, appId), Log, MediaKick, spec);
+            if (spec == null)
+            {
+                Log("media-source-dialog: missing dialogs[mediaSource] in manifest");
+                return;
+            }
+            var host = new MediaSourceDialogHost
+            {
+                OnSelected = appId => ApplyMediaSource(instanceId, appId),
+                OnRetry = MediaKick,
+                Log = Log,
+                SourceFeed = selected => BuildMediaSourceList(selected),
+            };
+            host.ApplySources(sources, current);
+            DialogWindow.OpenMediaSource(spec, host);
         }
         catch (Exception ex)
         {
             Log("media-source-dialog-fail: " + ex.Message);
         }
+    }
+
+    /// <summary>当前 GSMTC 会话 → 媒体源选项（appId 去重；AppName 已做包名可读化）。
+    /// preferred 为当前选中（弹窗当前高亮或实例已选）。</summary>
+    private static List<(string AppId, string Label)> BuildMediaSourceList(string preferred = "")
+    {
+        var sources = new List<(string AppId, string Label)>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in MediaProbe.GetSessions())
+        {
+            if (string.IsNullOrWhiteSpace(s.AppId) || !seen.Add(s.AppId)) continue;
+            string label = s.AppName;
+            if (!string.IsNullOrWhiteSpace(s.Title)) label += " — " + s.Title;
+            if (s.Playing) label += "（正在播放）";
+            if (preferred.Length > 0 && string.Equals(s.AppId, preferred, StringComparison.OrdinalIgnoreCase))
+                label += "（当前）";
+            sources.Add((s.AppId, label));
+        }
+        return sources;
     }
 
     /// <summary>
