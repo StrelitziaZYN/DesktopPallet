@@ -9,8 +9,6 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopPallet.Core", "src\D
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopPallet.Host", "src\DesktopPallet.Host\DesktopPallet.Host.csproj", "{CAC5699E-8D96-4903-88D7-C74295307C50}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DesktopPallet.Widget.Sample", "src\DesktopPallet.Widget.Sample\DesktopPallet.Widget.Sample.csproj", "{8E5B7A31-9C42-4D6F-B018-2F3A7E9C1D55}"
-EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -28,14 +26,9 @@ Global
 		{CAC5699E-8D96-4903-88D7-C74295307C50}.Debug|Any CPU.Build.0 = Debug|x64
 		{CAC5699E-8D96-4903-88D7-C74295307C50}.Release|Any CPU.ActiveCfg = Release|x64
 		{CAC5699E-8D96-4903-88D7-C74295307C50}.Release|Any CPU.Build.0 = Release|x64
-		{8E5B7A31-9C42-4D6F-B018-2F3A7E9C1D55}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
-		{8E5B7A31-9C42-4D6F-B018-2F3A7E9C1D55}.Debug|Any CPU.Build.0 = Debug|Any CPU
-		{8E5B7A31-9C42-4D6F-B018-2F3A7E9C1D55}.Release|Any CPU.ActiveCfg = Release|Any CPU
-		{8E5B7A31-9C42-4D6F-B018-2F3A7E9C1D55}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{DEFB6F8A-A6C4-491A-AD9D-169B3653FA59} = {6D5A9A8F-B00F-47C8-8E9F-249795C25E34}
 		{CAC5699E-8D96-4903-88D7-C74295307C50} = {6D5A9A8F-B00F-47C8-8E9F-249795C25E34}
-		{8E5B7A31-9C42-4D6F-B018-2F3A7E9C1D55} = {6D5A9A8F-B00F-47C8-8E9F-249795C25E34}
 	EndGlobalSection
 EndGlobal

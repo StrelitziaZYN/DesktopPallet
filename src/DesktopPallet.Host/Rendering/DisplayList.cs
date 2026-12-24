@@ -1,0 +1,224 @@
+using Vortice.Direct2D1;
+using Vortice.Mathematics;
+using RectangleF = System.Drawing.RectangleF;
+
+namespace DesktopPallet.Host.Rendering;
+
+/// <summary>一帧内容层的条目类型；画面输出只允许通过 DisplayList 登记条目。</summary>
+internal enum DisplayEntryKind
+{
+    Panel,
+    Text,
+    Icon,
+    Image,
+    Progress,
+    Input,
+    Toggle,
+    Button,
+    ListRow,
+}
+
+/// <summary>单帧条目状态（悬停 / 按下 / 可用性），命中与绘制共用同一份。</summary>
+internal readonly record struct DisplayEntryState(bool Hovered, bool Pressed, bool Enabled)
+{
+    public static DisplayEntryState Default => new(false, false, true);
+}
+
+/// <summary>
+/// 一帧内容层条目：Id / Kind / Rect / 状态 / 关联数据索引 / 命令标识。
+/// Id 是命中与悬停的唯一查表键；Key 仅供悬浮动画状态机做跨帧身份用。
+/// </summary>
+internal readonly record struct DisplayEntry(
+    int Id,
+    DisplayEntryKind Kind,
+    RectangleF Rect,
+    string Key,
+    DisplayEntryState State,
+    int Index,
+    string? CommandId)
+{
+    public bool Contains(float x, float y) => Rect.Contains(x, y);
+}
+
+/// <summary>Id 分段，避免托盘按钮（TrayButton）与对话框按钮 / 列表行相互串号。</summary>
+internal static class DisplayIds
+{
+    /// <summary>托盘与外延 chrome 按钮：直接使用 TrayButton / DialogButton 数值。</summary>
+    public const int ButtonBase = 0;
+    /// <summary>组件管理左侧组件行的基准 Id（+ 组件索引）。</summary>
+    public const int ManagerComponentBase = 100000;
+    /// <summary>组件行启用开关的基准 Id（+ 组件索引）。</summary>
+    public const int ManagerSwitchBase = 140000;
+    /// <summary>组件行「增加托盘」的基准 Id（+ 组件索引）。</summary>
+    public const int ManagerAddBase = 160000;
+    /// <summary>组件管理右侧实例行的基准 Id（+ 实例索引）。</summary>
+    public const int ManagerInstanceBase = 200000;
+    /// <summary>实例行「关闭/启动」的基准 Id（+ 实例索引）。</summary>
+    public const int ManagerActionBase = 240000;
+    /// <summary>声明式对话框 dialogs[] 元素的基准 Id（+ 元素索引）。</summary>
+    public const int DialogElementBase = 400000;
+    /// <summary>媒体源自绘弹窗的基准 Id（+ 行/按钮索引）。</summary>
+    public const int MediaSourceBase = 500000;
+    /// <summary>字符串键（跨格透镜等）自动分配的起始 Id。</summary>
+    public const int SyntheticBase = 1000000;
+}
+
+/// <summary>
+/// 唯一的内容层帧表：所有窗口每帧把可交互条目登记到这里，命中与悬停一律按 Id 查表，
+/// 悬浮高光动画状态机（HoverHighlightGroup）也只由本类持有。
+/// 绘制后端（WidgetRenderer / DialogRenderer / 媒体源弹窗）读取同一份条目表后输出画面，
+/// WidgetFrame ABI 与场景数据结构不变；托盘的 lens / 拖拽落点 / 滚动条 / 网格对齐仍在
+/// 条目表之外叠加，不被本类吞并。
+/// </summary>
+internal sealed class DisplayList
+{
+    private readonly List<DisplayEntry> _entries = new();
+    private readonly Dictionary<int, int> _byId = new();
+    private readonly Dictionary<string, int> _keyToId = new(StringComparer.Ordinal);
+    private readonly HoverHighlightGroup _hover = new();
+    private int _nextSyntheticId = DisplayIds.SyntheticBase;
+
+    /// <summary>本帧条目（按登记顺序，后登记者在上层）。</summary>
+    public IReadOnlyList<DisplayEntry> Entries => _entries;
+
+    /// <summary>是否仍有未完成的悬浮聚焦收敛动画。</summary>
+    public bool HoverAnimating => _hover.Active;
+
+    public void BeginFrame(long? nowTicks = null)
+    {
+        _hover.BeginFrame(nowTicks);
+        ClearEntries();
+    }
+
+    /// <summary>只重建条目表（布局变化时供命中路径调用），不重置悬浮动画状态。</summary>
+    public void ClearEntries()
+    {
+        _entries.Clear();
+        _byId.Clear();
+    }
+
+    public void EndFrame() => _hover.EndFrame();
+
+    public void Reset()
+    {
+        _entries.Clear();
+        _byId.Clear();
+        _keyToId.Clear();
+        _hover.Reset();
+        _nextSyntheticId = DisplayIds.SyntheticBase;
+    }
+
+    /// <summary>登记一条目；同帧重复 Id 覆盖（后登记者在上层）。</summary>
+    public DisplayEntry Add(int id, DisplayEntryKind kind, RectangleF rect, string? key = null,
+        DisplayEntryState? state = null, int index = -1, string? commandId = null)
+    {
+        var entry = new DisplayEntry(id, kind, rect, key ?? $"id:{id}", state ?? DisplayEntryState.Default, index, commandId);
+        if (_byId.TryGetValue(id, out int existing))
+        {
+            _entries[existing] = entry;
+        }
+        else
+        {
+            _byId[id] = _entries.Count;
+            _entries.Add(entry);
+        }
+        return entry;
+    }
+
+    /// <summary>按 Id 查表（命中结果 → 条目）。</summary>
+    public bool TryGet(int id, out DisplayEntry entry)
+    {
+        if (_byId.TryGetValue(id, out int idx)) { entry = _entries[idx]; return true; }
+        entry = default;
+        return false;
+    }
+
+    public RectangleF RectOf(int id) => TryGet(id, out var e) ? e.Rect : RectangleF.Empty;
+
+    /// <summary>命中：从最上层往下找第一个包含该点且可用的条目，返回其 Id；未命中返回 -1。</summary>
+    public int Hit(float x, float y, DisplayEntryKind? kind = null)
+    {
+        for (int i = _entries.Count - 1; i >= 0; i--)
+        {
+            var e = _entries[i];
+            if (!e.State.Enabled || !e.Contains(x, y)) continue;
+            if (kind.HasValue && e.Kind != kind.Value) continue;
+            return e.Id;
+        }
+        return -1;
+    }
+
+    /// <summary>命中并返回条目本身（Id 查表一步到位）。</summary>
+    public bool TryHit(float x, float y, out DisplayEntry entry, DisplayEntryKind? kind = null)
+    {
+        entry = default;
+        int id = Hit(x, y, kind);
+        return id >= 0 && TryGet(id, out entry);
+    }
+
+    private int ResolveId(string key)
+    {
+        if (_keyToId.TryGetValue(key, out int id)) return id;
+        id = _nextSyntheticId++;
+        _keyToId[key] = id;
+        return id;
+    }
+
+    /// <summary>按已登记 Id 取悬浮动画状态。</summary>
+    public HoverHighlightState HoverState(int id, float scale, bool strong = false, bool lens = false)
+    {
+        if (!TryGet(id, out var e)) return default;
+        return lens
+            ? _hover.UseLens(e.Key, e.Rect, scale, strong)
+            : _hover.Use(e.Key, e.Rect, scale, strong);
+    }
+
+    /// <summary>
+    /// 按字符串键（跨格透镜等复合身份）取悬浮动画状态，并自动把该目标登记进本帧条目表。
+    /// 键 → Id 的映射跨帧稳定，保证动画状态机与条目表身份一致。
+    /// </summary>
+    public HoverHighlightState HoverState(string key, RectangleF rect, float scale,
+        bool strong = false, bool lens = false, DisplayEntryKind kind = DisplayEntryKind.ListRow)
+    {
+        int id = ResolveId(key);
+        if (_byId.TryGetValue(id, out int idx))
+        {
+            var old = _entries[idx];
+            _entries[idx] = old with { Rect = rect };
+        }
+        else
+        {
+            Add(id, kind, rect, key);
+        }
+        return lens
+            ? _hover.UseLens(key, rect, scale, strong)
+            : _hover.Use(key, rect, scale, strong);
+    }
+}
+
+/// <summary>
+/// 外延按钮悬浮/按下反馈的唯一绘制实现：供托盘（WidgetRenderer）与对话框（DialogRenderer）共用，
+/// 取代两处各自的 DrawButtonBg / DrawButtonHover 局部函数。
+/// pressedFill=false 时按下态交给 DrawButtonBg 的填充处理（对话框按钮），不在此重复填充。
+/// </summary>
+internal static class DisplayPainter
+{
+    public static void DrawButtonFeedback(ID2D1RenderTarget rt, RectangleF rect, float radius,
+        in DisplayEntryState state, bool light, byte accentR, byte accentG, byte accentB,
+        float scale, float alphaScale, float cursorX, float cursorY,
+        bool pressedFill, Color4 pressedColor)
+    {
+        if (state.Pressed)
+        {
+            if (pressedFill && rect.Width > 0f && rect.Height > 0f)
+            {
+                using var brush = rt.CreateSolidColorBrush(pressedColor);
+                rt.FillRoundedRectangle(new RoundedRectangle(rect, radius, radius), brush);
+            }
+            return;
+        }
+        if (!state.Hovered) return;
+        HoverHighlight.DrawGlassEdge(rt, rect, radius, light, accentR, accentG, accentB,
+            scale, alphaScale, cursorX, cursorY);
+    }
+}

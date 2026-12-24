@@ -2,6 +2,8 @@
 
 > 研究对象：`E:\Program Files\Workbuddy Files\个人vibe\HIDBattery`（HID Battery Hub v1.6.2，Python + PySide6 + hidapi）
 > 部署副本：`E:\系统工具\HID Battery`
+>
+> **过时说明（2026-12-24）**：可行性结论仍有效（能力执行器在 Core 侧），但 QuickJS 脚本引擎已从核心移除，`Battery` 能力需以声明式原语/数据源承载（规范 v2.0，见 `docs/plugin-spec-v1.md` 与 `docs/MIGRATION_ROADMAP.md`）；文中 `widget.js` 描述为历史模型。
 
 ## 1. 结论（TL;DR）
 
@@ -56,7 +58,7 @@ HID Battery Hub 的能力绝大部分落在"敏感面"：
 | 剩余时间 / 满电最长可用估算 | Widget（纯计算） | ✅ 可行 | `predict/endurance` 逻辑（中位数斜率、充放电分段）可移植到 `widget.js`，数据由 Core 注入历史样本摘要（样本量大时做降采样） |
 | 低电量提醒 / 托盘图标 | Core | ✅ 可行（新增能力） | Core 侧已有托盘/窗口体系，可加"通知"能力或壳层气泡；壁纸告警阈值配置由 widget 设置页回传 → Core 存储 |
 | 设置页（阈值、刷新间隔、语言） | Widget + Core 存储 | ✅ 可行 | 现成设置页模式可复用；语言/主题遵循 Core 下发（`dp.theme`），不需要独立 i18n 引擎 |
-| Mica/Acrylic 材质、动效、不透明度滑块 | Core 渲染 | 已由宿主替代 | DesktopPallet 已有背景不透明度与窗口材质体系，无需移植 |
+| Mica/Acrylic 材质、动效、不透明度滑块 | Core 渲染 | 不移植 | 宿主底板为固定半透明材质，透明度滑杆已取消，无需移植 |
 | 开机自启、单实例、托盘菜单 | Core 宿主统一提供 | 已由宿主替代 | 不需要在 widget 里重复实现 |
 | AI 提示词生成接入包 | 不移植 | ❌ 不建议 | 是围绕 Python 插件生态的运维工具；改为声明式 profile 后由配置文件/文档替代 |
 

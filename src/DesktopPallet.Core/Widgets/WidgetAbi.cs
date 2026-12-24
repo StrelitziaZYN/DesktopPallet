@@ -19,8 +19,10 @@ public static class WidgetAbi
     /// 当前 ABI 版本。core 接受 [MinSupportedVersion, Version] 区间内的 widget：
     /// v2 新增可选导出 dpw_canvas_draw（内容区自绘）；v1 组件（仅 display-list）继续按原路径运行。
     /// v3 新增帧字段 Target/Action/TitleCommandId/EmptyText 与 File/Shell/FileOps 能力位（脚本组件）。
+    /// v4 新增 Media 能力位（系统媒体会话 GSMTC）、规范 v1 声明式 UI（manifest.ui/settings/zones）、
+    ///    插件开放区槽位 top/bottomRight/left（8 区模型 2/5/8）与 Liquid Glass 自绘材质。
     /// </summary>
-    public const int Version = 3;
+    public const int Version = 4;
 
     /// <summary>core 仍兼容的最低 ABI 版本。</summary>
     public const int MinSupportedVersion = 1;
@@ -104,6 +106,12 @@ public enum WidgetCapability : int
     /// 资源管理器拖入）；沿用 FileMover 重名 (2) 规则。敏感能力，须 manifest 显式声明。
     /// </summary>
     FileOps = 1 << 12,
+    /// <summary>
+    /// 系统媒体会话（ABI 4，P1）：dp.media.list() 只读枚举所有向系统注册媒体会话的应用
+    /// （第三方音乐软件、浏览器网页媒体等）；dp.media.control(action, appId) 仅在用户手势中执行
+    /// 播放/暂停/上一首/下一首，由 Core 校验后经 GSMTC 下达。敏感能力，须 manifest 显式声明。
+    /// </summary>
+    Media = 1 << 13,
 }
 
 /// <summary>

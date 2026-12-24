@@ -1,0 +1,56 @@
+{
+  "id": "dp.media-control",
+  "name": "媒体控制",
+  "description": "黑胶唱片式音视频封面（播放时缓慢旋转）+ 顶部中央播放控制 + 歌曲信息与进度条；多媒体源时左下角设置按钮弹出选择窗口。",
+  "author": "DesktopPallet",
+  "version": "2.0.0",
+  "kind": "media-control",
+  "icon": "media",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 8247,
+  "columns": 3,
+  "rows": 2,
+  "intervalMs": 1000,
+  "ui": {
+    "title": "媒体控制",
+    "icon": "media",
+    "emptyText": "当前没有正在播放媒体的应用",
+    "primitives": [
+      { "type": "media-control" }
+    ]
+  },
+  "settings": {
+    "fields": [
+      {
+        "key": "selectedApp",
+        "type": "text",
+        "label": "当前媒体源",
+        "help": "存在多个媒体源时，点击左下角设置按钮在弹出窗口中选择；未选择时自动跟随正在播放的应用"
+      }
+    ]
+  },
+  "zones": {
+    "top": {
+      "buttons": [
+        { "icon": "prev", "commandId": "media.prev", "tooltip": "上一首" },
+        { "icon": "playpause", "commandId": "media.toggle", "tooltip": "播放 / 暂停" },
+        { "icon": "next", "commandId": "media.next", "tooltip": "下一首" }
+      ]
+    }
+  },
+  "dialogs": [
+    {
+      "id": "mediaSource",
+      "title": "选择媒体源",
+      "status": "选择要在媒体控制插件中显示的媒体源",
+      "columns": 4,
+      "rows": 2,
+      "elements": [
+        { "type": "text", "col": 0, "row": 0, "spanCols": 4, "spanRows": 1, "text": "选择要在媒体控制插件中显示的媒体源：" },
+        { "type": "list", "col": 0, "row": 1, "spanCols": 4, "spanRows": 1, "bind": "media.sessions", "key": "selectedApp" }
+      ]
+    }
+  ],
+  "showDialogSpec": "mediaSource"
+}

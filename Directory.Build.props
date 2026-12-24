@@ -5,5 +5,9 @@
     <LangVersion>12.0</LangVersion>
     <Deterministic>true</Deterministic>
     <InvariantGlobalization>false</InvariantGlobalization>
+    <!-- P0-1: 本机漏洞审计索引不可写，永久触发 NU1900 并使冷还原慢 ~40x -->
+    <NuGetAudit>false</NuGetAudit>
+    <!-- P0-3: CsWin32 生成 711 个 .g.cs (~6MB)，落盘会放大 tokens 暴露面；调试时临时 -p:EmitCompilerGeneratedFiles=true -->
+    <EmitCompilerGeneratedFiles>false</EmitCompilerGeneratedFiles>
   </PropertyGroup>
 </Project>

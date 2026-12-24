@@ -6,13 +6,14 @@ using DesktopPallet.Host.Framework;
 using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Native;
 using DesktopPallet.Host.Probe;
+using DesktopPallet.Host.Services;
 
 namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
 /// 常驻宿主：配置驱动的托盘集合 + 单托盘（任务栏）图标 + 配置热同步。
 /// 任务栏菜单：组件管理（各组件可开关/增加托盘，右侧实例管理）、开机启动、主题（深色/浅色/跟随系统）、退出；
-/// 托盘内设置（路径/透明度/尺寸/关闭/拖放）全部由托盘自身外延工具区与直接操作承担。
+/// 托盘内设置（路径/尺寸/关闭/拖放）全部由托盘自身外延工具区与直接操作承担。
 /// </summary>
 internal sealed class ResidentHost : IDisposable
 {
@@ -29,12 +30,33 @@ internal sealed class ResidentHost : IDisposable
     private int _reloadGeneration;
     private int _pollTicks;
     private bool _reloading;
+    private bool _reloadPending;
     private bool _disposed;
+    /// <summary>宿主动作唯一门面：组件管理、对话框保存重载、脚本效果、托盘更改路径共用。</summary>
+    private readonly HostActions _actions;
 
     public ResidentHost(Stopwatch processWatch, WidgetRegistry? registry = null)
     {
         _processWatch = processWatch;
         _registry = registry;
+        _actions = new HostActions
+        {
+            LoadItems = LoadManagerItems,
+            LoadInstances = LoadManagerInstances,
+            Toggle = ToggleManagerItem,
+            AddInstance = AddManagerInstance,
+            CloseInstance = CloseManagerInstance,
+            StartInstance = StartManagerInstance,
+            RuntimeSummary = GetRuntimeSummary,
+            RejectedCount = () => _registry?.LoadErrors.Count ?? 0,
+            Log = WriteLog,
+            Reload = Reload,
+            ApplyMediaSource = ApplyMediaSource,
+            MediaKick = () => MediaProbe.Kick(),
+            DialogSpecFor = FindDialogSpec,
+        };
+        // MediaProbe 的控制/快照日志接进 host.log（此前事件无人订阅，控制目标不可诊断）。
+        MediaProbe.Log += WriteLog;
         try
         {
             _tray = new TrayIcon("Desktop Pallet");
@@ -138,30 +160,8 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    /// <summary>任务栏菜单「组件管理…」：列出已检测到的组件，支持开关、增加托盘与实例管理。</summary>
-    private void ShowWidgetManager()
-    {
-        try
-        {
-            DialogWindow.Open(DialogMode.WidgetManager, null, quitOnDestroy: false, onSaved: null, manager: BuildManagerContext());
-        }
-        catch (Exception ex)
-        {
-            WriteLog("widget-manager-fail: " + ex.Message);
-        }
-    }
-
-    private WidgetManagerContext BuildManagerContext() => new()
-    {
-        LoadItems = LoadManagerItems,
-        LoadInstances = LoadManagerInstances,
-        Toggle = ToggleManagerItem,
-        AddInstance = AddManagerInstance,
-        CloseInstance = CloseManagerInstance,
-        StartInstance = StartManagerInstance,
-        RuntimeSummary = GetRuntimeSummary,
-        RejectedCount = () => _registry?.LoadErrors.Count ?? 0,
-    };
+    /// <summary>任务栏菜单「组件管理…」：统一由 HostActions 打开，视图来自动作门面。</summary>
+    private void ShowWidgetManager() => _actions.OpenWidgetManager();
 
     /// <summary>组件管理右侧实例列表：列出该组件的全部配置实例（含已关闭）及其运行状态与占用资源。</summary>
     private IReadOnlyList<WidgetManagerInstance> LoadManagerInstances(string widgetId)
@@ -248,7 +248,6 @@ internal sealed class ResidentHost : IDisposable
                 Columns = item.Columns,
                 Rows = item.Rows,
                 Visible = true,
-                BackgroundOpacity = WidgetLimits.DefaultBackgroundOpacity,
             };
             if (string.IsNullOrWhiteSpace(entry.DisplayName)) entry.DisplayName = item.Name;
             var (x, y) = FindFreeSlot(cfg, entry.Columns, entry.Rows);
@@ -311,19 +310,24 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    private static string GetRuntimeSummary()
+    /// <summary>规范 v2.0 已移除脚本宿主子进程，无跨实例共享运行时的资源摘要。</summary>
+    private static string GetRuntimeSummary() => "";
+
+    /// <summary>
+    /// 规范 v2.1：按 id 在已加载的插件包清单中查找 dialogs[] 声明，编译为宿主 DialogSpec。
+    /// 未声明或注册表未注入时返回 null，弹窗回退内置文案（不改变窗口外壳与生命周期）。
+    /// </summary>
+    private DialogSpec? FindDialogSpec(string id)
     {
-        try
+        if (_registry == null) return null;
+        foreach (var m in _registry.GetPackageManifests())
         {
-            long ws = ScriptHostClient.Shared?.ProcessWorkingSetBytes ?? 0;
-            if (ws <= 0) return "";
-            return $"脚本宿主占用 {FormatBytes(ws)}";
+            var spec = DialogSpec.FromManifest(m, id);
+            if (spec != null) return spec;
         }
-        catch
-        {
-            return "";
-        }
+        return null;
     }
+
 
     private static string FormatBytes(long bytes)
     {
@@ -414,7 +418,6 @@ internal sealed class ResidentHost : IDisposable
                     Columns = item.Columns,
                     Rows = item.Rows,
                     Visible = true,
-                    BackgroundOpacity = WidgetLimits.DefaultBackgroundOpacity,
                 };
                 var (x, y) = FindFreeSlot(cfg, entry.Columns, entry.Rows);
                 entry.X = x;
@@ -433,60 +436,83 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    /// <summary>为主显示器工作区找一个不与现有条目重叠的网格空位；找不到则按 24px 级联偏移兜底。</summary>
+    /// <summary>为主显示器工作区找一个不与现有条目重叠的网格空位（显示区左上角严格对齐桌面图标网格）；找不到则按 24px 级联偏移兜底。</summary>
     private (int x, int y) FindFreeSlot(AppConfig cfg, int cols, int rows)
     {
-        var (metrics, _, _) = ResolveDesktop();
+        var slots = SuggestFreeSlots(cfg, cols, rows, 1);
+        if (slots.Count > 0) return slots[0];
+        var (metrics, _, _) = DesktopMetricsService.ResolveDesktop();
+        int w = WidgetGeometry.PanelWidth(metrics, cols);
+        int h = WidgetGeometry.PanelHeight(metrics, rows);
+        GetWorkArea(out int left, out int top, out int right, out int bottom);
+        int cascade = 24 * (cfg.Widgets.Count % 8);
+        int fx = Math.Clamp(left + 8 + cascade, left, Math.Max(left, right - w));
+        int fy = Math.Clamp(top + 8 + cascade, top, Math.Max(top, bottom - h));
+        return (fx, fy);
+    }
+
+    /// <summary>主显示器工作区内的可用网格空位候选：显示区左上角落到桌面图标网格点，窗口坐标 = 网格点 − 2/5 格外延。</summary>
+    private List<(int X, int Y)> SuggestFreeSlots(AppConfig cfg, int cols, int rows, int maxCount)
+    {
+        var result = new List<(int X, int Y)>();
+        var (metrics, _, _) = DesktopMetricsService.ResolveDesktop();
         int cw = Math.Max(32, metrics.CellWidth);
         int ch = Math.Max(32, metrics.CellHeight);
-        int w = metrics.GridWidth(cols);
-        int h = metrics.GridHeight(rows);
+        int panelW = WidgetGeometry.PanelWidth(metrics, cols);
+        int panelH = WidgetGeometry.PanelHeight(metrics, rows);
+        int ex = WidgetGeometry.ExtX(metrics);
+        int ey = WidgetGeometry.ExtY(metrics);
+        GetWorkArea(out int left, out int top, out int right, out int bottom);
 
-        int left = 0, top = 0, right = Win32.GetSystemMetrics(0), bottom = Win32.GetSystemMetrics(1);
+        // 保留所有条目（含隐藏条目）的占位，避免再次启用/新建时相互覆盖
+        var occupied = new List<(int X, int Y, int W, int H)>();
+        foreach (var e in cfg.Widgets)
+            occupied.Add((e.X, e.Y, WidgetGeometry.PanelWidth(metrics, e.Columns), WidgetGeometry.PanelHeight(metrics, e.Rows)));
+
+        // 显示区左上角 = 网格原点 + (col,row)*格尺寸；窗口原点 = 显示区 − 外延
+        int firstCol = (int)Math.Floor((left + ex - metrics.GridOriginX) / (double)cw);
+        int firstRow = (int)Math.Floor((top + ey - metrics.GridOriginY) / (double)ch);
+        int maxCols = (right - left) / cw + 2;
+        int maxRows = (bottom - top) / ch + 2;
+
+        for (int r = 0; r <= maxRows; r++)
+        {
+            int y = metrics.GridOriginY + (firstRow + r) * ch - ey;
+            if (y + panelH > bottom) break;
+            if (y < top) continue;
+            for (int c = 0; c <= maxCols; c++)
+            {
+                int x = metrics.GridOriginX + (firstCol + c) * cw - ex;
+                if (x + panelW > right) break;
+                if (x < left) continue;
+                bool hit = false;
+                for (int o = 0; o < occupied.Count; o++)
+                {
+                    var oc = occupied[o];
+                    if (x < oc.X + oc.W && oc.X < x + panelW && y < oc.Y + oc.H && oc.Y < y + panelH) { hit = true; break; }
+                }
+                if (hit) continue;
+                result.Add((x, y));
+                occupied.Add((x, y, panelW, panelH));
+                if (result.Count >= maxCount) return result;
+            }
+        }
+        return result;
+    }
+
+    private static void GetWorkArea(out int left, out int top, out int right, out int bottom)
+    {
+        left = 0; top = 0; right = Win32.GetSystemMetrics(0); bottom = Win32.GetSystemMetrics(1);
         try
         {
             var mon = Win32.MonitorFromPoint(new Win32.POINT(8, 8), Win32.MONITOR_DEFAULTTONEAREST);
             var mi = new Win32.MONITORINFO { cbSize = (uint)System.Runtime.InteropServices.Marshal.SizeOf<Win32.MONITORINFO>() };
             if (mon != IntPtr.Zero && Win32.GetMonitorInfoW(mon, ref mi))
             {
-                left = mi.rcWork.Left;
-                top = mi.rcWork.Top;
-                right = mi.rcWork.Right;
-                bottom = mi.rcWork.Bottom;
+                left = mi.rcWork.Left; top = mi.rcWork.Top; right = mi.rcWork.Right; bottom = mi.rcWork.Bottom;
             }
         }
-        catch
-        {
-            // 取不到工作区时退回全屏范围
-        }
-
-        // 保留所有条目（含隐藏条目）的占位，避免再次启用时被其它托盘覆盖
-        var occupied = new List<(int X, int Y, int W, int H)>();
-        foreach (var e in cfg.Widgets)
-        {
-            occupied.Add((e.X, e.Y, metrics.GridWidth(e.Columns), metrics.GridHeight(e.Rows)));
-        }
-
-        for (int y = top + 8; y + h <= bottom; y += ch)
-        {
-            for (int x = left + 8; x + w <= right; x += cw)
-            {
-                bool hit = occupied.Any(o =>
-                    x < o.X + o.W && o.X < x + w && y < o.Y + o.H && o.Y < y + h);
-                if (!hit) return (x, y);
-            }
-        }
-
-        int cascade = 24 * (occupied.Count % 8);
-        int fx = Math.Clamp(left + 8 + cascade, left, Math.Max(left, right - w));
-        int fy = Math.Clamp(top + 8 + cascade, top, Math.Max(top, bottom - h));
-        return (fx, fy);
-    }
-
-    private void OnDialogSaved()
-    {
-        // 对话框与宿主同进程：保存后立即按最新配置重建/更新托盘
-        Reload();
+        catch { }
     }
 
     private void StartConfigWatcher()
@@ -516,8 +542,29 @@ internal sealed class ResidentHost : IDisposable
 
     public void Reload()
     {
-        if (_reloading || _disposed) return;
+        if (_disposed) return;
+        // 重入（例如重载期间的嵌套消息/配置保存再次请求重载）不直接丢弃，而是置 pending 等当前轮结束后补跑
+        if (_reloading) { _reloadPending = true; return; }
         _reloading = true;
+        try
+        {
+            int guard = 0;
+            do
+            {
+                _reloadPending = false;
+                ReloadCore();
+            }
+            while (_reloadPending && !_disposed && ++guard < 8);
+            _reloadPending = false;
+        }
+        finally
+        {
+            _reloading = false;
+        }
+    }
+
+    private void ReloadCore()
+    {
         try
         {
             var config = _store.Load();
@@ -526,7 +573,7 @@ internal sealed class ResidentHost : IDisposable
                 _tray.BootEnabled = config.StartWithWindows;
                 _tray.ThemeMode = config.ThemeMode;
             }
-            var (metrics, snap, dpi) = ResolveDesktop();
+            var (metrics, snap, dpi) = DesktopMetricsService.ResolveDesktop();
 
             var wanted = new List<WidgetConfig>();
             foreach (var w in config.Widgets)
@@ -577,11 +624,6 @@ internal sealed class ResidentHost : IDisposable
                         || em.GridOriginY != metrics.GridOriginY;
                     if (!structural && !metricsChanged)
                     {
-                        if (Math.Abs(existing.Opacity - w.BackgroundOpacity) >= 0.0005)
-                        {
-                            WriteLog($"opacity {w.Id} {existing.Opacity:0.00} -> {w.BackgroundOpacity:0.00}");
-                        }
-                        existing.SetOpacity(w.BackgroundOpacity);
                         existing.SetThemePreference(config.ThemeMode);
                         existing.MoveTo(w.X, w.Y);
                         continue;
@@ -594,10 +636,6 @@ internal sealed class ResidentHost : IDisposable
         catch (Exception ex)
         {
             WriteLog("reload: " + ex);
-        }
-        finally
-        {
-            _reloading = false;
         }
     }
 
@@ -614,7 +652,7 @@ internal sealed class ResidentHost : IDisposable
                     return;
                 }
                 // 每实例独立组件：独立 Host runtime、独立作用域与存储文件
-                external = _registry.CreateInstance(cfg, WriteLog, OnWidgetEffect);
+                external = _registry.CreateInstance(cfg, WriteLog, _actions.DispatchEffect);
                 if (external == null)
                 {
                     WriteLog($"create-fail {cfg.Id}: widget missing id={cfg.WidgetId}");
@@ -634,7 +672,6 @@ internal sealed class ResidentHost : IDisposable
                 Rows = cfg.Rows,
                 X = cfg.X,
                 Y = cfg.Y,
-                BackgroundOpacity = cfg.BackgroundOpacity,
                 ThemeMode = themeMode,
                 Metrics = metrics,
                 Dpi = dpi,
@@ -645,11 +682,10 @@ internal sealed class ResidentHost : IDisposable
             var win = WidgetWindow.Create(args, _diag, _processWatch);
             win.PositionCommitted += OnPositionCommitted;
             win.GeometryCommitted += OnGeometryCommitted;
-            win.OpacityCommitted += OnOpacityCommitted;
             win.CloseRequested += OnCloseRequested;
             win.ChangePathRequested += OnChangePathRequested;
             _windows[cfg.Id] = win;
-            WriteLog($"create {cfg.Id} kind={cfg.Kind} folder={cfg.FolderPath} widgetId={cfg.WidgetId} cols={args.Columns} rows={args.Rows} pos={args.X},{args.Y} opacity={cfg.BackgroundOpacity:0.00} theme={themeMode}");
+            WriteLog($"create {cfg.Id} kind={cfg.Kind} folder={cfg.FolderPath} widgetId={cfg.WidgetId} cols={args.Columns} rows={args.Rows} pos={args.X},{args.Y} theme={themeMode}");
         }
         catch (Exception ex)
         {
@@ -685,24 +721,48 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    /// <summary>脚本效果（dp.shell）：当前仅 pickFolder 需要宿主 UI 弹窗；open/openFolder 已由组件校验后执行。</summary>
-    private void OnWidgetEffect(WidgetEffect effect)
+    /// <summary>
+    /// 弹窗选中媒体源后写回实例私有存储 selectedApp：若该实例的托盘窗口仍在运行，
+    /// 复用同一窗口即时刷新（重读存储 + 取新帧 + 重绘），不整机 Reload 重建全部托盘；
+    /// 窗口未运行时才回退到 Reload 让窗口按新配置启动。
+    /// </summary>
+    private void ApplyMediaSource(string instanceId, string appId)
     {
-        if (string.Equals(effect.Type, "pickFolder", StringComparison.OrdinalIgnoreCase))
+        try
         {
-            try
+            var cfg = _store.Load();
+            var w = cfg.Widgets.FirstOrDefault(x => string.Equals(x.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+            if (w == null || string.IsNullOrWhiteSpace(w.WidgetId))
             {
-                DialogWindow.Open(DialogMode.ChangePath,
-                    string.IsNullOrEmpty(effect.InstanceId) ? null : effect.InstanceId,
-                    quitOnDestroy: false, onSaved: OnDialogSaved);
+                WriteLog($"media-source: instance not found ({instanceId})");
+                return;
             }
-            catch (Exception ex)
+            string path = ConfigPaths.WidgetConfigFile(w.WidgetId, w.Id);
+            // 与脚本/声明式组件共用唯一实例存储实现（限额、原子落盘、JSON 表示一致）。
+            var store = new InstanceStore(path, WriteLog);
+            if (!store.SetString("selectedApp", appId))
             {
-                WriteLog("pick-folder-dialog-fail: " + ex.Message);
+                WriteLog($"media-source: store rejected ({store.LastRejectReason})");
+                return;
             }
-            return;
+            WriteLog($"media-source selected: {instanceId} -> {appId}");
+            if (_windows.TryGetValue(instanceId, out var win))
+            {
+                // 运行中的实例即时切换：组件从同一存储文件重新读取 selectedApp，
+                // RequestRefresh 投递到窗口线程完成取帧 + 重绘。
+                win.RequestRefresh();
+                WriteLog($"media-source refresh: {instanceId} (live window)");
+            }
+            else
+            {
+                Reload();
+                WriteLog($"media-source reload: {instanceId} (window not running)");
+            }
         }
-        WriteLog($"widget-effect-unhandled: {effect.Type}");
+        catch (Exception ex)
+        {
+            WriteLog("media-source-apply-fail: " + ex.Message);
+        }
     }
 
     private void OnPositionCommitted(string id, int x, int y)
@@ -745,25 +805,6 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    private void OnOpacityCommitted(string id, double opacity)
-    {
-        try
-        {
-            opacity = Math.Clamp(opacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity);
-            var cfg = _store.Load();
-            var widget = cfg.Widgets.FirstOrDefault(w => string.Equals(w.Id, id, StringComparison.OrdinalIgnoreCase));
-            if (widget == null) return;
-            if (Math.Abs(widget.BackgroundOpacity - opacity) < 0.0005) return;
-            widget.BackgroundOpacity = opacity;
-            _store.Save(cfg);
-            WriteLog($"opacity-save {id} -> {opacity:0.00}");
-        }
-        catch (Exception ex)
-        {
-            WriteLog("opacity-save-fail: " + ex.Message);
-        }
-    }
-
     private void OnCloseRequested(string id)
     {
         try
@@ -782,17 +823,8 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    private void OnChangePathRequested(string id)
-    {
-        try
-        {
-            DialogWindow.Open(DialogMode.ChangePath, id, quitOnDestroy: false, onSaved: OnDialogSaved);
-        }
-        catch (Exception ex)
-        {
-            WriteLog("change-path-dialog-fail: " + ex.Message);
-        }
-    }
+    /// <summary>托盘设置入口「更改路径」：与 pickFolder 效果共用 HostActions.OpenDialog。</summary>
+    private void OnChangePathRequested(string id) => _actions.OpenDialog(DialogMode.ChangePath, id);
 
     private void OnBootToggleRequested(bool enabled)
     {
@@ -820,6 +852,8 @@ internal sealed class ResidentHost : IDisposable
             cfg.ThemeMode = mode;
             _store.Save(cfg);
             if (_tray != null) _tray.ThemeMode = mode;
+            // 广播主题变化：已打开的对话框/弹窗订阅后同步变色
+            ThemeService.Shared.SetMode(mode);
             foreach (var win in _windows.Values)
             {
                 win.SetThemePreference(mode);
@@ -830,18 +864,6 @@ internal sealed class ResidentHost : IDisposable
         {
             WriteLog("theme-mode-fail: " + ex.Message);
         }
-    }
-
-    private static (DesktopMetrics metrics, DesktopProbe.DesktopLayerSnapshot snap, uint dpi) ResolveDesktop()
-    {
-        var snap = DesktopProbe.Capture(prepareWorkerW: true);
-        uint dpi = Win32.GetDpiForSystem();
-        DesktopProbe.TryGetListViewOrigin(snap, out var ox, out var oy);
-        var live = ShellBridge.QueryDesktopViewMetrics(snap.DefViewHwnd);
-        var reg = MetricsResolver.ReadRegistryMetrics();
-        var spi = MetricsResolver.ReadSpi();
-        var metrics = MetricsResolver.Resolve(dpi, live, reg, spi, ox, oy);
-        return (metrics, snap, dpi);
     }
 
     private static void WriteLog(string message)
@@ -862,6 +884,7 @@ internal sealed class ResidentHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        try { MediaProbe.Log -= WriteLog; } catch { }
         try { _metricsPoll?.Dispose(); } catch { }
         try
         {

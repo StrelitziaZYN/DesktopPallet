@@ -37,9 +37,6 @@ public sealed class WidgetConfig
     /// <summary>桌面小组件是否在桌面层显示；收进托盘入口时为 false。</summary>
     public bool Visible { get; set; } = true;
 
-    /// <summary>托盘背景不透明度（0.2–1.0，默认 0.80）；数值越小越透明。</summary>
-    public double BackgroundOpacity { get; set; } = WidgetLimits.DefaultBackgroundOpacity;
-
     public bool IsTray => Form == WidgetForm.TrayEntry;
 
     /// <summary>是否内置文件夹托盘（老配置缺省 Kind 时视为 folder，保持兼容）。</summary>
@@ -51,9 +48,6 @@ public sealed class WidgetConfig
         WidgetId ??= "";
         Columns = Math.Clamp(Columns, WidgetLimits.MinColumns, WidgetLimits.MaxColumns);
         Rows = Math.Clamp(Rows, WidgetLimits.MinRows, WidgetLimits.MaxRows);
-        BackgroundOpacity = double.IsFinite(BackgroundOpacity)
-            ? Math.Clamp(BackgroundOpacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity)
-            : WidgetLimits.DefaultBackgroundOpacity;
         if (string.IsNullOrWhiteSpace(DisplayName))
         {
             DisplayName = string.IsNullOrEmpty(FolderPath)
@@ -72,10 +66,6 @@ public static class WidgetLimits
     public const int MaxRows = 16;
     public const int DefaultColumns = 3;
     public const int DefaultRows = 4;
-
-    public const double MinBackgroundOpacity = 0.2;
-    public const double MaxBackgroundOpacity = 1.0;
-    public const double DefaultBackgroundOpacity = 0.80;
 }
 
 public static class ThemeModes

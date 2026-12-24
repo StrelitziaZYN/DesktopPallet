@@ -30,6 +30,8 @@ internal static unsafe class Win32
     public const uint SWP_NOMOVE = 0x0002;
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_NOACTIVATE = 0x0010;
+    /// <summary>不把旧客户区内容复制到新客户区（避免缩放动画时右侧出现一帧拉伸/重复旧画面的闪烁）。</summary>
+    public const uint SWP_NOCOPYBITS = 0x0100;
     public const uint SWP_FRAMECHANGED = 0x0020;
     public const uint SWP_SHOWWINDOW = 0x0040;
     public const uint SWP_HIDEWINDOW = 0x0080;
@@ -55,6 +57,8 @@ internal static unsafe class Win32
     public const uint WM_WINDOWPOSCHANGING = 0x0046;
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_NCHITTEST = 0x0084;
+    public const uint WM_NCCALCSIZE = 0x0083;
+    public const uint WM_NCACTIVATE = 0x0086;
     public const uint WM_MOUSEMOVE = 0x0200;
     public const uint WM_LBUTTONDOWN = 0x0201;
     public const uint WM_LBUTTONUP = 0x0202;
@@ -291,7 +295,7 @@ internal static unsafe class Win32
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool MoveWindow(IntPtr hWnd, int x, int y, int width, int height, bool repaint);
 
-    [DllImport("user32.dll")]
+    [DllImport("user32.dll", SetLastError = true)]
     public static extern IntPtr SetParent(IntPtr hWndChild, IntPtr hWndNewParent);
 
     [DllImport("user32.dll")]
@@ -568,6 +572,10 @@ internal static unsafe class Win32
     [DllImport("dwmapi.dll")]
     public static extern int DwmIsCompositionEnabled(out int enabled);
 
+    /// <summary>等待 DWM 完成当前所有挂起的合成（窗口几何 / DComp 提交同批落地）。</summary>
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmFlush();
+
     [DllImport("dwmapi.dll")]
     public static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -576,6 +584,25 @@ internal static unsafe class Win32
 
     [DllImport("dwmapi.dll")]
     public static extern int DwmEnableBlurBehindWindow(IntPtr hwnd, ref DWM_BLURBEHIND blurBehind);
+
+    [DllImport("dwmapi.dll")]
+    public static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS margins);
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct MARGINS
+    {
+        public int cxLeftWidth, cxRightWidth, cxTopHeight, cxBottomHeight;
+        public MARGINS(int left, int right, int top, int bottom)
+        {
+            cxLeftWidth = left; cxRightWidth = right; cxTopHeight = top; cxBottomHeight = bottom;
+        }
+    }
+
+    // ---- hit-test 返回码（WM_NCHITTEST）----
+    public const int HTNOWHERE = 0;
+    public const int HTCLIENT = 1;
+    public const int HTCAPTION = 2;
+    public const int HTCLOSE = 20;
 
     [DllImport("user32.dll")]
     public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);
@@ -586,24 +613,42 @@ internal static unsafe class Win32
     public const uint WM_SETTEXT = 0x000C;
     public const uint WM_KEYDOWN = 0x0100;
     public const uint WM_CHAR = 0x0102;
+    public const uint WM_IME_CHAR = 0x0286;
     public const uint WM_SETFONT = 0x0030;
     public const uint WM_SETICON = 0x0080;
     public const uint WM_CTLCOLOREDIT = 0x0133;
+    public const uint WM_CTLCOLORSTATIC = 0x0134;
+    public const uint WM_CTLCOLORBTN = 0x0135;
+    public const uint WM_CTLCOLORLISTBOX = 0x0136;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_APP_SUBMIT = WM_APP + 40;
     public const uint WM_APP_EDIT_CHANGED = WM_APP + 41;
+    /// <summary>媒体源弹窗：后台会话集合变化通知 UI 线程刷新列表（DialogWindow MediaSource 模式）。</summary>
+    public const uint WM_APP_MEDIA_REFRESH = WM_APP + 42;
     public const int GWLP_WNDPROC = -4;
     public const int EM_SETSEL = 0x00B1;
     public const int EM_LIMITTEXT = 0x00C5;
     public const int EM_SETMARGINS = 0x00D3;
     public const int EC_LEFTMARGIN = 0x0001;
     public const int EC_RIGHTMARGIN = 0x0002;
-    public const int VK_RETURN = 0x0D;
-    public const int VK_ESCAPE = 0x1B;
+    public const int VK_BACK = 0x08;
     public const int VK_TAB = 0x09;
+    public const int VK_RETURN = 0x0D;
+    public const int VK_SHIFT = 0x10;
+    public const int VK_CONTROL = 0x11;
+    public const int VK_ESCAPE = 0x1B;
     public const int VK_SPACE = 0x20;
+    public const int VK_END = 0x23;
+    public const int VK_HOME = 0x24;
+    public const int VK_LEFT = 0x25;
     public const int VK_UP = 0x26;
+    public const int VK_RIGHT = 0x27;
     public const int VK_DOWN = 0x28;
+    public const int VK_DELETE = 0x2E;
+    public const int VK_A = 0x41;
+    public const int VK_C = 0x43;
+    public const int VK_V = 0x56;
+    public const int VK_X = 0x58;
     public const int ICON_SMALL = 0;
     public const int ICON_BIG = 1;
     public const int IDC_ARROW = 32512;
@@ -613,12 +658,16 @@ internal static unsafe class Win32
     public const int IDC_SIZENS = 32645;
     public const int IDC_SIZEALL = 32646;
     public const int IDC_HAND = 32649;
+    public const int IDC_IBEAM = 32513;
     public const uint IMAGE_ICON = 1;
     public const uint LR_DEFAULTCOLOR = 0x0000;
     public const uint WS_CAPTION = 0x00C00000;
     public const uint WS_SYSMENU = 0x00080000;
     public const uint WS_OVERLAPPED = 0x00000000;
     public const uint WS_TABSTOP = 0x00010000;
+    public const uint WS_THICKFRAME = 0x00040000;
+    public const uint WS_MINIMIZEBOX = 0x00020000;
+    public const uint WS_MAXIMIZEBOX = 0x00010000;
     public const uint ES_LEFT = 0x0000;
     public const uint ES_AUTOHSCROLL = 0x0080;
     public const uint SS_LEFT = 0x00000000;
@@ -644,6 +693,40 @@ internal static unsafe class Win32
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetFocus();
+
+    [DllImport("user32.dll")]
+    public static extern short GetKeyState(int vKey);
+
+    // ---- 剪贴板（自绘文本输入框的复制 / 剪切 / 粘贴）----
+    public const uint CF_UNICODETEXT = 13;
+    public const uint GMEM_MOVEABLE = 0x0002;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool CloseClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool EmptyClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr GetClipboardData(uint uFormat);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GlobalFree(IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GlobalLock(IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GlobalUnlock(IntPtr hMem);
 
     [DllImport("user32.dll")]
     public static extern IntPtr SetCursor(IntPtr hCursor);

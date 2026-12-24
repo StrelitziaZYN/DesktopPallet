@@ -6,6 +6,7 @@ using DesktopPallet.Host.Framework;
 using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Native;
 using DesktopPallet.Host.Probe;
+using DesktopPallet.Host.Services;
 using DesktopPallet.Host.Widgets;
 
 namespace DesktopPallet.Host;
@@ -24,11 +25,17 @@ internal static class Program
 
         try
         {
-            if (args.Length >= 2 && args[0] == "--host")
+            if (args.Length >= 2 && args[0] == "--lint")
             {
-                // v3 Host 子进程：QuickJS 脚本执行与权限管控，全局单例，服务 Core 的请求。
-                try { return ScriptHostRunner.Run(args); }
-                catch { return 9; }
+                var errors = WidgetSpecLinter.LintPath(args[1], out var subject);
+                if (errors.Count == 0)
+                {
+                    Console.WriteLine($"lint ok: {subject}");
+                    return 0;
+                }
+                Console.Error.WriteLine($"lint failed: {subject} ({errors.Count} error(s))");
+                foreach (var e in errors) Console.Error.WriteLine("  - " + e);
+                return 1;
             }
 
             if (args.Length >= 2 && args[0] == "--pack")
@@ -115,47 +122,32 @@ internal static class Program
                 return ProbeRunner.Run(outDir);
             }
 
+            if (args.Length >= 1 && args[0] == "--probe-media")
+            {
+                MediaProbe.RefreshNow();
+                Console.WriteLine(MediaProbe.BuildJson());
+                Console.Error.WriteLine(MediaProbe.Status);
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "--probe-media-deep")
+            {
+                MediaProbe.DeepProbe();
+                return 0;
+            }
+
+            if (args.Length >= 1 && args[0] == "--probe-npsm")
+            {
+                NpsmProbe.DeepProbe();
+                return 0;
+            }
+
             if (args.Length >= 1 && args[0] == "--list-widgets")
             {
                 if (!TryEnsureConfigReady(showDialog: false)) return 4;
                 // 诊断：列出同目录 widgets/ 下发现并加载的所有外部组件，验证"放入即加载"。
-                using var probeHost = ScriptHostClient.Initialize(
-                    Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DesktopPallet.exe"),
-                    msg => AppendHostLog(msg));
-                using var probeRegistry = CreateRegistry();
-                int count = probeRegistry.DiscoverAndLoad();
-                Console.WriteLine($"widgets root: {probeRegistry.WidgetsRoot}");
-                Console.WriteLine($"loaded: {count}");
-                foreach (var kv in probeRegistry.Components)
-                {
-                    var d = kv.Value.Descriptor;
-                    Console.WriteLine($"  - {d.Id} [{d.Kind}] caps={d.Capabilities} abi={d.AbiVersion} isolation={kv.Value.IsolationTier} canvas={kv.Value.SupportsCanvas}");
-                    // 顺带做一次取帧，验证组件数据面（含沙箱 IPC 往返）可用
-                    try
-                    {
-                        if (kv.Value.SupportsCanvas)
-                        {
-                            var canvas = kv.Value.RenderCanvas(320, 200, Win32.GetDpiForSystem() / 96.0, "dark", 1);
-                            Console.WriteLine($"    canvas: ok={canvas?.Reply.Ok} unchanged={canvas?.Reply.Unchanged} pixels={canvas?.Pixels?.Length ?? 0} hotspots={canvas?.Reply.Hotspots.Count} msg=\"{canvas?.Reply.Message}\"");
-                            // 内容键未变化时第二次请求应回复 unchanged=true 且不带像素（core 复用上一帧）
-                            var again = kv.Value.RenderCanvas(320, 200, Win32.GetDpiForSystem() / 96.0, "dark", 2);
-                            Console.WriteLine($"    canvas(2nd): ok={again?.Reply.Ok} unchanged={again?.Reply.Unchanged} pixels={again?.Pixels?.Length ?? 0} hotspots={again?.Reply.Hotspots.Count} msg=\"{again?.Reply.Message}\"");
-                        }
-                        else
-                        {
-                            var frame = kv.Value.GetFrame();
-                            Console.WriteLine($"    frame: title=\"{frame.Title}\" items={frame.Items.Count} seq={frame.Sequence}");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"    frame: error {ex.Message}");
-                    }
-                }
-                foreach (var err in probeRegistry.LoadErrors)
-                {
-                    Console.WriteLine($"  ! {err}");
-                }
+                // 与运行期共用 HostActions.ListWidgets 唯一实现（CLI 不再另写一遍取帧逻辑）。
+                HostActions.ListWidgets(Console.WriteLine, CreateRegistry, AppendHostLog);
                 return 0;
             }
 
@@ -189,6 +181,27 @@ internal static class Program
                 return RunSpike(args);
             }
 
+            if (args.Length >= 1 && args[0] == "--probe-grid")
+            {
+                // 网格核查：工作区（显示区）网格尺寸/对齐 vs 桌面图标网格规范
+                var (gm, _, gdpi) = DesktopMetricsService.ResolveDesktop();
+                int gex = WidgetGeometry.ExtX(gm), gey = WidgetGeometry.ExtY(gm);
+                Console.WriteLine($"dpi={gdpi} source={gm.Source} snapToGrid={gm.SnapToGrid}");
+                Console.WriteLine($"desktop-grid: icon={gm.IconSize} spacing={gm.SpacingX}x{gm.SpacingY} cell={gm.CellWidth}x{gm.CellHeight} origin=({gm.GridOriginX},{gm.GridOriginY})");
+                Console.WriteLine($"tray-extension: extX={gex} extY={gey} (2/5 cell: {gm.CellWidth * 2.0 / 5.0:0.#}x{gm.CellHeight * 2.0 / 5.0:0.#})");
+                foreach (var (cols, rows) in new[] { (2, 2), (3, 2), (3, 4), (4, 4) })
+                {
+                    int pw = WidgetGeometry.PanelWidth(gm, cols), ph = WidgetGeometry.PanelHeight(gm, rows);
+                    int dispW = pw - 2 * gex, dispH = ph - 2 * gey;
+                    int expW = cols * gm.CellWidth, expH = rows * gm.CellHeight;
+                    var (sx, sy) = WidgetGeometry.SnapWindow(gm, 123, 77);
+                    int ddx = sx + gex - gm.GridOriginX, ddy = sy + gey - gm.GridOriginY;
+                    bool onGrid = ddx % gm.CellWidth == 0 && ddy % gm.CellHeight == 0;
+                    Console.WriteLine($"panel {cols}x{rows}: window={pw}x{ph} display={dispW}x{dispH} desktopGrid={expW}x{expH} sizeMatch={dispW == expW && dispH == expH} snap(123,77)=({sx},{sy}) displayOrigin=({sx + gex},{sy + gey}) onGrid={onGrid}");
+                }
+                return 0;
+            }
+
             // 默认 / --resident：常驻宿主
             return RunResident();
         }
@@ -215,18 +228,6 @@ internal static class Program
             }
         }
         return result;
-    }
-
-    private static (DesktopMetrics metrics, DesktopProbe.DesktopLayerSnapshot snap, uint dpi) ResolveDesktop()
-    {
-        var snap = DesktopProbe.Capture(prepareWorkerW: true);
-        uint dpi = Win32.GetDpiForSystem();
-        DesktopProbe.TryGetListViewOrigin(snap, out var ox, out var oy);
-        var live = ShellBridge.QueryDesktopViewMetrics(snap.DefViewHwnd);
-        var reg = MetricsResolver.ReadRegistryMetrics();
-        var spi = MetricsResolver.ReadSpi();
-        var metrics = MetricsResolver.Resolve(dpi, live, reg, spi, ox, oy);
-        return (metrics, snap, dpi);
     }
 
     private static string? DefaultFolder()
@@ -273,7 +274,7 @@ internal static class Program
 
         try
         {
-            var (metrics, snap, dpi) = ResolveDesktop();
+            var (metrics, snap, dpi) = DesktopMetricsService.ResolveDesktop();
             var widgetArgs = new WidgetArgs
             {
                 Id = id,
@@ -311,10 +312,6 @@ internal static class Program
             widget.GeometryCommitted += (wid, nx, ny, cols, rows) =>
             {
                 if (diag.Events.Count < 200) diag.Events.Add($"geometry-committed: {nx},{ny} {cols}x{rows}");
-            };
-            widget.OpacityCommitted += (wid, opacity) =>
-            {
-                if (diag.Events.Count < 200) diag.Events.Add($"opacity-committed: {opacity:0.00}");
             };
 
             TrayIcon? tray = null;
@@ -374,11 +371,8 @@ internal static class Program
     private static int RunResident()
     {
         if (!TryEnsureConfigReady(showDialog: true)) return 4;
-        // v3 装配：先初始化 ScriptHost 管理器（懒启动子进程），再发现并登记脚本组件。
+        // 规范 v2.0 装配：仅加载声明式组件（宿主直接渲染，无脚本宿主子进程）。
         // 组件注册表由宿主消费：按配置 Kind/WidgetId 创建对应托盘窗口。
-        using var scriptHost = ScriptHostClient.Initialize(
-            Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DesktopPallet.exe"),
-            msg => AppendHostLog(msg));
         using var registry = CreateRegistry();
         registry.DiscoverAndLoad();
 
@@ -458,10 +452,13 @@ internal static class Program
                                   | WidgetCapability.Performance
                                   | WidgetCapability.File
                                   | WidgetCapability.Shell
-                                  | WidgetCapability.FileOps,
+                                  | WidgetCapability.FileOps
+                                  | WidgetCapability.Media,
         };
 
-        return new WidgetRegistry(AppContext.BaseDirectory, hostContext, AppendHostLog);
+        var registry = new WidgetRegistry(AppContext.BaseDirectory, hostContext, AppendHostLog);
+        Catalog.Shared.SetRegistry(registry);
+        return registry;
     }
 
     /// <summary>打包组件目录为 .zip。</summary>
@@ -477,26 +474,43 @@ internal static class Program
             string outPath = flag("out");
             if (inputDir.Length == 0 || outPath.Length == 0)
             {
-                Console.Error.WriteLine("usage: --pack --dir <scriptDir> --out <x.zip> [--entry widget.js] [--id id] [--name name] [--kind kind] [--version 1.0.0] [--min-abi 3] [--caps 831] [--columns 3] [--rows 2] [--interval 2000]");
+                Console.Error.WriteLine("usage: --pack --dir <dir> --out <x.zip> [--entry widget.js] (dir 内 manifest.json 优先；无清单时回退 [--id id] [--name name] [--kind kind] [--version 1.0.0] [--min-abi 4] [--caps 831] [--columns 3] [--rows 2] [--interval 2000])");
                 return 2;
             }
-            var manifest = new WidgetPackageManifest
+            WidgetPackageManifest manifest;
+            string manifestFile = Path.Combine(inputDir, "manifest.json");
+            if (File.Exists(manifestFile))
             {
-                Id = flag("id", "widget.sample"),
-                Name = flag("name", flag("id", "widget.sample")),
-                Version = flag("version", "1.0.0"),
-                Kind = flag("kind", "generic"),
-                MinCoreAbi = int.TryParse(flag("min-abi", WidgetAbi.Version.ToString()), out var abi) ? abi : WidgetAbi.Version,
-                Columns = int.TryParse(flag("columns", "3"), out var cols) ? cols : 3,
-                Rows = int.TryParse(flag("rows", "2"), out var rowsVal) ? rowsVal : 2,
-                IntervalMs = int.TryParse(flag("interval", "2000"), out var interval) ? interval : 2000,
-            };
-            if (int.TryParse(flag("caps", ""), out var caps))
-            {
-                manifest.Capabilities = (WidgetCapability)caps;
+                // 官方规范 v1：以插件源目录 manifest.json 为唯一清单来源（打包前先 lint）
+                manifest = JsonSerializer.Deserialize(File.ReadAllText(manifestFile), PackageJsonContext.Default.WidgetPackageManifest)
+                    ?? throw new InvalidDataException("manifest.json invalid");
+                var lint = WidgetSpecLinter.Validate(manifest);
+                if (lint.Count > 0)
+                {
+                    Console.Error.WriteLine($"lint failed for {manifestFile} ({lint.Count} error(s)):");
+                    foreach (var e in lint) Console.Error.WriteLine("  - " + e);
+                    return 1;
+                }
             }
-            string entryName = flag("entry", "widget.js");
-            WidgetPackageReader.Pack(inputDir, entryName, manifest, outPath, Console.WriteLine);
+            else
+            {
+                manifest = new WidgetPackageManifest
+                {
+                    Id = flag("id", "widget.sample"),
+                    Name = flag("name", flag("id", "widget.sample")),
+                    Version = flag("version", "1.0.0"),
+                    Kind = flag("kind", "generic"),
+                    MinCoreAbi = int.TryParse(flag("min-abi", WidgetAbi.Version.ToString()), out var abi) ? abi : WidgetAbi.Version,
+                    Columns = int.TryParse(flag("columns", "3"), out var cols) ? cols : 3,
+                    Rows = int.TryParse(flag("rows", "2"), out var rowsVal) ? rowsVal : 2,
+                    IntervalMs = int.TryParse(flag("interval", "2000"), out var interval) ? interval : 2000,
+                };
+                if (int.TryParse(flag("caps", ""), out var caps))
+                {
+                    manifest.Capabilities = (WidgetCapability)caps;
+                }
+            }
+            WidgetPackageReader.Pack(inputDir, manifest, outPath, Console.WriteLine);
             return 0;
         }
         catch (Exception ex)

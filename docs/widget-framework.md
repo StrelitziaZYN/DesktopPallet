@@ -1,6 +1,10 @@
 # DesktopPallet 框架 + 组件架构
 
 > 本文档描述框架分层、注册加载、渲染接入与扩展方式。组件模型与安全设计已按 **v3（Core / Host / Widget 三层极简架构）** 修订，安全论证与完整设计见 [widget-architecture-v3.md](widget-architecture-v3.md)。v2 的 AppContainer 子进程、路径 ACL 授权与第三方原生 DLL 直接加载方案已废止。代码迁移对照见 v3 文档 §12。
+>
+> **过时说明（2026-12-24）**：本文 §1–§10 描述 V2.0–V0.3.0 的 QuickJS 脚本宿主模型（`--host` 子进程 / `widget.js`）；**QuickJS 引擎、`ScriptHost*` 与 `--host` 已从代码与构建中彻底移除**，组件一律为纯声明式 `manifest.json`（规范 v2.0，见 [plugin-spec-v1.md](plugin-spec-v1.md)）。本文仅作历史参考。
+>
+> **V0.3.0 起**新增官方插件规范（声明式 UI；v2.0 起仅声明式）：manifest 的 `ui` / `settings` / `zones` 字段、内容原语、设置表单 schema、能力位与校验规则见 [plugin-spec-v1.md](plugin-spec-v1.md)；架构更新见 [widget-architecture-v3.md](widget-architecture-v3.md) §14。
 
 ## 1. 目标与约束
 
@@ -83,8 +87,8 @@ Core 启动 → registry.DiscoverAndLoad()（读取 manifest 与校验形式，�
 2. 编写 `widget.js`：`onTick()` 用 `dp.sys.services()` 拼出服务状态帧；`onCommand()` 处理点击。
 3. 打包为 `.zip`（见 §8），放入 `widgets/`。
 4. 运行 `--list-widgets` 验证加载；无需改 Core 代码、无需安装、无需签名或信任配置。
-5. 在 `config.json` 增加条目：`"kind":"local-service"`、`"widgetId":"<descriptor.Id>"`（其余列/行/位置/透明度同文件夹托盘），需要时配置 `File`/`Network` 作用域。
-6. 运行宿主即可显示；四边工具区、透明度、关闭按钮由 Core 框架统一提供，组件只产出内容帧。
+5. 在 `config.json` 增加条目：`"kind":"local-service"`、`"widgetId":"<descriptor.Id>"`（其余列/行/位置同文件夹托盘），需要时配置 `File`/`Network` 作用域。
+6. 运行宿主即可显示；四边工具区（8 区模型）、关闭按钮由 Core 框架统一提供，组件只产出内容帧。
 
 只有当需要**新的宿主能力**（如剪贴板、原生菜单）时才扩展能力位与绑定：一个能力位 + 一条 Host 绑定 + 一个 Core 执行器——这属于框架演进，不是单个组件的事。
 
@@ -114,11 +118,13 @@ Core 启动 → registry.DiscoverAndLoad()（读取 manifest 与校验形式，�
 2. 打包为 `.zip`（无签名，V2.0 起无需密钥）：
 
 ```powershell
-DesktopPallet.exe --pack --dir publish/widget-v3 --entry widget.js `
-  --out widgets/system-resource.zip --id sample.system-resource --name "系统资源" `
-  --kind system-resource --version 1.3.0 --caps 831 --min-abi 3 `
-  --columns 3 --rows 3 --interval 2000
+DesktopPallet.exe --pack --dir publish/widget-v3/folder-tray --entry widget.js `
+  --out widgets/folder-tray.zip --id dp.folder-tray --name "文件夹托盘" `
+  --kind folder-tray --version 1.1.0 --caps 7999 --min-abi 4 `
+  --columns 4 --rows 4 --interval 0
 ```
+
+> 系统资源示例脚本（`sample.system-resource`）已按路线图 D5 删除；系统指标改由声明式 `items.source=perf` 承载。
 
 3. 验证加载：
 

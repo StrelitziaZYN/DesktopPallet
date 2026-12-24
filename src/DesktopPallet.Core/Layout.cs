@@ -11,8 +11,8 @@ public sealed record FolderEntry(
 
 /// <summary>桌面 Shell 图标度量（物理像素，已按显示器 DPI 适配）。</summary>
 /// <param name="SnapToGrid">系统是否开启“将图标与网格对齐/自动排列图标”。</param>
-/// <param name="GridOriginX">桌面图标网格原点（屏幕坐标，桌面列表视图的客户区左上角）。</param>
-/// <param name="GridOriginY">桌面图标网格原点（屏幕坐标）。</param>
+/// <param name="GridOriginX">桌面图标网格原点（屏幕坐标，物理像素，主显示器左上角）。</param>
+/// <param name="GridOriginY">桌面图标网格原点（屏幕坐标，物理像素，主显示器左上角）。</param>
 public readonly record struct DesktopMetrics(
     int IconSize,
     int SpacingX,
@@ -133,7 +133,7 @@ public static class FolderReader
 
 public static class WidgetGeometry
 {
-    /// <summary>托盘边框四边各相对桌面图标网格外延 2/5 格（供放标题、关闭、路径、透明度、滚动条）。</summary>
+    /// <summary>托盘边框四边各相对桌面图标网格外延 2/5 格（供放 8 区模型中的宿主区：标题、关闭、设置、滚动条）。</summary>
     public const int ExtensionNumerator = 2;
     public const int ExtensionDenominator = 5;
 
@@ -162,6 +162,18 @@ public static class WidgetGeometry
     /// 把托盘窗口位置吸附到桌面网格：要求“显示区”的左上角落在桌面图标网格上，
     /// 窗口本身相对显示区向左上偏移 2/5 格外延。始终按网格吸附（无论系统是否开启自动排列）。
     /// </summary>
+    /// <summary>
+    /// 缩放拖动的线性尺寸反解：给定期望列数（含小数），返回对应窗口宽——按整格网格线而不是
+    /// 取整后的整格宽度计算。这样在列数临界点附近拖动时，窗口边缘可以连续跟手移动，
+    /// 而不是被「取整后的整格宽」阶跃跳变。
+    /// 例：2/5 外延×2 + 4.3 格 → 期望宽 = extX*2 + 4.3 * cw。
+    /// </summary>
+    public static int LinearPanelWidth(DesktopMetrics metrics, double wantColsExact) =>
+        Math.Max(1, (int)Math.Round(2 * ExtX(metrics) + wantColsExact * Math.Max(1, metrics.CellWidth), MidpointRounding.AwayFromZero));
+
+    public static int LinearPanelHeight(DesktopMetrics metrics, double wantRowsExact) =>
+        Math.Max(1, (int)Math.Round(2 * ExtY(metrics) + wantRowsExact * Math.Max(1, metrics.CellHeight), MidpointRounding.AwayFromZero));
+
     public static (int X, int Y) SnapWindow(DesktopMetrics metrics, int windowX, int windowY)
     {
         int cw = Math.Max(1, metrics.CellWidth);

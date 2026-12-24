@@ -70,6 +70,12 @@ public sealed class WidgetFrame
     /// </summary>
     public List<WidgetFrameSlot> Slots { get; set; } = new();
 
+    /// <summary>
+    /// 上外延区「按钮组」声明（可选）：按列表顺序水平居中固定在上外延带顶部中央。
+    /// 每项含图标别名、点击回传命令与悬停提示；由宿主统一绘制、命中与提示。
+    /// </summary>
+    public List<WidgetFrameSlot> TopButtons { get; set; } = new();
+
     /// <summary>非空时点击标题栏向 widget 回传该命令（例如文件夹托盘用 "openFolder"）。</summary>
     public string TitleCommandId { get; set; } = "";
 
@@ -125,6 +131,39 @@ public sealed class WidgetFrameItem
     /// 进度条仅由 Value 是否 >= 0 决定，不解析纯文字布局。
     /// </summary>
     public string Layout { get; set; } = "";
+
+    /// <summary>
+    /// 功能区标准单元格占用列数（默认 1）：元素横向占用的标准单元格数，宿主按标准网格落位。
+    /// </summary>
+    public int SpanCols { get; set; } = 1;
+
+    /// <summary>功能区标准单元格占用行数（默认 1）。</summary>
+    public int SpanRows { get; set; } = 1;
+
+    /// <summary>
+    /// 音视频封面缓存文件路径（可选）：非空时宿主用统一图标管线加载该图片作为条目图标；
+    /// 与 Vinyl 配合呈现黑胶唱片式圆形封面。
+    /// </summary>
+    public string CoverPath { get; set; } = "";
+
+    /// <summary>黑胶唱片样式：圆形裁剪 + 同心纹路 + 中心孔，播放时缓慢旋转（由 Spin 决定）。</summary>
+    public bool Vinyl { get; set; }
+
+    /// <summary>是否旋转（播放中为 true，暂停时为 false）；仅在 Vinyl 为真时生效。</summary>
+    public bool Spin { get; set; }
+
+    /// <summary>
+    /// 跑马灯：标题/副文本超出可用宽度时横向循环滚动（可选，默认 false 静态截断）。
+    /// 由宿主按 30fps 驱动滚动相位；文本宽度未超宽时仍静态绘制。
+    /// </summary>
+    public bool Marquee { get; set; }
+
+    /// <summary>
+    /// 元素内容在其所占单元格区域内的位置（九宫格锚点）：
+    /// topLeft / topCenter / topRight / centerLeft / center / centerRight / bottomLeft / bottomCenter / bottomRight；
+    /// 默认 topCenter（水平居中、贴单元格顶部，对应桌面条目“图标在上、名称在下”）。未知值回退默认。
+    /// </summary>
+    public string CellAnchor { get; set; } = WidgetLayoutSpec.DefaultCellAnchor;
 }
 
 /// <summary>
@@ -133,14 +172,76 @@ public sealed class WidgetFrameItem
 /// </summary>
 public static class WidgetLayoutSpec
 {
-    /// <summary>可由 widget 声明的槽位（其余槽位由 Core 固定：topRight=关闭、bottomLeft=设置/路径、bottomCenter=标题、bottomRight=透明度）。</summary>
-    public static readonly string[] DeclarableSlots = { "topLeft" };
+    /// <summary>
+    /// 外延区 8 区编号（模型 A）：宿主保留 1 返回 / 3 关闭 / 4 滚动条 / 6 标题 / 7 设置，
+    /// 插件开放 2 上边 / 5 右下 / 8 左边。与宿主 TrayZone 编号一致。
+    /// </summary>
+    public const int ZoneBack = 1;
+    public const int ZoneTop = 2;
+    public const int ZoneClose = 3;
+    public const int ZoneScroll = 4;
+    public const int ZoneBottomRight = 5;
+    public const int ZoneTitle = 6;
+    public const int ZoneSettings = 7;
+    public const int ZoneLeft = 8;
+
+    /// <summary>可由 widget 声明的槽位：1 左上返回 topLeft、2 上边 top、5 右下 bottomRight、8 左边 left；
+    /// 宿主保留区 3/4/6/7 固定，不由 widget 声明。</summary>
+    public static readonly string[] DeclarableSlots = { "topLeft", "top", "bottomRight", "left" };
 
     /// <summary>规范允许的图标别名（与渲染端 GlyphForIcon 对应）。</summary>
     public static readonly string[] AllowedIcons =
     {
-        "back", "chevron", "cpu", "mem", "gpu", "disk", "net", "time", "volume", "battery", "perf", "settings", "service", "gear", "folder"
+        "back", "chevron", "cpu", "mem", "gpu", "disk", "net", "time", "volume", "battery", "perf", "settings", "service", "gear", "folder",
+        "prev", "next", "play", "pause", "playpause", "media"
     };
+
+    /// <summary>槽位名 → 8 区区号（与宿主 TrayZone 编号一致）。</summary>
+    public static int ZoneForSlot(string slot) => (slot ?? "").Trim().ToLowerInvariant() switch
+    {
+        "topleft" => ZoneBack,
+        "top" => ZoneTop,
+        "close" => ZoneClose,
+        "scroll" => ZoneScroll,
+        "bottomright" => ZoneBottomRight,
+        "title" => ZoneTitle,
+        "settings" => ZoneSettings,
+        "left" => ZoneLeft,
+        _ => 0,
+    };
+
+    /// <summary>8 区规范说明（与宿主 TrayChrome 计算一致）：宿主区 1/3/4/6/7，插件开放区 2/5/8。</summary>
+    public static readonly (int Zone, string Name, string Owner, string Description)[] ZoneSpecs =
+    {
+        (ZoneBack, "左上角", "宿主", "返回按钮：左上角按钮盒，尺寸 = ChromeScale × 32 逻辑像素，左/上内边距 4 逻辑像素（槽位 topLeft）"),
+        (ZoneTop, "上边", "插件", "开放区：上外延带内水平居中按钮盒（扣左右角区，过窄收起），槽位 top"),
+        (ZoneClose, "右上角", "宿主", "关闭托盘按钮：右上角按钮盒，与区 1 同一顶边、右内边距 4 逻辑像素"),
+        (ZoneScroll, "右边", "宿主", "滚动条：右外延带内纵向，与显示区等高上下内缩 10 逻辑像素，宽 4 逻辑像素"),
+        (ZoneBottomRight, "右下角", "插件", "开放区：右下角按钮盒，与区 7 水平镜像（右内边距 4 逻辑像素），槽位 bottomRight"),
+        (ZoneTitle, "下边", "宿主", "标题：底部居中，宽 = 图标盒 20 + 间距 6 + 实测文字宽 + 左右内边距 7，随内容自适应"),
+        (ZoneSettings, "左下角", "宿主", "设置/更改路径按钮：左下角按钮盒，左内边距 4 逻辑像素（槽位 settings）"),
+        (ZoneLeft, "左边", "插件", "开放区：左外延带内垂直居中按钮盒（扣上下角区，过窄收起），槽位 left"),
+    };
+
+    /// <summary>默认格内锚点：水平居中、贴单元格顶部（见 WidgetGridLayout.AllowedAnchors）。</summary>
+    public const string DefaultCellAnchor = "topCenter";
+
+    /// <summary>格内锚点合法取值（与 WidgetGridLayout.AllowedAnchors 一致）。</summary>
+    public static readonly string[] AllowedCellAnchors = WidgetGridLayout.AllowedAnchors;
+
+    public static bool IsAllowedCellAnchor(string? anchor)
+    {
+        if (string.IsNullOrWhiteSpace(anchor)) return false;
+        string value = anchor.Trim();
+        for (int i = 0; i < AllowedCellAnchors.Length; i++)
+            if (string.Equals(AllowedCellAnchors[i], value, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    /// <summary>插件开放区按钮盒边长（逻辑像素，与 TrayChrome 的 32f × scale 一致）。</summary>
+    public const float ZoneButtonLogicalSize = 32f;
+    /// <summary>外延带内边距（逻辑像素，与 TrayChrome 的 4f × scale 一致）。</summary>
+    public const float ZoneInsetLogical = 4f;
 
     public static bool IsDeclarableSlot(string slot)
     {

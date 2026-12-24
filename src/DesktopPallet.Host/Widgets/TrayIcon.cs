@@ -168,7 +168,6 @@ internal sealed class TrayIcon : IDisposable
         string theme = ThemeModes.Normalize(ThemeMode);
         uint checkedFlag = Win32.MF_CHECKED;
 
-        // 「创建托盘」与「组件管理」合并为单一入口：组件管理中可为各组件「增加托盘」。
         Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdWidgetManager, "组件管理…");
         Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
         Win32.AppendMenuW(menu, Win32.MF_STRING | (BootEnabled ? checkedFlag : 0), (UIntPtr)CmdBoot, "开机启动");

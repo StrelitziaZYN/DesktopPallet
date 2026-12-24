@@ -1,5 +1,7 @@
 using System.Diagnostics;
+using System.Numerics;
 using DesktopPallet.Core;
+using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Interop;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
@@ -20,29 +22,27 @@ namespace DesktopPallet.Host.Rendering;
 /// 原生渲染管线：D3D11 (BGRA) → DirectComposition 视觉树 → D2D DeviceContext 指向 Composition SwapChain。
 /// 透明背景 + 逐像素 alpha 由预乘 alpha 的合成交换链提供；全部坐标为物理像素（D2D DPI 固定 96）。
 /// 托盘窗口 = 显示区（整数倍桌面网格）+ 四边各 2/5 格外延工具区；
-/// 外延区放标题 / 关闭 / 更改路径 / 透明度（默认 80%）/ 右侧滚动条。
+/// 外延区按 8 区模型：宿主放 1 返回 / 3 关闭 / 4 滚动条 / 6 标题 / 7 设置，2/5/8 开放给插件。
 /// </summary>
 internal sealed class WidgetRenderer : IDisposable
 {
     private readonly IntPtr _hwnd;
-    // 重量级设备来自进程级共享池，本类只持有窗口级资源（swapchain/target/DC/visual/格式/图标）。
+    // 与对话框共用的单一绘制引擎：进程级设备池 + D2D DeviceContext + DComp 合成交换链。
+    private readonly GlassSurface _surface;
     private readonly RenderDevicePool _pool;
-    private IDCompositionTarget _dcompTarget = null!;
-    private IDCompositionVisual _visual = null!;
-    private ID2D1DeviceContext _dc = null!;
-    private IDXGISwapChain1? _swapChain;
-    private ID2D1Bitmap1? _targetBitmap;
+    private readonly ID2D1DeviceContext _dc;
 
     private IDWriteTextFormat? _labelFormat;
     private IDWriteTextFormat? _glyphFormat;
     private IDWriteTextFormat? _hintFormat;
     private IDWriteTextFormat? _subFormat;
+    private IDWriteTextFormat? _marqueeFormat;
+    private IDWriteTextFormat? _marqueeSubFormat;
     private IDWriteTextFormat? _titleFormat;
     private IDWriteTextFormat? _titleGlyphFormat;
     private IDWriteTextFormat? _btnGlyphFormat;
     private IDWriteTextFormat? _btnGlyphSmallFormat;
     private IDWriteTextFormat? _popLabelFormat;
-    private IDWriteTextFormat? _popValueFormat;
     private IDWriteTextFormat? _gpuLabelFormat;
     private IDWriteTextFormat? _tooltipFormat;
     private float _formatScale = -1f;
@@ -63,6 +63,31 @@ internal sealed class WidgetRenderer : IDisposable
     private ID2D1Bitmap1? _canvasBitmap;
     private int _canvasBmpW, _canvasBmpH;
 
+    // 统一悬浮高光动画：功能区块与可交互按钮共用同一套「大范围收敛到目标」聚焦过渡。
+    /// <summary>本帧内容层条目表（命中/悬停状态与悬浮动画的唯一来源）。</summary>
+    private readonly DisplayList _display = new();
+    public bool HoverAnimating => _display.HoverAnimating;
+    public DisplayList Display => _display;
+
+    // 图标字体优先 Segoe Fluent Icons（Win11），缺失时回退 Segoe MDL2 Assets（Win10）；
+    // 文本字体优先 Segoe UI Variable（Fluent 2 字阶），缺失时回退 Segoe UI。
+    private readonly string _iconFont;
+    private readonly string _textFont;
+
+    private static string ResolveFont(IDWriteFactory factory, string preferred, string fallback)
+    {
+        try
+        {
+            using var collection = factory.GetSystemFontCollection(false);
+            if (collection != null && collection.FindFamilyName(preferred, out _)) return preferred;
+        }
+        catch
+        {
+            // 字体枚举失败时直接回退
+        }
+        return fallback;
+    }
+
     public int Width { get; private set; }
     public int Height { get; private set; }
     public string InitInfo { get; private set; } = "";
@@ -75,95 +100,22 @@ internal sealed class WidgetRenderer : IDisposable
         Width = width;
         Height = height;
 
-        // 重量级设备从共享池获取（懒创建，多窗口复用）；本窗口只建自己的合成目标与设备上下文。
-        _pool = RenderDevicePool.Acquire();
-        try
-        {
-            _pool.DcompDevice.CreateTargetForHwnd(_hwnd, true, out _dcompTarget);
-            _visual = _pool.DcompDevice.CreateVisual();
-            _dcompTarget.SetRoot(_visual);
-
-            _dc = _pool.D2DDevice.CreateDeviceContext(DeviceContextOptions.None);
-            _dc.SetDpi(96f, 96f); // 物理像素坐标
-
-            InitInfo = $"d3d={_pool.Driver}; swapchain=composition(premultiplied); d2d=dpi96; chrome=2/5-grid; shared-devices";
-            CreateSwapChain(width, height);
-        }
-        catch
-        {
-            // 构造失败时不泄漏共享池引用，避免设备永不释放。
-            _pool.Release();
-            throw;
-        }
+        // 与对话框共用同一绘制引擎（GlassSurface + RenderDevicePool）。
+        _surface = new GlassSurface(_hwnd, width, height);
+        _pool = _surface.Pool;
+        _dc = _surface.Dc;
+        _iconFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyIcons, Fluent2.FontFamilyIconsFallback);
+        _textFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyText, Fluent2.FontFamilyFallback);
+        InitInfo = $"{_surface.InitInfo}; chrome=2/5-grid";
     }
 
-    private void CreateSwapChain(int width, int height)
-    {
-        using var factory = DXGI.CreateDXGIFactory2<IDXGIFactory2>(false);
-        var desc = new SwapChainDescription1(
-            (uint)Math.Max(1, width), (uint)Math.Max(1, height),
-            Format.B8G8R8A8_UNorm,
-            false,
-            Usage.RenderTargetOutput,
-            2,
-            Scaling.Stretch,
-            SwapEffect.FlipSequential,
-            DxgiAlphaMode.Premultiplied);
-        _swapChain = factory.CreateSwapChainForComposition(_pool.Device, desc);
-        _visual.SetContent(_swapChain).CheckError();
-        _pool.DcompDevice.Commit().CheckError();
-        CreateTargetBitmap();
-    }
-
-    private void CreateTargetBitmap()
-    {
-        _targetBitmap?.Dispose();
-        using var backBuffer = _swapChain!.GetBuffer<IDXGISurface>(0);
-        var props = new BitmapProperties1(
-            new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
-            96f, 96f,
-            BitmapOptions.Target | BitmapOptions.CannotDraw);
-        _targetBitmap = _dc.CreateBitmapFromDxgiSurface(backBuffer, props);
-        _dc.Target = _targetBitmap;
-    }
-
-    /// <summary>
-    /// 保证合成画布不小于指定尺寸：画布预留成长空间，窗口拖动缩放时无需每个网格步都重建交换链，
-    /// 从而消除缩放闪烁（窗口只裁剪画布）。仅在需要扩张时重建。
-    /// </summary>
     /// <summary>保证合成画布不小于指定尺寸；返回是否重建了交换链目标（重建后调用方需立即补一帧，避免空白帧闪烁）。</summary>
     public bool EnsureCanvas(int minWidth, int minHeight)
     {
-        minWidth = Math.Max(1, minWidth);
-        minHeight = Math.Max(1, minHeight);
-        if (_swapChain != null && Width >= minWidth && Height >= minHeight) return false;
-        int width = Math.Max(minWidth, Width);
-        int height = Math.Max(minHeight, Height);
-        Width = width;
-        Height = height;
-        try
-        {
-            _targetBitmap?.Dispose();
-            _targetBitmap = null;
-            _swapChain!.ResizeBuffers(2, (uint)width, (uint)height, Format.B8G8R8A8_UNorm, SwapChainFlags.None).CheckError();
-            CreateTargetBitmap();
-        }
-        catch
-        {
-            try
-            {
-                _targetBitmap?.Dispose();
-                _targetBitmap = null;
-                _swapChain?.Dispose();
-                _swapChain = null;
-                CreateSwapChain(width, height);
-            }
-            catch
-            {
-                // 保留旧链；下一帧尝试恢复
-            }
-        }
-        return true;
+        bool rebuilt = _surface.EnsureCanvas(minWidth, minHeight);
+        Width = _surface.Width;
+        Height = _surface.Height;
+        return rebuilt;
     }
 
     public bool SetIcon(string path, IconBitmap? icon)
@@ -206,6 +158,9 @@ internal sealed class WidgetRenderer : IDisposable
         _bitmaps.Clear();
     }
 
+    /// <summary>是否已有该路径的图标/封面位图（外部帧签名用：位图就绪会改变画面）。</summary>
+    public bool HasBitmap(string path) => !string.IsNullOrEmpty(path) && _bitmaps.ContainsKey(path);
+
     private void EnsureTextFormats(float scale, float iconSizePx)
     {
         if (Math.Abs(_formatScale - scale) < 0.001f
@@ -215,69 +170,77 @@ internal sealed class WidgetRenderer : IDisposable
             return;
         }
         DisposeTextFormats();
+        string textFont = _textFont;
+        string iconFont = _iconFont;
 
-        _labelFormat = _pool.DWriteFactory.CreateTextFormat("Segoe UI", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 12f * scale);
+        _labelFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBody * scale);
         _labelFormat.WordWrapping = WordWrapping.Wrap;
         _labelFormat.TextAlignment = TextAlignment.Center;
         _labelFormat.ParagraphAlignment = ParagraphAlignment.Near;
         _labelFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
 
-        _glyphFormat = _pool.DWriteFactory.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Math.Max(8f, iconSizePx * 0.72f));
+        _glyphFormat = _pool.DWriteFactory.CreateTextFormat(iconFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Math.Max(8f, iconSizePx * 0.72f));
         _glyphFormat.WordWrapping = WordWrapping.NoWrap;
         _glyphFormat.TextAlignment = TextAlignment.Center;
         _glyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
-        _hintFormat = _pool.DWriteFactory.CreateTextFormat("Segoe UI", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
+        _hintFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
         _hintFormat.TextAlignment = TextAlignment.Center;
         _hintFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
         // 外部组件条目副文本（WidgetFrameItem.SubText）：单行居中，超长省略
-        _subFormat = _pool.DWriteFactory.CreateTextFormat("Segoe UI", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 10.5f * scale);
+        _subFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeCaption * scale);
         _subFormat.WordWrapping = WordWrapping.NoWrap;
         _subFormat.TextAlignment = TextAlignment.Center;
         _subFormat.ParagraphAlignment = ParagraphAlignment.Near;
         _subFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
 
-        _titleFormat = _pool.DWriteFactory.CreateTextFormat("Segoe UI", FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 13f * scale);
+        // 跑马灯格式：单行、不换行、左对齐、无省略号裁剪（超宽时整段绘制并循环平移）。
+        _marqueeFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBody * scale);
+        _marqueeFormat.WordWrapping = WordWrapping.NoWrap;
+        _marqueeFormat.TextAlignment = TextAlignment.Leading;
+        _marqueeFormat.ParagraphAlignment = ParagraphAlignment.Near;
+
+        _marqueeSubFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeCaption * scale);
+        _marqueeSubFormat.WordWrapping = WordWrapping.NoWrap;
+        _marqueeSubFormat.TextAlignment = TextAlignment.Leading;
+        _marqueeSubFormat.ParagraphAlignment = ParagraphAlignment.Near;
+
+        _titleFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBodyStrong * scale);
         _titleFormat.WordWrapping = WordWrapping.NoWrap;
         _titleFormat.TextAlignment = TextAlignment.Leading;
         _titleFormat.ParagraphAlignment = ParagraphAlignment.Center;
         _titleFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
 
-        // 底部三个图标（标题文件夹 / 更改路径 / 透明度）统一字号，保证视觉高度一致
-        _titleGlyphFormat = _pool.DWriteFactory.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 17f * scale);
+        // 外延区图标字形（标题 / 设置 / 关闭）统一字号，保证视觉高度一致
+        _titleGlyphFormat = _pool.DWriteFactory.CreateTextFormat(iconFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeTitle * scale);
         _titleGlyphFormat.WordWrapping = WordWrapping.NoWrap;
         _titleGlyphFormat.TextAlignment = TextAlignment.Center;
         _titleGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
-        _btnGlyphFormat = _pool.DWriteFactory.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 17f * scale);
+        _btnGlyphFormat = _pool.DWriteFactory.CreateTextFormat(iconFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeTitle * scale);
         _btnGlyphFormat.WordWrapping = WordWrapping.NoWrap;
         _btnGlyphFormat.TextAlignment = TextAlignment.Center;
         _btnGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
-        _btnGlyphSmallFormat = _pool.DWriteFactory.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 9.5f * scale);
+        _btnGlyphSmallFormat = _pool.DWriteFactory.CreateTextFormat(iconFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 9.5f * scale);
         _btnGlyphSmallFormat.WordWrapping = WordWrapping.NoWrap;
         _btnGlyphSmallFormat.TextAlignment = TextAlignment.Center;
         _btnGlyphSmallFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
-        _popLabelFormat = _pool.DWriteFactory.CreateTextFormat("Segoe UI", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
+        _popLabelFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
         _popLabelFormat.WordWrapping = WordWrapping.NoWrap;
         _popLabelFormat.TextAlignment = TextAlignment.Leading;
         _popLabelFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
-        _popValueFormat = _pool.DWriteFactory.CreateTextFormat("Segoe UI", FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
-        _popValueFormat.WordWrapping = WordWrapping.NoWrap;
-        _popValueFormat.TextAlignment = TextAlignment.Trailing;
-        _popValueFormat.ParagraphAlignment = ParagraphAlignment.Center;
-
         // GPU 图标内嵌 "GPU" 字样：字号跟随图标尺寸，粗体居中
-        _gpuLabelFormat = _pool.DWriteFactory.CreateTextFormat("Segoe UI", FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, Math.Max(5.5f, iconSizePx * 0.18f));
+        _gpuLabelFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, Math.Max(5.5f, iconSizePx * 0.18f));
         _gpuLabelFormat.WordWrapping = WordWrapping.NoWrap;
         _gpuLabelFormat.TextAlignment = TextAlignment.Center;
         _gpuLabelFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
         // 悬浮提示（tooltip）：左对齐、自动换行
-        _tooltipFormat = _pool.DWriteFactory.CreateTextFormat("Segoe UI", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11f * scale);
+        _tooltipFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11f * scale);
         _tooltipFormat.WordWrapping = WordWrapping.Wrap;
         _tooltipFormat.TextAlignment = TextAlignment.Leading;
         _tooltipFormat.ParagraphAlignment = ParagraphAlignment.Near;
@@ -293,14 +256,45 @@ internal sealed class WidgetRenderer : IDisposable
         _glyphFormat?.Dispose(); _glyphFormat = null;
         _hintFormat?.Dispose(); _hintFormat = null;
         _subFormat?.Dispose(); _subFormat = null;
+        _marqueeFormat?.Dispose(); _marqueeFormat = null;
+        _marqueeSubFormat?.Dispose(); _marqueeSubFormat = null;
         _titleFormat?.Dispose(); _titleFormat = null;
         _titleGlyphFormat?.Dispose(); _titleGlyphFormat = null;
         _btnGlyphFormat?.Dispose(); _btnGlyphFormat = null;
         _btnGlyphSmallFormat?.Dispose(); _btnGlyphSmallFormat = null;
         _popLabelFormat?.Dispose(); _popLabelFormat = null;
-        _popValueFormat?.Dispose(); _popValueFormat = null;
         _gpuLabelFormat?.Dispose(); _gpuLabelFormat = null;
         _tooltipFormat?.Dispose(); _tooltipFormat = null;
+    }
+
+    /// <summary>
+    /// 条目文本绘制：Marquee 条目且文本宽度超出可用宽度时，按 s.MarqueePhase 横向循环滚动（跑马灯），
+    /// 否则按静态单行绘制（对齐方式沿用格式）。裁剪由调用方负责。
+    /// </summary>
+    private unsafe void DrawItemText(ID2D1DeviceContext dc, WidgetSceneItem item, string text,
+        IDWriteTextFormat format, float x, float y, float w, float h, ID2D1Brush brush, WidgetScene s, float scale)
+    {
+        if (string.IsNullOrEmpty(text)) return;
+        if (!item.Marquee)
+        {
+            dc.DrawText(text, format, new Rect(x, y, w, h), brush);
+            return;
+        }
+        var fmt = (format == _subFormat ? _marqueeSubFormat : _marqueeFormat) ?? format;
+        float textW = MeasureTextWidth(text, fmt);
+        if (textW <= w - 2f * scale)
+        {
+            dc.DrawText(text, format, new Rect(x, y, w, h), brush);
+            return;
+        }
+        // 循环周期 = 文本宽度 + 间隔；用文本布局 + 水平偏移绘制两段实现无缝滚动。
+        float gap = 24f * scale;
+        float total = textW + gap;
+        float offset = (s.MarqueePhase % 1f) * total;
+        using var layout = _pool.DWriteFactory.CreateTextLayout(text, fmt, 8192f, h);
+        // 第一段（从 x-offset 起）、第二段（x-offset+total 补齐右端）
+        dc.DrawTextLayout(new Vector2(x - offset, y), layout, brush);
+        dc.DrawTextLayout(new Vector2(x - offset + total, y), layout, brush);
     }
 
     /// <summary>测量任意文本在指定格式下的物理宽度（用于文本卡片单行/两行自适应）。</summary>
@@ -363,8 +357,7 @@ internal sealed class WidgetRenderer : IDisposable
         return height;
     }
 
-    private static Color4 C(byte r, byte g, byte b, byte a = 255) => new(r / 255f, g / 255f, b / 255f, a / 255f);
-
+    /// <summary>生成 64×64 预乘 BGRA 白色噪点贴图（一次性，用于 Liquid Glass 磨砂颗粒叠加）。</summary>
     /// <summary>外部组件图标别名 → Segoe MDL2 Assets 字形（不依赖文件路径与 Shell 图标）。</summary>
     private static string GlyphForIcon(string key) => key.Trim().ToLowerInvariant() switch
     {
@@ -381,6 +374,12 @@ internal sealed class WidgetRenderer : IDisposable
         "battery" or "power" => "\uE83F",
         "volume" or "sound" or "audio" => "\uE767",
         "folder" or "directory" => "\uE8B7",
+        "prev" or "previous" or "prevtrack" => "\uE892",
+        "next" or "nexttrack" => "\uE893",
+        "play" => "\uE768",
+        "pause" => "\uE769",
+        "playpause" => "\uE768",
+        "media" or "music" => "\uE8D6",
         _ => "\uE8B7",
     };
 
@@ -400,6 +399,61 @@ internal sealed class WidgetRenderer : IDisposable
         }
     }
 
+    /// <summary>
+    /// 黑胶唱片式封面：圆形裁剪 + 音频封面位图（播放时按场景 SpinAngle 缓慢旋转）+ 同心纹路 + 中心标签孔。
+    /// 旋转只作用于圆盘内容，圆形遮罩固定，保证不越出条目图标框；暂停时 Spin 为 false，角度不再推进。
+    /// </summary>
+    private void DrawVinyl(ID2D1DeviceContext dc, WidgetScene s, WidgetSceneItem item,
+        float iconLeft, float contentY, float iconDraw, ID2D1Brush textBrush, float scale)
+    {
+        float r = iconDraw / 2f;
+        if (r < 2f) return;
+        var center = new System.Numerics.Vector2(iconLeft + r, contentY + r);
+        var ellipse = new Ellipse(center, r, r);
+        using var layer = dc.CreateLayer();
+        using var mask = _pool.D2DFactory.CreateEllipseGeometry(ellipse);
+        var lp = new LayerParameters
+        {
+            ContentBounds = new Vortice.RawRectF(iconLeft, contentY, iconLeft + iconDraw, contentY + iconDraw),
+            GeometricMask = mask,
+            MaskAntialiasMode = AntialiasMode.PerPrimitive,
+            MaskTransform = Matrix3x2.Identity,
+            Opacity = 1f,
+        };
+        dc.PushLayer(lp, layer);
+        try
+        {
+            using var disc = dc.CreateSolidColorBrush(Fluent2.C(0x14, 0x14, 0x18, 255));
+            dc.FillEllipse(ellipse, disc);
+            float angle = item.Spin ? s.SpinAngle * (MathF.PI / 180f) : 0f;
+            if (angle != 0f) dc.Transform = Matrix3x2.CreateRotation(angle, center);
+            try
+            {
+                if (_bitmaps.TryGetValue(item.Path, out var bmp))
+                {
+                    float bw = bmp.Size.Width, bh = bmp.Size.Height;
+                    dc.DrawBitmap(bmp, new Rect(iconLeft, contentY, iconDraw, iconDraw), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
+                }
+                else
+                {
+                    // 封面尚未就绪：以唱片字形占位，仍保持旋转语义
+                    dc.DrawText(GlyphForIcon("media"), _glyphFormat!,
+                        new Rect(iconLeft, contentY, iconDraw, iconDraw), textBrush);
+                }
+                using var groove = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, 30));
+                float step = Math.Max(2f, r * 0.085f);
+                for (float rr = r * 0.44f; rr < r * 0.95f; rr += step)
+                    dc.DrawEllipse(new Ellipse(center, rr, rr), groove, 0.8f * scale);
+                using var label = dc.CreateSolidColorBrush(Fluent2.C(0x2A, 0x2A, 0x30, 235));
+                dc.FillEllipse(new Ellipse(center, r * 0.30f, r * 0.30f), label);
+                using var hole = dc.CreateSolidColorBrush(Fluent2.C(0xF2, 0xF2, 0xF2, 210));
+                dc.FillEllipse(new Ellipse(center, Math.Max(1f, r * 0.045f), Math.Max(1f, r * 0.045f)), hole);
+            }
+            finally { dc.Transform = Matrix3x2.Identity; }
+        }
+        finally { dc.PopLayer(); }
+    }
+
     private static void FillRound(ID2D1DeviceContext dc, System.Drawing.RectangleF rect, float radius, ID2D1Brush brush)
     {
         if (rect.Width <= 0f || rect.Height <= 0f) return;
@@ -412,37 +466,29 @@ internal sealed class WidgetRenderer : IDisposable
         EnsureTextFormats(s.Scale, s.IconSize);
         var dc = _dc;
         float scale = Math.Max(0.5f, s.Scale);
-
-        dc.BeginDraw();
-        dc.Clear(new Color4(0, 0, 0, 0));
+        RenderFrame.Begin(_surface, _display);
 
         float w = s.Width, h = s.Height;
-        float radius = 14f * scale;
+        float radius = Fluent2.CornerPanel * scale;
         var panelRect = new System.Drawing.RectangleF(0.5f * scale, 0.5f * scale,
             Math.Max(1f, w - 1f * scale), Math.Max(1f, h - 1f * scale));
 
-        byte panelAlpha = (byte)Math.Round(255f * Math.Clamp(s.BackgroundOpacity, 0f, 1f));
-        Color4 panelColor = s.IsLight ? C(250, 250, 250, panelAlpha) : C(28, 31, 40, panelAlpha);
-        using (var bg = dc.CreateSolidColorBrush(panelColor))
-        {
-            dc.FillRoundedRectangle(new RoundedRectangle(panelRect, radius, radius), bg);
-        }
-        Color4 borderColor = s.IsLight ? C(0, 0, 0, 34) : C(255, 255, 255, 42);
-        using (var border = dc.CreateSolidColorBrush(borderColor))
-        {
-            dc.DrawRoundedRectangle(new RoundedRectangle(panelRect, radius, radius), border, 1f * scale);
-        }
+        // 自绘 Liquid Glass 面板：纯色 90% 基底 + 同一路径的灰色 1px 细边框（静态、不随光标）。
+        // 面板内不叠任何白光层；白光只作用于悬浮单元格与有交互的按钮。
+        RenderFrame.DrawPanel(dc, _surface, panelRect, scale, s.IsLight,
+            s.AccentR, s.AccentG, s.AccentB);
 
-        Color4 textColor = s.IsLight ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA);
+        Color4 textColor = Fluent2.TextPrimary(s.IsLight);
         using var textBrush = dc.CreateSolidColorBrush(textColor);
 
-        float cellW = s.Metrics.CellWidth;
-        float cellH = s.Metrics.CellHeight;
+        float cellW = s.CellW;
+        float cellH = s.CellH;
         int cols = Math.Max(1, s.Columns);
         int total = s.Items.Count;
         float iconSize = s.IconSize;
         float labelFontPx = 12f * scale;
         float lineH = labelFontPx * 1.34f;
+
         float extX = s.ExtX;
         float extY = s.ExtY;
         float gridW = s.GridWidth;
@@ -490,7 +536,7 @@ internal sealed class WidgetRenderer : IDisposable
             }
             if (!drawn && _hintFormat != null)
             {
-                using var loadingBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x5B, 0x5B, 0x5B, 200) : C(0xB0, 0xB0, 0xB0, 200));
+                using var loadingBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0x5B, 0x5B, 0x5B, 200) : Fluent2.C(0xB0, 0xB0, 0xB0, 200));
                 dc.DrawText(string.IsNullOrEmpty(s.Status) ? "正在加载组件…" : s.Status, _hintFormat,
                     new Rect(extX + 8f * scale, extY, Math.Max(1f, gridW - 16f * scale), gridH), loadingBrush);
             }
@@ -498,137 +544,206 @@ internal sealed class WidgetRenderer : IDisposable
         }
         else if (gridW > 1f && gridH > 1f)
         {
-            // 图标按桌面位置略高 5px（视觉上贴齐桌面图标行），顶部裁剪相应放宽到外延带内
-            float clipTop = s.ScrollOffset <= 0.5f ? Math.Max(0f, extY - 8f * scale) : extY;
-            dc.PushAxisAlignedClip(new Vortice.RawRectF(extX, clipTop, extX + gridW, extY + gridH), AntialiasMode.Aliased);
+            // 功能区标准单元格网格：托盘只显示整数行列的标准单元格（严格对齐桌面网格，随桌面网格度量实时重算），
+            // 每个元素只在其所占单元格矩形内定位与裁剪（九宫格锚点 + 尺寸适配 + 逐格裁剪），图标与文本不再探出或裁切。
+            float clipW = Math.Min(gridW, cols * cellW);
+            float clipH = Math.Min(gridH, Math.Max(1, s.Rows) * cellH);
+            dc.PushAxisAlignedClip(new Vortice.RawRectF(extX, extY, extX + clipW, extY + clipH), AntialiasMode.Aliased);
 
             if (total > 0)
             {
-                int totalRows = (total + cols - 1) / cols;
-                int firstRow = Math.Max(0, (int)Math.Floor(s.ScrollOffset / cellH));
-                int lastRow = Math.Min(totalRows - 1, (int)Math.Ceiling((s.ScrollOffset + gridH) / cellH));
+                var grid = s.EnsureGrid();
+                using var loadingBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0, 0, 0, 16) : Fluent2.C(255, 255, 255, 20));
+                using var subBrush = dc.CreateSolidColorBrush(Fluent2.TextSecondary(s.IsLight));
 
-                using var hoverBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 15) : C(255, 255, 255, 24));
-                using var selBrush = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, (byte)(s.IsLight ? 40 : 56)));
-                using var selBorderBrush = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, 190));
-                using var loadingBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 16) : C(255, 255, 255, 20));
+                float subH = 10.5f * scale * 1.35f;
+                float barH = 4f * scale;
+                float padX = 2f * scale;
+                float padY = 1.5f * scale;
 
-                for (int row = firstRow; row <= lastRow; row++)
+                // 悬浮 / 拖动落点：先向共享动画状态机取一次 lens 状态（跨格逐格）。
+                // 白光层（内容之下）与 clear glass lens 描边（内容之上）共用同一组状态，
+                // 保证两者矩形、圆角与渐入渐出完全同步，且不重复驱动动画。
+                bool dragging = s.DragFromIndex >= 0;
+                int outline = dragging ? s.DragToIndex : s.HoverIndex;
+                float cellRadius = 8f * scale;
+                var lenses = new List<(System.Drawing.RectangleF Rect, float Strength)>();
+                if (outline >= 0 && outline < total && outline < grid.Placements.Count
+                    && (!dragging || outline != s.DragFromIndex))
                 {
-                    for (int col = 0; col < cols; col++)
+                    // 格级透镜：直接遍历 Cells 层（物理/动画单位）。跨格元素仍逐格取状态，透镜动画不丢。
+                    foreach (var cellInfo in grid.Cells)
                     {
-                        int index = row * cols + col;
-                        if (index >= total) break;
-                        var item = s.Items[index];
+                        if (cellInfo.Index != outline) continue;
+                        int dr = cellInfo.Row - cellInfo.OriginRow;
+                        int dcl = cellInfo.Col - cellInfo.OriginCol;
+                        var (gx, gy, gw, gh) = WidgetGridLayout.RectOf(
+                            new WidgetGridPlacement(0, cellInfo.Col, cellInfo.Row, 1, 1),
+                            cellW, cellH, extX, extY, s.ScrollOffset);
+                        var cell = new System.Drawing.RectangleF(gx, gy, gw, gh);
+                        var lens = _display.HoverState($"cell:{outline}:{dr}:{dcl}", cell, scale, dragging, lens: true);
+                        lenses.Add((lens.Rect, lens.Alpha * (dragging ? 1.25f : 1f)));
+                    }
+                }
 
-                        float cellX = extX + col * cellW;
-                        float cellY = extY + row * cellH - s.ScrollOffset;
-                        if (cellY + cellH < extY - 1f || cellY > extY + gridH + 1f) continue;
+                // 悬浮框内白色高光：均匀半透明白层，铺满悬浮单元格圆角矩形，
+                // z-order 位于图标/文字之下，只随悬浮出现/消失渐入渐出，不影响内容展示与 rimlight。
+                foreach (var (rect, strength) in lenses)
+                    GlassLight.DrawSheen(dc, rect, cellRadius, s.IsLight, strength);
 
-                        // 统一网格：所有监控项都保持“图标 - 名称 - 数据”的基础结构；
-                        // 是否绘制进度条只由 Value(>=0) 决定，不再用纯文字卡片替换整项。
-                        float iconTop = cellY - 5.1f * scale;
-                        float iconLeft = cellX + (cellW - iconSize) / 2f;
-                        float labelTop = iconTop + iconSize + 5.0f * scale;
-                        float labelBottomLimit = cellY + cellH - 2f * scale;
-                        float labelH = Math.Max(0f, labelBottomLimit - labelTop);
-                        float subH = 10.5f * scale * 1.35f;
+                // 规范 v2.1：元素层绘制的唯一实现。1 格 1 元素时传入的矩形 == 合并矩形，视觉零回归。
+                void DrawElement(WidgetSceneItem item, float itemX, float itemY, float itemW, float itemH)
+                {
+                    bool hasSub = item.SubText.Length > 0;
+                    bool hasValue = item.Value >= 0;
+                    // 黑胶封面条目（Vinyl）：纯封面（无标题/副文本/进度）时按单元格内最大正方形居中绘制，
+                    // 不预留文字高度；若有进度条（信息区不可同排时的降级布局），封面占上部、进度条在下。
+                    bool vinylOnly = item.Vinyl && !hasSub && !hasValue && string.IsNullOrEmpty(item.Name);
+                    if (vinylOnly)
+                    {
+                        float side = Math.Min(itemW, itemH) * 0.9f;
+                        float vx = itemX + (itemW - side) / 2f;
+                        float vy = itemY + (itemH - side) / 2f;
+                        dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
+                        if (item.Vinyl && side > 0.5f)
+                            DrawVinyl(dc, s, item, vx, vy, side, textBrush, scale);
+                        dc.PopAxisAlignedClip();
+                        return;
+                    }
+                    float innerW = Math.Max(1f, itemW);
+                    float innerH = Math.Max(1f, itemH - padY * 2f);
+                    // 项目内容 = 图标 + 名称 + 可选副文本/进度条：按所占单元格实际大小适配（必要时缩小图标），
+                    // 内容框再按插件声明的 cellAnchor 九宫格锚点放入单元格，保证不越出单元格。
+                    float measuredTextH = MeasureLabelHeight(item.Name, Math.Max(1f, innerW - padX * 2f));
+                    // 黑胶封面以所占单元格矩形为准（随桌面格尺寸/跨格数变化），普通条目仍用桌面图标尺寸。
+                    float preferredIcon = item.Vinyl ? Math.Min(itemW, itemH) * 0.9f : iconSize;
+                    bool hasIcon = !item.Iconless;
+                    var fit = WidgetGridLayout.FitCellContent(
+                        innerW, innerH, preferredIcon, scale, measuredTextH, hasSub, hasValue, padX, hasIcon);
+                    // 内容框宽度：多行/含副文本/进度条时占满可用宽度；单行短文本收紧到内容实际宽度，
+                    // 使 cellAnchor 的水平方向（left/center/right）真正影响内容块在单元格内的位置。
+                    float boxW = Math.Max(1f, fit.BoxWidth);
+                    if (!hasSub && !hasValue && measuredTextH <= lineH * 1.25f && _labelFormat != null)
+                    {
+                        float naturalTextW = MeasureTextWidth(item.Name, _labelFormat);
+                        float iconReserve = hasIcon ? Math.Min(iconSize, boxW) : 0f;
+                        float desiredW = Math.Max(iconReserve, naturalTextW + 4f * scale);
+                        boxW = Math.Clamp(desiredW, Math.Min(boxW, iconReserve), boxW);
+                    }
+                    var (contentX, contentY) = WidgetGridLayout.PlaceContent(
+                        itemX, itemY, itemW, itemH, boxW, fit.ContentHeight, item.CellAnchor, padX, padY);
+                    float iconDraw = hasIcon ? fit.IconSize : 0f;
+                    // 无图标元素：直接从内容框顶部起排文字/进度条（媒体控制信息区上移）。
+                    float labelTop = contentY + iconDraw + (hasIcon ? fit.GapY : 0f);
+                    float labelH = fit.LabelHeight;
 
-                        // 悬停底色与图标盒、标签对齐：顶部覆盖到图标盒顶部（避免图标探出高亮底色之外），
-                        // 底部贴齐该条目实际标签排版的底部（并留少量内边距），而不是固定拉到整格底部，
-                        // 这样单行/多行标签下悬停框都紧贴内容，也不会靠近下一行图标。
-                        // 规则：条目不再绘制“选中框”，仅保留悬停底色与拖动排序落点提示。
-                        float frameBottom = labelBottomLimit;
-                        if (index == s.HoverIndex && labelH > 1f)
-                        {
-                            float textH = MeasureLabelHeight(item.Name, Math.Max(1f, cellW - 4f * scale));
-                            frameBottom = textH > 0f
-                                ? Math.Min(labelBottomLimit, labelTop + textH + 4f * scale)
-                                : Math.Min(labelBottomLimit, labelTop + lineH + 4f * scale);
-                        }
-                        var cellRect = new System.Drawing.RectangleF(cellX + 2f * scale, iconTop,
-                            Math.Max(1f, cellW - 4f * scale),
-                            Math.Max(1f, frameBottom - iconTop));
-                        float cellRadius = 7f * scale;
+                    // 整项绘制裁到所占单元格内，避免任何溢出；悬浮高光已在循环前按整格绘制在内容下方
+                    dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
 
-                        if (index == s.DragToIndex && s.DragFromIndex >= 0 && index != s.DragFromIndex)
-                        {
-                            // 拖动排序落点：虚化高亮边框，提示松手后移动到此处
-                            dc.FillRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), selBrush);
-                            dc.DrawRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), selBorderBrush, 2f * scale);
-                        }
-                        else if (index == s.HoverIndex)
-                        {
-                            dc.FillRoundedRectangle(new RoundedRectangle(cellRect, cellRadius, cellRadius), hoverBrush);
-                        }
-
+                    float iconLeft = contentX + (boxW - iconDraw) / 2f;
+                    if (item.Vinyl && iconDraw > 0.5f)
+                    {
+                        DrawVinyl(dc, s, item, iconLeft, contentY, iconDraw, textBrush, scale);
+                    }
+                    else if (iconDraw > 0.5f)
+                    {
                         if (_bitmaps.TryGetValue(item.Path, out var bmp))
                         {
                             float bw = bmp.Size.Width, bh = bmp.Size.Height;
-                            dc.DrawBitmap(bmp, new Rect(iconLeft, iconTop, iconSize, iconSize), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
+                            dc.DrawBitmap(bmp, new Rect(iconLeft, contentY, iconDraw, iconDraw), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
                         }
                         else if (!string.IsNullOrEmpty(item.IconKey))
                         {
                             if (string.Equals(item.IconKey, "gpu", StringComparison.OrdinalIgnoreCase))
                             {
                                 // GPU 专用图标：CPU 芯片字形 + 居中 GPU 字样
-                                DrawGpuIcon(dc, new System.Drawing.RectangleF(iconLeft, iconTop, iconSize, iconSize), textBrush);
+                                DrawGpuIcon(dc, new System.Drawing.RectangleF(iconLeft, contentY, iconDraw, iconDraw), textBrush);
                             }
                             else
                             {
                                 // 外部组件图标别名：用系统字形绘制，不依赖 Shell 图标或文件系统
-                                dc.DrawText(GlyphForIcon(item.IconKey), _glyphFormat!, new Rect(iconLeft, iconTop, iconSize, iconSize), textBrush);
+                                dc.DrawText(GlyphForIcon(item.IconKey), _glyphFormat!, new Rect(iconLeft, contentY, iconDraw, iconDraw), textBrush);
                             }
                         }
                         else
                         {
-                            float ph = iconSize * 0.72f;
-                            var phRect = new System.Drawing.RectangleF(cellX + (cellW - ph) / 2f, iconTop + (iconSize - ph) / 2f, ph, ph);
+                            float ph = iconDraw * 0.72f;
+                            var phRect = new System.Drawing.RectangleF(iconLeft + (iconDraw - ph) / 2f, contentY + (iconDraw - ph) / 2f, ph, ph);
                             dc.FillRoundedRectangle(new RoundedRectangle(phRect, 7f * scale, 7f * scale), loadingBrush);
                         }
+                    }
 
-                        if (labelH > 1f)
+                    if (labelH > 1f)
+                    {
+                        // 外部组件：支持副文本（第二行）与 0..1 数值进度条；无 Value 时只显示文字
+                        float extraH = (hasSub ? subH : 0f) + (hasValue ? barH + 4f * scale : 0f);
+                        float nameH = extraH > 0f ? Math.Min(labelH, lineH * 1.32f) : labelH;
+                        // 文本布局框均裁剪在自身行框内，长文件名不会压到副文本/进度条
+                        dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, labelTop, contentX + boxW, labelTop + Math.Max(1f, nameH)), AntialiasMode.Aliased);
+                        DrawItemText(dc, item, item.Name, _labelFormat!, contentX, labelTop, boxW, Math.Max(1f, nameH), textBrush, s, scale);
+                        dc.PopAxisAlignedClip();
+
+                        float labelBottom = labelTop + labelH;
+                        float extraTop = labelTop + nameH;
+                        if (hasSub && _subFormat != null && extraTop + 1f < labelBottom)
                         {
-                            // 外部组件：支持副文本（第二行）与 0..1 数值进度条；无 Value 时只显示两行文字
-                            bool hasSub = item.SubText.Length > 0;
-                            bool hasValue = item.Value >= 0;
-                            float barH = 4f * scale;
-                            float extraH = (hasSub ? subH : 0f) + (hasValue ? barH + 4f * scale : 0f);
-                            float nameH = extraH > 0f ? Math.Min(labelH, lineH * 1.32f) : labelH;
-                            var labelRect = new Rect(cellX + 2f * scale, labelTop, cellW - 4f * scale, Math.Max(1f, nameH));
-                            dc.DrawText(item.Name, _labelFormat!, labelRect, textBrush);
-
-                            float extraTop = labelTop + nameH;
-                            if (hasSub && _subFormat != null && extraTop + 1f < labelBottomLimit)
+                            float subLineH = Math.Min(subH, Math.Max(1f, labelBottom - extraTop));
+                            dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, extraTop, contentX + boxW, extraTop + subLineH), AntialiasMode.Aliased);
+                            DrawItemText(dc, item, item.SubText, _subFormat, contentX, extraTop, boxW, subLineH, subBrush, s, scale);
+                            dc.PopAxisAlignedClip();
+                            extraTop += subH;
+                        }
+                        if (hasValue && extraTop + barH <= labelBottom + 1f)
+                        {
+                            float barW = Math.Max(1f, boxW - 8f * scale);
+                            float barX = contentX + (boxW - barW) / 2f;
+                            float barY = Math.Min(extraTop + 2f * scale, Math.Max(labelTop, labelBottom - barH));
+                            using var barTrack = dc.CreateSolidColorBrush(Fluent2.ControlTrack(s.IsLight));
+                            using var barFill = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB));
+                            var trackRect = new System.Drawing.RectangleF(barX, barY, barW, barH);
+                            dc.FillRoundedRectangle(new RoundedRectangle(trackRect, barH / 2f, barH / 2f), barTrack);
+                            float t = Math.Clamp((float)item.Value, 0f, 1f);
+                            if (t > 0.001f)
                             {
-                                float subLineH = Math.Min(subH, Math.Max(1f, labelBottomLimit - extraTop));
-                                using var subBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x5B, 0x61, 0x6B) : C(0xA9, 0xB0, 0xBC));
-                                dc.DrawText(item.SubText, _subFormat, new Rect(cellX + 2f * scale, extraTop, cellW - 4f * scale, subLineH), subBrush);
-                                extraTop += subH;
-                            }
-                            if (hasValue && extraTop + barH <= labelBottomLimit + 1f)
-                            {
-                                float barW = Math.Max(8f * scale, cellW - 20f * scale);
-                                float barX = cellX + (cellW - barW) / 2f;
-                                float barY = Math.Min(extraTop + 2f * scale, Math.Max(labelTop, labelBottomLimit - barH));
-                                using var barTrack = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 30) : C(255, 255, 255, 42));
-                                using var barFill = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB));
-                                var trackRect = new System.Drawing.RectangleF(barX, barY, barW, barH);
-                                dc.FillRoundedRectangle(new RoundedRectangle(trackRect, barH / 2f, barH / 2f), barTrack);
-                                float t = Math.Clamp((float)item.Value, 0f, 1f);
-                                if (t > 0.001f)
-                                {
-                                    var fillRect = new System.Drawing.RectangleF(barX, barY, Math.Max(barH, barW * t), barH);
-                                    dc.FillRoundedRectangle(new RoundedRectangle(fillRect, barH / 2f, barH / 2f), barFill);
-                                }
+                                var fillRect = new System.Drawing.RectangleF(barX, barY, Math.Max(barH, barW * t), barH);
+                                dc.FillRoundedRectangle(new RoundedRectangle(fillRect, barH / 2f, barH / 2f), barFill);
                             }
                         }
                     }
+                    dc.PopAxisAlignedClip();
+                }
+
+                // 双层模型：外层按 placement 取合并矩形，内层按 elements[] 逐个落位绘制；
+                // 未声明 elements 时退化为 1 格 1 元素。
+                var single = new[] { WidgetGridElement.Full };
+                for (int i = 0; i < grid.Placements.Count && i < total; i++)
+                {
+                    var placement = grid.Placements[i];
+                    var item = s.Items[placement.Index];
+                    var elements = item.Elements is { Count: > 0 } es ? es : (IReadOnlyList<WidgetGridElement>)single;
+                    foreach (var el in elements)
+                    {
+                        var ep = WidgetGridLayout.ElementPlacement(
+                            placement, el, cellW, cellH, extX, extY, s.ScrollOffset, scale);
+                        if (ep.Y + ep.H <= extY + 0.5f || ep.Y >= extY + clipH - 0.5f) continue;
+                        if (ep.X + ep.W <= extX + 0.5f || ep.X >= extX + clipW - 0.5f) continue;
+                        DrawElement(item, ep.X, ep.Y, ep.W, ep.H);
+                    }
+                }
+
+                // 悬浮 / 拖动落点：内容之上绘制 clear glass lens 的三层描边 rimlight（保持原样不动），
+                // 镜片中间不填充、只靠朝光标倾斜的 rim light 与内侧 bevel 阴影体现玻璃厚度；
+                // 与上方白光层共用同一组 lens 矩形，反馈连续完整且与玻璃面板边缘语言一致。
+                foreach (var (rect, strength) in lenses)
+                {
+                    HoverHighlight.DrawGlassLens(dc, rect, cellRadius,
+                        s.PointerX, s.PointerY, s.IsLight, s.AccentR, s.AccentG, s.AccentB,
+                        scale, strength);
                 }
             }
             else if (_hintFormat != null)
             {
-                using var emptyBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x5B, 0x5B, 0x5B, 200) : C(0xB0, 0xB0, 0xB0, 200));
+                using var emptyBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0x5B, 0x5B, 0x5B, 200) : Fluent2.C(0xB0, 0xB0, 0xB0, 200));
                 dc.DrawText(s.EmptyText, _hintFormat, new Rect(extX + 8f * scale, extY, Math.Max(1f, gridW - 16f * scale), gridH), emptyBrush);
             }
 
@@ -636,7 +751,7 @@ internal sealed class WidgetRenderer : IDisposable
         }
 
         // 存下与本帧绘制完全一致的布局（含标题实测宽度），输入命中检测必须以此为准
-        var chrome = _chrome = TrayChrome.Compute(w, h, scale, extX, extY, gridH, titleTextW);
+        var chrome = _chrome = RenderFrame.Chrome(w, h, scale, extX, extY, gridH, titleTextW, s.TopButtons.Count);
 
         // ---- 右侧滚动条（内容溢出时，仅此一条自绘滚动条）----
         if (s.MaxScroll > 0.5f && chrome.ScrollTrack.Height > 1f)
@@ -644,8 +759,8 @@ internal sealed class WidgetRenderer : IDisposable
             float trackW = chrome.ScrollTrack.Width;
             float trackH = chrome.ScrollTrack.Height;
             float trackR = trackW / 2f;
-            using var trackBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 26) : C(255, 255, 255, 30));
-            using var thumbBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 105) : C(255, 255, 255, 155));
+            using var trackBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30));
+            using var thumbBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155));
             FillRound(dc, chrome.ScrollTrack, trackR, trackBrush);
             float contentH = trackH + s.MaxScroll;
             float thumbH = Math.Max(22f * scale, trackH * (trackH / Math.Max(1f, contentH)));
@@ -654,24 +769,26 @@ internal sealed class WidgetRenderer : IDisposable
             FillRound(dc, thumbRect, trackR, thumbBrush);
         }
 
-        // ---- 外延工具区：顶部左标题 / 顶部右关闭 / 左下更改路径 / 右下透明度 ----
-        using var hoverBg = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 15) : C(255, 255, 255, 26));
-        using var pressBg = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 28) : C(255, 255, 255, 44));
-        using var iconBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x2B, 0x31, 0x3C) : C(0xE6, 0xEA, 0xF2));
-        float btnRadius = 7f * scale;
+        // ---- 外延工具区（8 区模型）：1 左上返回 / 3 右上关闭 / 4 右滚动条 / 6 下边标题 / 7 左下设置 ----
+        using var iconBrush = dc.CreateSolidColorBrush(Fluent2.IconDefault(s.IsLight));
+        float btnRadius = Fluent2.CornerLarge * scale;
 
+        // 外延按钮：登记进本帧 DisplayList，悬浮/按下反馈走 DisplayPainter 唯一实现。
         void DrawButtonBg(System.Drawing.RectangleF rect, int id)
         {
-            if (s.PressedButton == id)
-                FillRound(dc, rect, btnRadius, pressBg);
-            else if (s.HoverButton == id)
-                FillRound(dc, rect, btnRadius, hoverBg);
+            var state = new DisplayEntryState(s.HoverButton == id, s.PressedButton == id, true);
+            _display.Add(DisplayIds.ButtonBase + id, DisplayEntryKind.Button, rect,
+                $"tray:btn:{id}", state, id);
+            DisplayPainter.DrawButtonFeedback(dc, rect, btnRadius, state,
+                s.IsLight, s.AccentR, s.AccentG, s.AccentB, scale, 0.8f,
+                s.PointerX, s.PointerY, pressedFill: true,
+                pressedColor: Fluent2.SubtlePressed(s.IsLight));
         }
 
-        // 底部三个图标（标题文件夹 / 更改路径 / 透明度）统一图标盒：同一尺寸、同一垂直中心，避免高低与大小不一。
+        // 外延区图标（标题文件夹 / 设置）统一图标盒：同一尺寸、同一垂直中心，避免高低与大小不一。
         // 尺寸来源与 TrayChrome.Compute 共用常量，保证标题阴影框宽度与文字排版严格一致、不截断。
         float iconBox = TrayChrome.IconBoxFactor * scale;
-        // 三个底部按钮高度相同（btn），用同一公式求图标盒顶边，保证严格落在同一水平线。
+        // 底部按钮高度相同（btn），用同一公式求图标盒顶边，保证严格落在同一水平线。
         float IconTop(System.Drawing.RectangleF r) => r.Y + (r.Height - iconBox) / 2f;
 
         DrawButtonBg(chrome.Title, TrayButton.Title);
@@ -706,77 +823,49 @@ internal sealed class WidgetRenderer : IDisposable
             dc.DrawText(GlyphForIcon(s.TopLeftIcon), _btnGlyphFormat!, new Rect(chrome.TopLeft.X, chrome.TopLeft.Y, chrome.TopLeft.Width, chrome.TopLeft.Height), iconBrush);
         }
 
+        // 插件开放区槽位（8 区模型 2 上边 / 5 右下 / 8 左边）：widget 声明后按槽位矩形绘制图标按钮
+        foreach (var kv in s.PluginSlots)
+        {
+            var zoneRect = chrome.RectForZone(kv.Key);
+            if (zoneRect.Width <= 1f || zoneRect.Height <= 1f) continue;
+            string icon = kv.Value.Icon ?? "";
+            if (icon.Length == 0) continue;
+            DrawButtonBg(zoneRect, kv.Key);
+            dc.DrawText(GlyphForIcon(icon), _btnGlyphFormat!, new Rect(zoneRect.X, zoneRect.Y, zoneRect.Width, zoneRect.Height), iconBrush);
+        }
+
+        // 上外延区按钮组（播放控制）：按声明顺序水平居中固定在上外延带顶部中央
+        for (int t = 0; t < s.TopButtons.Count && t < chrome.TopButtonRects.Length; t++)
+        {
+            var btnRect = chrome.TopButtonRects[t];
+            if (btnRect.Width <= 1f || btnRect.Height <= 1f) continue;
+            DrawButtonBg(btnRect, TrayButton.TopGroupBase + t);
+            string glyphIcon = s.TopButtons[t].Icon ?? "";
+            if (glyphIcon.Length == 0) continue;
+            dc.DrawText(GlyphForIcon(glyphIcon), _btnGlyphFormat!,
+                new Rect(btnRect.X, btnRect.Y, btnRect.Width, btnRect.Height), iconBrush);
+        }
+
         DrawButtonBg(chrome.Path, TrayButton.Path);
-        // 设置入口：齿轮图标。folder 托盘保留“更改路径”角标，外部组件不显示角标。
+        // 区 7（左下角）设置入口：齿轮图标。folder 托盘保留“更改路径”角标，外部组件不显示角标。
         dc.DrawText("\uE713", _btnGlyphFormat!, new Rect(chrome.Path.X + (chrome.Path.Width - iconBox) / 2f, IconTop(chrome.Path), iconBox, iconBox), iconBrush);
         if (s.TitleIcon.Length == 0)
         {
             dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(chrome.Path.X + (chrome.Path.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(chrome.Path) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f), iconBrush);
         }
 
-        DrawButtonBg(chrome.Opacity, TrayButton.Opacity);
-        {
-            // 透明度图标（半填充圆）与设置齿轮图标视觉尺寸对齐：齿轮字形约 17px，圆圈直径取 16×scale
-            float cx = chrome.Opacity.X + chrome.Opacity.Width / 2f;
-            float cy = chrome.Opacity.Y + chrome.Opacity.Height / 2f;
-            float r = iconBox * 0.4f;
-            var circleRect = new System.Drawing.RectangleF(cx - r, cy - r, r * 2f, r * 2f);
-            dc.DrawRoundedRectangle(new RoundedRectangle(circleRect, r, r), iconBrush, 1.5f * scale);
-            dc.PushAxisAlignedClip(new Vortice.RawRectF(cx, cy - r, cx + r, cy + r), AntialiasMode.Aliased);
-            dc.FillRoundedRectangle(new RoundedRectangle(circleRect, r, r), iconBrush);
-            dc.PopAxisAlignedClip();
-        }
+        // 区 5（右下角）为插件开放区：透明度按钮及其气泡已取消，宿主不绘制标准控件。
 
-        // ---- 透明度气泡（默认 80%，20%–100%）----
-        if (s.OpacityPopoverOpen)
-        {
-            var pop = chrome.Popover;
-            using var popShadow = dc.CreateSolidColorBrush(C(0, 0, 0, (byte)(s.IsLight ? 28 : 55)));
-            var shadowRect = new System.Drawing.RectangleF(pop.X - 1f * scale, pop.Y + 2f * scale, pop.Width + 2f * scale, pop.Height + 1f * scale);
-            dc.FillRoundedRectangle(new RoundedRectangle(shadowRect, 11f * scale, 11f * scale), popShadow);
-            using var popBg = dc.CreateSolidColorBrush(s.IsLight ? C(250, 251, 253, 248) : C(32, 34, 42, 248));
-            FillRound(dc, pop, 10f * scale, popBg);
-            using var popBorder = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 30) : C(255, 255, 255, 46));
-            dc.DrawRoundedRectangle(new RoundedRectangle(pop, 10f * scale, 10f * scale), popBorder, 1f * scale);
-
-            int percent = (int)Math.Round(Math.Clamp(s.BackgroundOpacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity) * 100.0);
-            float padX = 12f * scale;
-            dc.DrawText("背景不透明度", _popLabelFormat!, new Rect(pop.X + padX, pop.Y + 10f * scale, pop.Width - padX * 2f - 40f * scale, 18f * scale), textBrush);
-            dc.DrawText(percent + "%", _popValueFormat!, new Rect(pop.X + pop.Width - padX - 44f * scale, pop.Y + 10f * scale, 44f * scale, 18f * scale), textBrush);
-
-            var track = chrome.SliderTrack;
-            float trackR = track.Height / 2f;
-            using var trackBg = dc.CreateSolidColorBrush(s.IsLight ? C(0, 0, 0, 34) : C(255, 255, 255, 52));
-            FillRound(dc, track, trackR, trackBg);
-
-            float t = (float)((Math.Clamp(s.BackgroundOpacity, WidgetLimits.MinBackgroundOpacity, WidgetLimits.MaxBackgroundOpacity) - WidgetLimits.MinBackgroundOpacity)
-                / (WidgetLimits.MaxBackgroundOpacity - WidgetLimits.MinBackgroundOpacity));
-            using var accentBrush = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB));
-            using var knobBrush = dc.CreateSolidColorBrush(s.IsLight ? C(0x14, 0x18, 0x1F) : C(0xF5, 0xF7, 0xFA));
-            float knobR = 6f * scale;
-            float knobX = track.X + t * track.Width;
-            float knobY = track.Y + track.Height / 2f;
-            if (t > 0.001f)
-            {
-                var fillRect = new System.Drawing.RectangleF(track.X, track.Y, Math.Max(track.Height, knobX - track.X), track.Height);
-                FillRound(dc, fillRect, trackR, accentBrush);
-            }
-            var knobRect = new System.Drawing.RectangleF(knobX - knobR, knobY - knobR, knobR * 2f, knobR * 2f);
-            FillRound(dc, knobRect, knobR, knobBrush);
-            using var knobRing = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB));
-            float ringR = 2.2f * scale;
-            FillRound(dc, new System.Drawing.RectangleF(knobX - ringR, knobY - ringR, ringR * 2f, ringR * 2f), ringR, knobRing);
-        }
-
-        // ---- 拖拽文件经过时的落点高亮 ----
+        // ---- 拖拽文件经过时的落点高亮（选中框）：一律使用「带透明度的白色」，不注入系统强调色 ----
         if (s.DropHighlight)
         {
-            using var dropFill = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, (byte)26));
-            using var dropBorder = dc.CreateSolidColorBrush(C(s.AccentR, s.AccentG, s.AccentB, 220));
+            using var dropFill = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 40 : 30)));
+            using var dropBorder = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 210 : 170)));
             float inset = 1.5f * scale;
             var dropRect = new System.Drawing.RectangleF(inset, inset, Math.Max(1f, w - inset * 2f), Math.Max(1f, h - inset * 2f));
             dc.FillRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropFill);
-            dc.DrawRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropBorder, 3f * scale);
+            // 恒定 1 物理像素轮廓，避免随 DPI 放大后圆弧粗细不一
+            dc.DrawRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropBorder, 1f);
         }
 
         // ---- 悬停提示（tooltip）：界面只显示关键数值，完整信息在鼠标悬浮时以浮层展示 ----
@@ -786,12 +875,16 @@ internal sealed class WidgetRenderer : IDisposable
             float tipCx = 0f, tipTop = 0f, tipBottom = 0f;
             if (s.HoverIndex >= 0 && s.HoverIndex < s.Items.Count && !string.IsNullOrEmpty(s.Items[s.HoverIndex].Tooltip))
             {
-                int colsT = Math.Max(1, s.Columns);
-                int rowT = s.HoverIndex / colsT, colT = s.HoverIndex % colsT;
+                var tipGrid = s.EnsureGrid();
+                if (s.HoverIndex < tipGrid.Placements.Count)
+                {
+                    var tp = tipGrid.Placements[s.HoverIndex];
+                    var (tx, ty, tw, th) = WidgetGridLayout.RectOf(tp, cellW, cellH, extX, extY, s.ScrollOffset);
+                    tipCx = tx + tw / 2f;
+                    tipTop = ty;
+                    tipBottom = ty + th;
+                }
                 tip = s.Items[s.HoverIndex].Tooltip;
-                tipCx = extX + colT * cellW + cellW / 2f;
-                tipTop = extY + rowT * cellH - s.ScrollOffset;
-                tipBottom = tipTop + cellH;
             }
             else if (s.HoverButton == TrayButton.TopLeft && s.TopLeftVisible && !string.IsNullOrEmpty(s.TopLeftTooltip))
             {
@@ -799,6 +892,34 @@ internal sealed class WidgetRenderer : IDisposable
                 tipCx = chrome.TopLeft.X + chrome.TopLeft.Width / 2f;
                 tipTop = chrome.TopLeft.Y;
                 tipBottom = chrome.TopLeft.Y + chrome.TopLeft.Height;
+            }
+            else if (s.PluginSlots.TryGetValue(s.HoverButton, out var hoverSlot) && !string.IsNullOrEmpty(hoverSlot.Tooltip))
+            {
+                var zoneRect = chrome.RectForZone(s.HoverButton);
+                if (zoneRect.Width > 1f)
+                {
+                    tip = hoverSlot.Tooltip;
+                    tipCx = zoneRect.X + zoneRect.Width / 2f;
+                    tipTop = zoneRect.Y;
+                    tipBottom = zoneRect.Y + zoneRect.Height;
+                }
+            }
+            else if (s.HoverButton >= TrayButton.TopGroupBase
+                     && s.HoverButton < TrayButton.TopGroupBase + TrayButton.TopGroupMax)
+            {
+                int idx = s.HoverButton - TrayButton.TopGroupBase;
+                if (idx < s.TopButtons.Count && idx < chrome.TopButtonRects.Length
+                    && !string.IsNullOrEmpty(s.TopButtons[idx].Tooltip))
+                {
+                    var r = chrome.TopButtonRects[idx];
+                    if (r.Width > 1f)
+                    {
+                        tip = s.TopButtons[idx].Tooltip;
+                        tipCx = r.X + r.Width / 2f;
+                        tipTop = r.Y;
+                        tipBottom = r.Y + r.Height;
+                    }
+                }
             }
             if (tip.Length > 0 && _tooltipFormat != null && _popLabelFormat != null)
             {
@@ -813,11 +934,15 @@ internal sealed class WidgetRenderer : IDisposable
                 float boxX, boxY;
                 if (s.PointerX >= 0 && s.PointerY >= 0)
                 {
-                    // 以鼠标为锚点：提示框位于光标正上方 10×scale 处，水平居中于光标并夹在窗口内；上方空间不足时落到下方
-                    float gap = 10f * scale;
-                    boxX = Math.Clamp(s.PointerX - boxW / 2f, 4f * scale, Math.Max(4f * scale, w - boxW - 4f * scale));
-                    boxY = s.PointerY - boxH - gap;
-                    if (boxY < 4f * scale) boxY = s.PointerY + gap;
+                    // 遵循系统 UI 规范：提示框位于光标右下方并保留系统标准间距，水平不越过窗口边界；
+                    // 下方空间不足时翻到光标上方。取消旧版“光标正上方 10×缩放”自定规则。
+                    float gapX = 12f * scale, gapY = 16f * scale;
+                    boxX = s.PointerX + gapX + boxW > w - 4f * scale
+                        ? s.PointerX - gapX - boxW
+                        : s.PointerX + gapX;
+                    boxX = Math.Clamp(boxX, 4f * scale, Math.Max(4f * scale, w - boxW - 4f * scale));
+                    boxY = s.PointerY + gapY;
+                    if (boxY + boxH > h - 4f * scale) boxY = s.PointerY - gapY - boxH;
                     boxY = Math.Clamp(boxY, 4f * scale, Math.Max(4f * scale, h - boxH - 4f * scale));
                 }
                 else
@@ -827,20 +952,19 @@ internal sealed class WidgetRenderer : IDisposable
                     if (boxY + boxH > h - 4f * scale) boxY = tipTop - boxH - 4f * scale;
                     boxY = Math.Clamp(boxY, 4f * scale, Math.Max(4f * scale, h - boxH - 4f * scale));
                 }
-                using var tipShadow = dc.CreateSolidColorBrush(C(0, 0, 0, (byte)(s.IsLight ? 46 : 80)));
+                using var tipShadow = dc.CreateSolidColorBrush(Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 46 : 80)));
                 FillRound(dc, new System.Drawing.RectangleF(boxX - 1f * scale, boxY + 2f * scale, boxW + 2f * scale, boxH + 1f * scale), 7f * scale, tipShadow);
                 var tipRect = new System.Drawing.RectangleF(boxX, boxY, boxW, boxH);
-                using var tipBg = dc.CreateSolidColorBrush(C(30, 32, 40, 244));
+                using var tipBg = dc.CreateSolidColorBrush(Fluent2.TooltipSurface);
                 FillRound(dc, tipRect, 6f * scale, tipBg);
-                using var tipBorder = dc.CreateSolidColorBrush(C(255, 255, 255, 42));
+                using var tipBorder = dc.CreateSolidColorBrush(Fluent2.TooltipBorder);
                 dc.DrawRoundedRectangle(new RoundedRectangle(tipRect, 6f * scale, 6f * scale), tipBorder, 1f * scale);
-                using var tipText = dc.CreateSolidColorBrush(C(0xF2, 0xF4, 0xF8));
+                using var tipText = dc.CreateSolidColorBrush(Fluent2.TooltipText);
                 dc.DrawTextLayout(new System.Numerics.Vector2(boxX + padX, boxY + padY), layout, tipText);
             }
         }
 
-        dc.EndDraw();
-        _swapChain!.Present(1, PresentFlags.None);
+        RenderFrame.End(_surface, _display);
 
         RenderCount++;
         RenderMsTotal += frameWatch.Elapsed.TotalMilliseconds;
@@ -858,11 +982,6 @@ internal sealed class WidgetRenderer : IDisposable
         ClearIcons();
         _canvasBitmap?.Dispose();
         _canvasBitmap = null;
-        _targetBitmap?.Dispose();
-        _swapChain?.Dispose();
-        _visual?.Dispose();
-        _dcompTarget?.Dispose();
-        _dc?.Dispose();
-        _pool.Release();
+        _surface.Dispose();
     }
 }
