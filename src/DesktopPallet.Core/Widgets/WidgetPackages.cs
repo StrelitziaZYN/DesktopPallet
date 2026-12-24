@@ -35,6 +35,8 @@ public sealed class WidgetPackageManifest
     public int Columns { get; set; } = 3;
     public int Rows { get; set; } = 2;
     public int IntervalMs { get; set; } = 2000;
+    /// <summary>可选：脚本 runtime 内存上限（MB）；未声明或为 0 时宿主取默认 16 MB。</summary>
+    public int MemoryLimitMb { get; set; } = 0;
 
     // ---- 官方插件规范 v1（声明式为主 + 脚本扩展）----
     /// <summary>声明式 UI 布局（内容原语）。声明后无需入口脚本即可由宿主渲染；与 entry 并存时为脚本扩展。</summary>

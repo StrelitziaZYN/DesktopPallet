@@ -1,6 +1,6 @@
-# DesktopPallet 官方插件规范 v1
+# DesktopPallet 官方插件规范 v1.2
 
-> 适用版本：core ABI v4（DesktopPallet V0.3.0 起）；v1.1 新增 `media-control` 原语与 `zones.top.buttons` 按钮组。  
+> 适用版本：core ABI v4（DesktopPallet V0.3.0 起）；v1.1 新增 `media-control` 原语与 `zones.top.buttons` 按钮组；v1.2 增补 §11 后续机制（原语新增机制、`settings.fields` 对脚本生效、`widget-data/` 缓存 API、Canvas 通道），只增不改。  
 
 > 规范由 `DesktopPallet.Core.Widgets.WidgetSpec`（模型 + 校验器）实现，`DesktopPallet.exe --lint` 与组件加载期共用同一套规则；  
 > JSON Schema 见 [`docs/schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)。
@@ -41,6 +41,7 @@ media-control.zip
 | `capabilities` | int(位掩码) | 是 | 能力位集合（§6），不得含未定义位 |
 | `columns` / `rows` | int | 是 | 建议初始尺寸（格）：`columns ∈ [1,12]`，`rows ∈ [1,16]` |
 | `intervalMs` | int | 否 | 刷新间隔毫秒（`>= 0`） |
+| `memoryLimitMb` | int | 否 | v1.2 可选：脚本 runtime 内存上限 MB（`[4,256]`）；未声明时宿主取默认 16 MB |
 | `ui` | object | 否 | 声明式 UI（§4） |
 | `settings` | object | 否 | 设置表单 schema（§5），界面由宿主统一渲染 |
 | `zones` | object | 否 | 插件开放区槽位声明（§5.2） |
@@ -258,3 +259,38 @@ media-control.zip
 ## 10. JSON Schema
 
 完整机器可读 schema 见 [`schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（JSON Schema Draft 2020-12）。注意：schema 负责结构与枚举约束，跨字段能力位联动（如 `source=media` 需 `Media` 位）由 `--lint` 负责。
+
+## 11. 后续机制（v1.2 增补，只增不改）
+
+本章记录已在迁移路线图定稿、由宿主分阶段落地的扩展位。v1.2 只固化契约与登记位置，不改变 §1–§10 的任何既有字段语义，不要求现有插件包改动；`--lint` 对 v1 / v1.1 的 manifest 保持通过。
+
+### 11.1 原语新增机制
+
+新增 `ui.primitives[].type` 属于小版本更新（`y+1`），必须四处同源登记，缺一处即视为未完成、`--lint` 拒绝：
+
+1. `DesktopPallet.Core.Widgets.WidgetSpec` 的原语枚举与校验规则；
+2. `DeclarativeWidgetComponent` 的帧构建（原语 → `WidgetFrameItem`）；
+3. `docs/schema/widget-manifest.schema.json` 的 `$defs/primitive.type` 枚举；
+4. `WidgetSpecLinter.Validate` 的跨字段能力位联动（如 `source` / `field` 所需能力位）。
+
+新原语只描述「数据 → 条目」，不得携带插件自带的绘制代码；画面、动作、数据三类输出各只保留一处宿主实现。
+
+### 11.2 `settings.fields` 对脚本生效
+
+`settings.fields[]` 不再限于纯声明式插件：脚本插件（`entry` 存在）也可声明，设置表单由宿主统一渲染（`DialogSpec → DisplayList`），脚本不再自行拼装设置帧。
+
+- 命令前缀 `setting:toggle:` / `setting:cycle:` / `setting:multi-all:` / `setting:multi:` 由宿主解释，读写统一走 `InstanceStore`（值一律 JSON 文本）；
+- `type` 取值与校验规则同 §5.1；`multiSelect` 的 `optionsSource` 仍仅 `media.apps` 且需 `Media`；
+- 落地阶段：`rebuild-r2`（T3.3）。v1.2 仅声明契约，当前脚本插件的 `settingsFrame()` 仍按 §8.2 工作。
+
+### 11.3 `widget-data/` 缓存 API
+
+实例级缓存目录 `widget-data/<widgetId>/<instanceId>/` 由宿主提供，供插件存放派生数据（封面缩略图、图标缓存、索引等），与 `config/widgets/<id>/<id>.json` 的实例键值存储分离：
+
+- 插件只通过宿主原语按相对键读写，不接触绝对路径、不遍历宿主目录；
+- 写入受与 `InstanceStore` 同源的限额与原子落盘约束；卸载 / 禁用实例时由宿主按 `--purge-widget` 清理；
+- 该 API 是宿主暴露的缓存原语，不构成能力位，也不放宽 `File` 只读作用域。
+
+### 11.4 Canvas 通道
+
+`Canvas` 位（`1<<6`）保留为内容区自绘通道，未来经共享内存位图（预乘 BGRA + 热点）在宿主进程内交换；v1.2 仅记录通道位置与登记要求，不改变 §6 中「默认不授予」的状态，也不纳入 `WidgetCapabilityPolicy.Allowed`。宿主 WinUI 3 / MSIX 化后，该通道的完整性级别与 DirectComposition 截图限制须重新实测。

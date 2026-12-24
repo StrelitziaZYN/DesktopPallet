@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using DesktopPallet.Core;
+using DesktopPallet.Host.Framework;
 
 namespace DesktopPallet.Host.Interop;
 
@@ -95,13 +96,13 @@ internal static class MediaProbe
             if (i > 0) sb.Append(',');
             var s = list[i];
             sb.Append("{\"appId\":");
-            AppendJsonString(sb, s.AppId);
+            JsonText.AppendString(sb, s.AppId);
             sb.Append(",\"appName\":");
-            AppendJsonString(sb, s.AppName);
+            JsonText.AppendString(sb, s.AppName);
             sb.Append(",\"title\":");
-            AppendJsonString(sb, s.Title);
+            JsonText.AppendString(sb, s.Title);
             sb.Append(",\"artist\":");
-            AppendJsonString(sb, s.Artist);
+            JsonText.AppendString(sb, s.Artist);
             sb.Append(",\"playing\":").Append(s.Playing ? "true" : "false");
             sb.Append(",\"canToggle\":").Append(s.CanToggle ? "true" : "false");
             sb.Append(",\"canNext\":").Append(s.CanNext ? "true" : "false");
@@ -109,7 +110,7 @@ internal static class MediaProbe
             sb.Append(",\"position\":").Append(s.PositionSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
             sb.Append(",\"duration\":").Append(s.DurationSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
             sb.Append(",\"coverPath\":");
-            AppendJsonString(sb, s.CoverPath);
+            JsonText.AppendString(sb, s.CoverPath);
             sb.Append('}');
         }
         sb.Append(']');
@@ -594,24 +595,4 @@ internal static class MediaProbe
         };
     }
 
-    private static void AppendJsonString(StringBuilder sb, string value)
-    {
-        sb.Append('"');
-        foreach (char c in value ?? "")
-        {
-            switch (c)
-            {
-                case '"': sb.Append("\\\""); break;
-                case '\\': sb.Append("\\\\"); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\r': sb.Append("\\r"); break;
-                case '\t': sb.Append("\\t"); break;
-                default:
-                    if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4"));
-                    else sb.Append(c);
-                    break;
-            }
-        }
-        sb.Append('"');
-    }
 }

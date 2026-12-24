@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using DesktopPallet.Host.Framework;
 
 namespace DesktopPallet.Host.Interop;
 
@@ -151,9 +152,9 @@ internal sealed class SystemPerformanceProbe
                     if (!firstDisk) sb.Append(',');
                     firstDisk = false;
                     sb.Append("{\"mount\":");
-                    AppendJsonString(sb, mount);
+                    JsonText.AppendString(sb, mount);
                     sb.Append(",\"label\":");
-                    AppendJsonString(sb, label);
+                    JsonText.AppendString(sb, label);
                     sb.Append(",\"totalGb\":").Append(Num(totalGb, 1))
                       .Append(",\"freeGb\":").Append(Num(freeGb, 1))
                       .Append(",\"usedPercent\":").Append(Num(usedPct, 0)).Append('}');
@@ -188,7 +189,7 @@ internal sealed class SystemPerformanceProbe
 
         sb.Append(",\"uptimeSec\":").Append(Environment.TickCount64 / 1000);
         sb.Append(",\"osVersion\":");
-        AppendJsonString(sb, Environment.OSVersion.VersionString);
+        JsonText.AppendString(sb, Environment.OSVersion.VersionString);
         sb.Append('}');
         return sb.ToString();
     }
@@ -275,27 +276,6 @@ internal sealed class SystemPerformanceProbe
 
     private static string Num(double value, int digits)
         => Math.Round(value, digits).ToString("0." + new string('0', digits), CultureInfo.InvariantCulture);
-
-    private static void AppendJsonString(System.Text.StringBuilder sb, string value)
-    {
-        sb.Append('"');
-        foreach (char c in value)
-        {
-            switch (c)
-            {
-                case '"': sb.Append("\\\""); break;
-                case '\\': sb.Append("\\\\"); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\r': sb.Append("\\r"); break;
-                case '\t': sb.Append("\\t"); break;
-                default:
-                    if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4"));
-                    else sb.Append(c);
-                    break;
-            }
-        }
-        sb.Append('"');
-    }
 
     /// <summary>
     /// 读取默认音频输出端点的主音量（0..100）。旧 winmm 的 waveOutGetVolume(IntPtr.Zero)

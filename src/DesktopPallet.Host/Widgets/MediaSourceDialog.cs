@@ -1,7 +1,9 @@
 using System.Runtime.InteropServices;
+using DesktopPallet.Core;
 using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Native;
 using DesktopPallet.Host.Rendering;
+using DesktopPallet.Host.Services;
 using Vortice.Direct2D1;
 using Vortice.DirectWrite;
 using Vortice.Mathematics;
@@ -16,7 +18,7 @@ namespace DesktopPallet.Host.Widgets;
 /// 窗口按 8 区外延模型：3×2 格功能区（336×294）+ 四边 2/5 格外延（45 / 59），无标题栏，
 /// 标题入区 6 底部居中胶囊、关闭固定在区 3 右上；列表/按钮仍为原生标准控件。
 /// </summary>
-internal sealed class MediaSourceDialog : IDisposable
+internal sealed class MediaSourceDialog : ShellWindow, IDisposable
 {
     private const string ClassName = "DesktopPalletMediaSourceDialog";
     private const int IdList = 1001;
@@ -52,14 +54,16 @@ internal sealed class MediaSourceDialog : IDisposable
     private readonly GlassSurface _surface;
     private IDWriteTextFormat? _iconFormat;
     private readonly float _scale = 1f;
+    private readonly DesktopMetrics _metrics;
     private readonly float _topBandH;
     private int _width, _height;
-    private readonly bool _light;
+    private bool _light;
     private bool _closeHover;
     private bool _closePressed;
+    // 本帧内容层条目表：区 3 关闭按钮按 Id 查表，命中与绘制共用同一份 Rect/状态。
+    private readonly DisplayList _display = new();
     // 面板 rimlight 光向随光标倾斜；-1 表示已离开窗口，回退固定光向。
     private int _pointerX = -1, _pointerY = -1;
-    private bool _trackingLeave;
 
     /// <summary>打开（或置前）媒体源选择弹窗。sources 为 (appId, 显示标签)，current 为当前选中 appId。</summary>
     public static MediaSourceDialog? Open(IReadOnlyList<(string AppId, string Label)> sources,
@@ -92,16 +96,18 @@ internal sealed class MediaSourceDialog : IDisposable
         _onRetry = onRetry;
         EnsureClass();
 
-        uint dpi = Win32.GetDpiForSystem();
-        if (dpi == 0) dpi = 96;
-        _scale = Math.Max(1f, dpi / 96f);
+        // 度量与 chrome 缩放唯一来源：Catalog 快照 + ExtWindowLayout.ChromeScale（弹窗不直读系统 DPI）。
+        uint dpi = Catalog.Shared.Dpi;
+        _metrics = Catalog.Shared.Metrics;
+        _scale = Math.Max(1f, ExtWindowLayout.ChromeScale(_metrics, dpi / 96.0));
         float scale = _scale;
-        _light = MetricsResolver.ReadAppsUseLightTheme();
+        // 主题解析唯一来源：ThemeService 快照；偏好变化经 Changed 同步已打开的弹窗。
+        _light = ThemeService.Shared.Current.IsLight;
 
         // 8 区外延模型：3×2 格功能区 + 四边 2/5 格外延 = 426×412 @96dpi，无标题栏。
-        int clientW = ExtWindowLayout.FrameWidth(3, scale);
-        int clientH = ExtWindowLayout.FrameHeight(2, scale);
-        _topBandH = ExtWindowLayout.ExtY * scale;
+        int clientW = ExtWindowLayout.FrameWidth(_metrics, 3);
+        int clientH = ExtWindowLayout.FrameHeight(_metrics, 2);
+        _topBandH = WidgetGeometry.ExtY(_metrics);
         const uint style = Win32.WS_POPUP | Win32.WS_THICKFRAME | Win32.WS_CLIPCHILDREN;
         const uint exStyle = Win32.WS_EX_NOREDIRECTIONBITMAP;
         var rc = new Win32.RECT { Left = 0, Top = 0, Right = clientW, Bottom = clientH };
@@ -145,7 +151,7 @@ internal sealed class MediaSourceDialog : IDisposable
         bool dark = !_light;
 
         // 功能区 = (45,59,336,294)；内容边距 14，全部原生控件落在功能区内部。
-        var fn = ExtWindowLayout.FunctionRect(clientW, clientH, scale);
+        var fn = ExtWindowLayout.FunctionRect(clientW, clientH, _metrics);
         int fnX = (int)Math.Round(fn.X), fnY = (int)Math.Round(fn.Y);
         int fnRight = (int)Math.Round(fn.Right), fnBottom = (int)Math.Round(fn.Bottom);
         int pad = (int)Math.Round(14 * scale);
@@ -203,11 +209,46 @@ internal sealed class MediaSourceDialog : IDisposable
         Win32.UpdateWindow(_hwnd);
         Win32.SetForegroundWindow(_hwnd);
         if (_list != IntPtr.Zero) Win32.SetFocus(_list);
+        ThemeService.Shared.Changed += OnThemeChanged;
+    }
+
+    /// <summary>主题偏好变化后同步已打开弹窗的深浅色与 DWM 属性。</summary>
+    private void OnThemeChanged(ThemeService.ThemeState state)
+    {
+        if (_disposed) return;
+        _light = state.IsLight;
+        try
+        {
+            int darkAttr = _light ? 0 : 1;
+            Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkAttr, sizeof(int));
+        }
+        catch { }
+        Invalidate();
     }
 
     /// <summary>区 3 右上关闭按钮：与托盘同源的 8 区外延几何。</summary>
     private System.Drawing.RectangleF CloseRect =>
-        ExtWindowLayout.Chrome(_width, _height, _scale, 0f).Close;
+        ExtWindowLayout.Chrome(_width, _height, _scale, _metrics, 0f).Close;
+
+    // ---- ShellWindow 外延壳契约：几何与命中全部取自与托盘同源的 ExtWindowLayout ----
+    protected override System.Drawing.RectangleF ContentRect =>
+        ExtWindowLayout.FunctionRect(_width, _height, _metrics);
+    protected override System.Drawing.RectangleF CloseButtonRect => CloseRect;
+    protected override float CaptionHeight => _topBandH;
+    protected override ChromeLayout CurrentChrome =>
+        ExtWindowLayout.Chrome(_width, _height, _scale, _metrics, 0f);
+
+    /// <summary>指针离开窗口：回退光向、清除关闭按钮悬停，与托盘/对话框同一语义。</summary>
+    protected override void OnPointerLeave()
+    {
+        if (_pointerX != -1 || _pointerY != -1)
+        {
+            _pointerX = -1;
+            _pointerY = -1;
+            Invalidate();
+        }
+        if (_closeHover) { _closeHover = false; Invalidate(); }
+    }
 
     private static void EnsureClass()
     {
@@ -233,29 +274,24 @@ internal sealed class MediaSourceDialog : IDisposable
         return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
     }
 
+    /// <summary>重建本帧条目表（布局/悬停状态变化后由命中路径调用，不影响悬浮动画）。</summary>
+    private void BuildDisplay()
+    {
+        _display.ClearEntries();
+        _display.Add(TrayButton.Close, DisplayEntryKind.Button, CloseRect, "media:close",
+            new DisplayEntryState(_closeHover, _closePressed, true));
+    }
+
+    private bool HitClose(int x, int y)
+        => _display.Hit(x, y, DisplayEntryKind.Button) == TrayButton.Close;
+
     private IntPtr WndProc(uint msg, IntPtr wParam, IntPtr lParam)
     {
-        if (msg == Win32.WM_NCCALCSIZE)
-        {
-            // 无边框窗口：客户区扩展到整个窗口
-            if (wParam != IntPtr.Zero) return IntPtr.Zero;
-            return Win32.DefWindowProcW(_hwnd, msg, wParam, lParam);
-        }
-        if (msg == Win32.WM_NCHITTEST)
-        {
-            var pt = new Win32.POINT
-            {
-                X = (short)(lParam.ToInt64() & 0xFFFF),
-                Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
-            };
-            Win32.ScreenToClient(_hwnd, ref pt);
-            // 无标题栏：顶部外延带兼作拖动区，区 3 关闭按钮交给客户区处理
-            if (CloseRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
-            if (pt.Y >= 0 && pt.Y < _topBandH) return new IntPtr(Win32.HTCAPTION);
-            return new IntPtr(Win32.HTCLIENT);
-        }
-        if (msg == Win32.WM_NCACTIVATE) return new IntPtr(1);
-        if (msg == Win32.WM_ERASEBKGND) return new IntPtr(1);
+        BuildDisplay();
+        // 壳消息（NC / ERASEBKGND / MOUSELEAVE）由 ShellWindow 统一处理，业务消息留在本处。
+        var shellResult = HandleShellMessage(_hwnd, msg, wParam, lParam, out bool shellHandled);
+        if (shellHandled) return shellResult;
+
         if (msg == Win32.WM_PAINT)
         {
             var ps = new Win32.PAINTSTRUCT();
@@ -285,21 +321,9 @@ internal sealed class MediaSourceDialog : IDisposable
                 _pointerY = pt.Y;
                 Invalidate();
             }
-            EnsureMouseLeaveTracking();
-            bool hover = CloseRect.Contains(pt.X, pt.Y);
+            EnsureMouseLeaveTracking(_hwnd);
+            bool hover = HitClose(pt.X, pt.Y);
             if (hover != _closeHover) { _closeHover = hover; Invalidate(); }
-            return IntPtr.Zero;
-        }
-        if (msg == Win32.WM_MOUSELEAVE)
-        {
-            _trackingLeave = false;
-            if (_pointerX != -1 || _pointerY != -1)
-            {
-                _pointerX = -1;
-                _pointerY = -1;
-                Invalidate();
-            }
-            if (_closeHover) { _closeHover = false; Invalidate(); }
             return IntPtr.Zero;
         }
         if (msg == Win32.WM_LBUTTONDOWN)
@@ -309,7 +333,7 @@ internal sealed class MediaSourceDialog : IDisposable
                 X = (short)(lParam.ToInt64() & 0xFFFF),
                 Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
             };
-            if (CloseRect.Contains(pt.X, pt.Y))
+            if (HitClose(pt.X, pt.Y))
             {
                 _closePressed = true;
                 Win32.SetCapture(_hwnd);
@@ -330,7 +354,7 @@ internal sealed class MediaSourceDialog : IDisposable
                     Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
                 };
                 Invalidate();
-                if (CloseRect.Contains(pt.X, pt.Y)) Close();
+                if (HitClose(pt.X, pt.Y)) Close();
                 return IntPtr.Zero;
             }
             return Win32.DefWindowProcW(_hwnd, msg, wParam, lParam);
@@ -361,20 +385,6 @@ internal sealed class MediaSourceDialog : IDisposable
         if (_hwnd != IntPtr.Zero) Win32.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
-    private void EnsureMouseLeaveTracking()
-    {
-        if (_trackingLeave) return;
-        var tme = new Win32.TRACKMOUSEEVENT
-        {
-            cbSize = (uint)Marshal.SizeOf<Win32.TRACKMOUSEEVENT>(),
-            dwFlags = Win32.TME_LEAVE,
-            hwndTrack = _hwnd,
-            dwHoverTime = 0,
-        };
-        Win32.TrackMouseEvent(ref tme);
-        _trackingLeave = true;
-    }
-
     private void Draw()
     {
         float s = Math.Max(0.5f, _scale);
@@ -390,7 +400,7 @@ internal sealed class MediaSourceDialog : IDisposable
 
         // 区 6 标题胶囊整体移除：胶囊衬底、图标与文字都不再绘制，标题位留空。
         // Chrome 仍用于取区 3 关闭按钮矩形；titleTextWidth 传 0 不再影响任何绘制。
-        var chrome = ExtWindowLayout.Chrome(_width, _height, s, 0f);
+        var chrome = ExtWindowLayout.Chrome(_width, _height, s, _metrics, 0f);
 
         // 区 3：右上关闭（32×scale），与托盘同源：pressed 用 SubtlePressed 填充，
         // hover 用 DrawGlassEdge（白光层 + 光向随光标倾斜的 rimlight 亮线）。
@@ -413,8 +423,6 @@ internal sealed class MediaSourceDialog : IDisposable
 
         _surface.EndFrame();
     }
-
-    private static Color4 C(byte r, byte g, byte b, byte a = 255) => new(r / 255f, g / 255f, b / 255f, a / 255f);
 
     private void Commit()
     {
@@ -445,6 +453,7 @@ internal sealed class MediaSourceDialog : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        ThemeService.Shared.Changed -= OnThemeChanged;
         if (_hwnd != IntPtr.Zero) Win32.DestroyWindow(_hwnd);
         if (_font != IntPtr.Zero) Win32.DeleteObject(_font);
         _iconFormat?.Dispose(); _iconFormat = null;

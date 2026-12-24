@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using DesktopPallet.Core;
@@ -16,21 +15,17 @@ namespace DesktopPallet.Host.Framework;
 /// </summary>
 internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 {
-    private const int StoreKeyLimit = 64;
-    private const int StoreValueLimitBytes = 8 * 1024;
-    private const int StoreTotalLimitBytes = 32 * 1024;
     private const int ScopeEntryLimit = 2000;
 
     private readonly WidgetPackageManifest _manifest;
     private readonly WidgetDescriptor _descriptor;
     private readonly WidgetInstanceConfig? _instance;
-    private readonly string? _storePath;
     private readonly string _version;
     private readonly string _theme;
     private readonly double _dpiScale;
     private readonly Action<string>? _log;
     private readonly object _gate = new();
-    private Dictionary<string, string> _store = new(StringComparer.Ordinal);
+    private readonly InstanceStore _store;
     private bool _settingsMode;
     private bool _disposed;
     private long _sequence;
@@ -55,12 +50,14 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         _instance = instance;
         _version = manifest.Version;
         _log = log;
+        string? storePath = null;
         if (instance != null && instance.InstanceId.Length > 0
             && (descriptor.Capabilities & WidgetCapability.LocalStorage) != 0)
         {
-            _storePath = ConfigPaths.WidgetConfigFile(descriptor.Id, instance.InstanceId);
+            storePath = ConfigPaths.WidgetConfigFile(descriptor.Id, instance.InstanceId);
         }
-        LoadStore();
+        // 实例存储与脚本组件、宿主媒体源写回共用唯一实现（限额/原子落盘/JSON 表示一致）。
+        _store = new InstanceStore(storePath, log);
     }
 
     // ---------------- 构造 ----------------
@@ -78,12 +75,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     {
         try
         {
-            var granted = m.Capabilities & hostContext.GrantedCapabilities;
-            var allowed = granted & (WidgetCapability.Render | WidgetCapability.Interact
-                | WidgetCapability.Timer | WidgetCapability.DesktopMetrics | WidgetCapability.Theme
-                | WidgetCapability.LocalStorage | WidgetCapability.System | WidgetCapability.Performance
-                | WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps
-                | WidgetCapability.Media);
+            // 能力授予统一走 WidgetCapabilityPolicy（脚本与声明式同一份白名单）。
+            var allowed = WidgetCapabilityPolicy.Grant(m.Capabilities, hostContext.GrantedCapabilities);
             var descriptor = new WidgetDescriptor
             {
                 Id = m.Id,
@@ -113,143 +106,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     public bool UpdateConfig(string configJson) => true;
 
     public CanvasRenderResult? RenderCanvas(int width, int height, double dpiScale, string theme, long sequence) => null;
-
-    // ---------------- 实例存储（与脚本组件同文件格式，每实例一份） ----------------
-
-    private void LoadStore()
-    {
-        _store = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (_storePath == null) return;
-        try
-        {
-            Directory.CreateDirectory(Path.GetDirectoryName(_storePath)!);
-            if (!File.Exists(_storePath))
-            {
-                ConfigStore.WriteAtomic(_storePath, "{\"schemaVersion\":1}");
-                return;
-            }
-            using var doc = JsonDocument.Parse(File.ReadAllText(_storePath));
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return;
-            foreach (var prop in doc.RootElement.EnumerateObject())
-            {
-                if (prop.Name == "schemaVersion") continue;
-                _store[prop.Name] = prop.Value.GetRawText();
-            }
-        }
-        catch (Exception ex)
-        {
-            Log($"store-load-fail: {ex.Message}");
-        }
-    }
-
-    private void SaveStore()
-    {
-        if (_storePath == null) return;
-        try
-        {
-            if (_store.Count > StoreKeyLimit)
-            {
-                Log("store-reject: key-limit");
-                return;
-            }
-            foreach (var kv in _store)
-            {
-                if (Encoding.UTF8.GetByteCount(kv.Value) > StoreValueLimitBytes)
-                {
-                    Log($"store-reject: value-limit key={kv.Key}");
-                    return;
-                }
-            }
-            var sb = new StringBuilder(128);
-            sb.Append("{\"schemaVersion\":1");
-            foreach (var kv in _store)
-            {
-                sb.Append(',');
-                AppendJsonString(sb, kv.Key);
-                sb.Append(':').Append(kv.Value);
-            }
-            sb.Append('}');
-            if (Encoding.UTF8.GetByteCount(sb.ToString()) > StoreTotalLimitBytes)
-            {
-                Log("store-reject: total-limit");
-                return;
-            }
-            ConfigStore.WriteAtomic(_storePath, sb.ToString());
-        }
-        catch (Exception ex)
-        {
-            Log($"store-write-fail: {ex.Message}");
-        }
-    }
-
-    private string? GetRaw(string key) => _store.TryGetValue(key, out var v) ? v : null;
-
-    private bool GetBool(string key, bool fallback)
-    {
-        var raw = GetRaw(key);
-        return raw != null && bool.TryParse(raw, out var v) ? v : fallback;
-    }
-
-    private void SetRaw(string key, string jsonLiteral)
-    {
-        _store[key] = jsonLiteral;
-        SaveStore();
-    }
-
-    private List<string> GetStringList(string key)
-    {
-        var raw = GetRaw(key);
-        if (string.IsNullOrWhiteSpace(raw)) return new List<string>();
-        try
-        {
-            using var doc = JsonDocument.Parse(raw);
-            var list = new List<string>();
-            if (doc.RootElement.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var el in doc.RootElement.EnumerateArray())
-                    if (el.ValueKind == JsonValueKind.String) list.Add(el.GetString() ?? "");
-            }
-            return list;
-        }
-        catch
-        {
-            return new List<string>();
-        }
-    }
-
-    private static string SerializeStringList(List<string> values)
-    {
-        var sb = new StringBuilder(64);
-        sb.Append('[');
-        for (int i = 0; i < values.Count; i++)
-        {
-            if (i > 0) sb.Append(',');
-            AppendJsonString(sb, values[i]);
-        }
-        sb.Append(']');
-        return sb.ToString();
-    }
-
-    private static string SerializeString(string value)
-    {
-        var sb = new StringBuilder(value.Length + 2);
-        AppendJsonString(sb, value);
-        return sb.ToString();
-    }
-
-    private static string TrimJsonString(string raw)
-    {
-        try
-        {
-            using var doc = JsonDocument.Parse(raw);
-            if (doc.RootElement.ValueKind == JsonValueKind.String) return doc.RootElement.GetString() ?? "";
-            return raw;
-        }
-        catch
-        {
-            return raw;
-        }
-    }
 
     // ---------------- 帧构建 ----------------
 
@@ -485,7 +341,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 }
                 break;
             case "perf":
-                AppendPerfItems(items, perfRoot);
+                PerfPresenter.BuildItems(items, perfRoot);
                 break;
             case "media":
                 AppendMediaItems(items);
@@ -507,101 +363,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 }
                 break;
         }
-    }
-
-    private void AppendPerfItems(List<WidgetFrameItem> items, JsonElement root)
-    {
-        if (root.ValueKind != JsonValueKind.Object) return;
-        double cpu = GetNum(root, "cpuPercent", 0);
-        double cores = GetNum(root, "logicalCores", 0);
-        items.Add(new WidgetFrameItem
-        {
-            Text = "CPU", SubText = Fmt(cpu) + "%", Icon = "cpu", Value = Math.Clamp(cpu / 100.0, 0, 1),
-            Tooltip = $"CPU {Fmt(cpu)}% · {(int)Math.Round(cores)} 逻辑核心",
-        });
-        if (root.TryGetProperty("memory", out var mem) && mem.ValueKind == JsonValueKind.Object)
-        {
-            double used = GetNum(mem, "usedPercent", 0);
-            double avail = GetNum(mem, "availableMb", 0);
-            double total = GetNum(mem, "totalMb", 0);
-            items.Add(new WidgetFrameItem
-            {
-                Text = "内存", SubText = Fmt(used) + "%", Icon = "mem", Value = Math.Clamp(used / 100.0, 0, 1),
-                Tooltip = $"内存已用 {Fmt(used)}% · 可用 {Fmt(avail)} / {Fmt(total)} MB",
-            });
-        }
-        if (root.TryGetProperty("gpu", out var gpuObj) && gpuObj.ValueKind == JsonValueKind.Object)
-        {
-            double gpu = GetNum(gpuObj, "percent", -1);
-            if (gpu >= 0)
-            {
-                items.Add(new WidgetFrameItem
-                {
-                    Text = "GPU", SubText = Fmt(gpu) + "%", Icon = "gpu", Value = Math.Clamp(gpu / 100.0, 0, 1),
-                    Tooltip = $"GPU 利用率 {Fmt(gpu)}%",
-                });
-            }
-        }
-        if (root.TryGetProperty("disks", out var disks) && disks.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var d in disks.EnumerateArray())
-            {
-                if (d.ValueKind != JsonValueKind.Object) continue;
-                string mount = d.TryGetProperty("mount", out var mEl) && mEl.ValueKind == JsonValueKind.String ? mEl.GetString() ?? "" : "";
-                double usedPct = GetNum(d, "usedPercent", 0);
-                double freeGb = GetNum(d, "freeGb", 0);
-                double totalGb = GetNum(d, "totalGb", 0);
-                string label = d.TryGetProperty("label", out var lEl) && lEl.ValueKind == JsonValueKind.String ? lEl.GetString() ?? "" : "";
-                items.Add(new WidgetFrameItem
-                {
-                    Text = "磁盘 " + mount, SubText = Fmt(usedPct) + "%", Icon = "disk",
-                    Value = Math.Clamp(usedPct / 100.0, 0, 1),
-                    Tooltip = $"{mount} 已用 {Fmt(usedPct)}% · 可用 {Fmt(freeGb)} GB / 共 {Fmt(totalGb)} GB" + (label.Length > 0 ? " · " + label : ""),
-                });
-            }
-        }
-        if (root.TryGetProperty("network", out var net) && net.ValueKind == JsonValueKind.Object)
-        {
-            double down = GetNum(net, "recvKbPerSec", 0);
-            double up = GetNum(net, "sentKbPerSec", 0);
-            items.Add(new WidgetFrameItem
-            {
-                Text = "网络", SubText = "↓" + FmtRate(down) + " ↑" + FmtRate(up), Icon = "net", Value = -1,
-                Tooltip = $"下载 {Fmt(down)} KB/s · 上传 {Fmt(up)} KB/s",
-            });
-        }
-        if (root.TryGetProperty("volume", out var volObj) && volObj.ValueKind == JsonValueKind.Object)
-        {
-            double vol = GetNum(volObj, "percent", -1);
-            if (vol >= 0)
-            {
-                items.Add(new WidgetFrameItem
-                {
-                    Text = "音量", SubText = Fmt(vol) + "%", Icon = "volume", Value = Math.Clamp(vol / 100.0, 0, 1),
-                    Tooltip = $"系统音量 {Fmt(vol)}%",
-                });
-            }
-        }
-        if (root.TryGetProperty("battery", out var bat) && bat.ValueKind == JsonValueKind.Object)
-        {
-            bool present = bat.TryGetProperty("present", out var pEl) && pEl.ValueKind == JsonValueKind.True;
-            if (present)
-            {
-                double pct = GetNum(bat, "percent", 0);
-                bool ac = bat.TryGetProperty("acOnline", out var aEl) && aEl.ValueKind == JsonValueKind.True;
-                items.Add(new WidgetFrameItem
-                {
-                    Text = "电池", SubText = Fmt(pct) + "%", Icon = "battery", Value = Math.Clamp(pct / 100.0, 0, 1),
-                    Tooltip = $"电池 {Fmt(pct)}% · " + (ac ? "已接通电源" : "使用电池"),
-                });
-            }
-        }
-        double uptime = GetNum(root, "uptimeSec", 0);
-        items.Add(new WidgetFrameItem
-        {
-            Text = "运行时间", SubText = FmtUptimeShort(uptime), Icon = "time", Value = -1,
-            Tooltip = "系统已运行 " + FmtUptime(uptime),
-        });
     }
 
     private void AppendMediaItems(List<WidgetFrameItem> items)
@@ -726,7 +487,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     {
         var sessions = MediaProbe.GetSessions();
         if (sessions.Count == 0) return null;
-        string selected = GetRaw("selectedApp") is string raw && raw.Length > 0 ? TrimJsonString(raw) : "";
+        string selected = _store.GetString("selectedApp");
         if (selected.Length > 0)
         {
             foreach (var s in sessions)
@@ -786,7 +547,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 case "toggle":
                 {
                     bool fallback = string.Equals(f.Default, "true", StringComparison.OrdinalIgnoreCase);
-                    bool on = GetBool(f.Key, fallback);
+                    bool on = _store.GetBool(f.Key, fallback);
                     frame.Items.Add(new WidgetFrameItem
                     {
                         Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
@@ -799,9 +560,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 }
                 case "select":
                 {
-                    string current = GetRaw(f.Key) is string raw && raw.Length > 0
-                        ? TrimJsonString(raw)
-                        : (!string.IsNullOrWhiteSpace(f.Default) ? f.Default : (f.Options.Count > 0 ? f.Options[0] : ""));
+                    string current = _store.GetString(f.Key,
+                        !string.IsNullOrWhiteSpace(f.Default) ? f.Default : (f.Options.Count > 0 ? f.Options[0] : ""));
                     frame.Items.Add(new WidgetFrameItem
                     {
                         Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
@@ -870,7 +630,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 }
                 default:
                 {
-                    string value = GetRaw(f.Key) is string raw && raw.Length > 0 ? TrimJsonString(raw) : f.Default;
+                    string value = _store.GetString(f.Key, f.Default);
                     frame.Items.Add(new WidgetFrameItem
                     {
                         Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
@@ -900,14 +660,14 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 
     private bool IsAllApps(WidgetSettingField field)
     {
-        var raw = GetRaw(field.Key);
+        var raw = _store.GetRaw(field.Key);
         if (raw == null)
         {
             // 默认：全部显示
             if (string.Equals(field.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase)) return true;
             return true;
         }
-        var list = GetStringList(field.Key);
+        var list = _store.GetStringList(field.Key);
         if (list.Count == 0) return false;
         if (list.Contains("*")) return true;
         if (string.Equals(field.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase))
@@ -924,10 +684,10 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 
     private bool IsAppVisible(WidgetSettingField field, string value)
     {
-        var raw = GetRaw(field.Key);
+        var raw = _store.GetRaw(field.Key);
         if (raw == null)
             return true; // 默认全部显示
-        var list = GetStringList(field.Key);
+        var list = _store.GetStringList(field.Key);
         if (list.Count == 0) return false;
         if (list.Contains("*")) return true;
         return list.Contains(value);
@@ -936,13 +696,13 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     private void ToggleAll(WidgetSettingField field)
     {
         bool all = IsAllApps(field);
-        SetRaw(field.Key, all ? "[]" : "[\"*\"]");
+        _store.SetRaw(field.Key, all ? "[]" : "[\"*\"]");
     }
 
     private void ToggleApp(WidgetSettingField field, string value)
     {
-        var list = GetStringList(field.Key);
-        var raw = GetRaw(field.Key);
+        var list = _store.GetStringList(field.Key);
+        var raw = _store.GetRaw(field.Key);
         if (raw == null)
         {
             // 首次切换：从“全部显示”转为显式列表（当前所有应用）
@@ -966,7 +726,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         }
         if (list.Contains(value)) list.Remove(value);
         else list.Add(value);
-        SetRaw(field.Key, SerializeStringList(list));
+        _store.SetStringList(field.Key, list);
     }
 
     // ---------------- 命令 ----------------
@@ -1003,7 +763,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             if (id == "media.retry") { MediaProbe.Kick(); return new WidgetResult { Handled = true }; }
             if (id.StartsWith("media.select:", StringComparison.Ordinal))
             {
-                SetRaw("selectedApp", SerializeString(id.Substring("media.select:".Length)));
+                _store.SetString("selectedApp", id.Substring("media.select:".Length));
                 _settingsMode = false;
                 return new WidgetResult { Handled = true };
             }
@@ -1040,7 +800,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             string key = rest.Substring(7);
             var f = FindField(key);
             bool fallback = f != null && string.Equals(f.Default, "true", StringComparison.OrdinalIgnoreCase);
-            SetRaw(key, GetBool(key, fallback) ? "false" : "true");
+            _store.SetBool(key, !_store.GetBool(key, fallback));
             return;
         }
         if (rest.StartsWith("cycle:", StringComparison.Ordinal))
@@ -1048,11 +808,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             string key = rest.Substring(6);
             var f = FindField(key);
             if (f == null || f.Options == null || f.Options.Count == 0) return;
-            string current = GetRaw(key) is string raw && raw.Length > 0 ? TrimJsonString(raw)
-                : (!string.IsNullOrWhiteSpace(f.Default) ? f.Default : f.Options[0]);
+            string current = _store.GetString(key,
+                !string.IsNullOrWhiteSpace(f.Default) ? f.Default : f.Options[0]);
             int idx = f.Options.IndexOf(current);
             int next = (idx + 1) % f.Options.Count;
-            SetRaw(key, SerializeString(f.Options[next]));
+            _store.SetString(key, f.Options[next]);
             return;
         }
         if (rest.StartsWith("multi-all:", StringComparison.Ordinal))
@@ -1103,13 +863,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 
     // ---------------- 小工具 ----------------
 
-    private static double GetNum(JsonElement obj, string name, double fallback)
-    {
-        if (obj.ValueKind != JsonValueKind.Object) return fallback;
-        if (!obj.TryGetProperty(name, out var el) || el.ValueKind != JsonValueKind.Number) return fallback;
-        return el.TryGetDouble(out var v) ? v : fallback;
-    }
-
     private static bool TryGetPerfValue(JsonElement root, string field, out double value)
     {
         value = 0;
@@ -1137,60 +890,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         string unit = p.Unit ?? "";
         bool percent = unit == "%" || p.Field.EndsWith("Percent", StringComparison.OrdinalIgnoreCase)
             || p.Field.Contains("percent", StringComparison.OrdinalIgnoreCase);
-        if (percent) return Fmt(value) + "%";
-        return Fmt(value) + unit;
-    }
-
-    private static string Fmt(double v) => Math.Round(v, 1).ToString("0.#", CultureInfo.InvariantCulture);
-
-    private static string FmtRate(double kb)
-    {
-        if (kb >= 1024) return (kb / 1024).ToString("0.#", CultureInfo.InvariantCulture) + "M";
-        if (kb >= 100) return Math.Round(kb).ToString(CultureInfo.InvariantCulture);
-        return (Math.Round(kb * 10) / 10.0).ToString("0.#", CultureInfo.InvariantCulture);
-    }
-
-    private static string FmtUptime(double sec)
-    {
-        sec = Math.Max(0, Math.Floor(sec));
-        int d = (int)(sec / 86400);
-        int h = (int)((sec % 86400) / 3600);
-        int m = (int)((sec % 3600) / 60);
-        if (d > 0) return d + " 天 " + h + " 小时";
-        if (h > 0) return h + " 小时 " + m + " 分";
-        return m + " 分";
-    }
-
-    private static string FmtUptimeShort(double sec)
-    {
-        sec = Math.Max(0, Math.Floor(sec));
-        int d = (int)(sec / 86400);
-        int h = (int)((sec % 86400) / 3600);
-        int m = (int)((sec % 3600) / 60);
-        if (d > 0) return d + "天" + h + "时";
-        if (h > 0) return h + "时" + m + "分";
-        return m + "分";
-    }
-
-    private static void AppendJsonString(StringBuilder sb, string value)
-    {
-        sb.Append('"');
-        foreach (char c in value ?? "")
-        {
-            switch (c)
-            {
-                case '"': sb.Append("\\\""); break;
-                case '\\': sb.Append("\\\\"); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\r': sb.Append("\\r"); break;
-                case '\t': sb.Append("\\t"); break;
-                default:
-                    if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4"));
-                    else sb.Append(c);
-                    break;
-            }
-        }
-        sb.Append('"');
+        if (percent) return PerfPresenter.Fmt(value) + "%";
+        return PerfPresenter.Fmt(value) + unit;
     }
 
     public void Dispose()

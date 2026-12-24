@@ -5,6 +5,7 @@ using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Native;
 using DesktopPallet.Host.Rendering;
+using DesktopPallet.Host.Services;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Shell;
@@ -24,7 +25,7 @@ internal enum DialogMode
 /// 单一标题（标题栏），文件夹路径输入框 + 系统文件管理器选择按钮 + 取消 / 主操作；
 /// 与主程序同一 NativeAOT exe，无独立 WinUI Manager 进程。
 /// </summary>
-internal sealed class DialogWindow : IDisposable
+internal sealed class DialogWindow : ShellWindow, IDisposable
 {
     private const string ClassName = "DesktopPalletDialogWindow";
     private const int EditId = 1001;
@@ -63,9 +64,9 @@ internal sealed class DialogWindow : IDisposable
     private readonly IntPtr _editBrush;
     private readonly IntPtr _editFont;
     private uint _dpi;
+    private DesktopMetrics _metrics;
     private float _scale;
     private float _titleBarH;
-    private bool _trackingLeave;
     private bool _closeHover;
     private bool _closePressed;
     private bool _hoverTimerOn;
@@ -103,34 +104,31 @@ internal sealed class DialogWindow : IDisposable
         if (onSaved != null) Saved += onSaved;
 
         EnsureClass();
-        _dpi = Win32.GetDpiForSystem();
-        if (_dpi == 0) _dpi = 96;
-        _scale = _dpi / 96f;
+        // 度量与 chrome 缩放唯一来源：Catalog 快照 + ExtWindowLayout.ChromeScale（窗口不直读系统 DPI）。
+        _dpi = Catalog.Shared.Dpi;
+        _metrics = Catalog.Shared.Metrics;
+        _scale = ExtWindowLayout.ChromeScale(_metrics, _dpi / 96.0);
 
-        bool systemLight = MetricsResolver.ReadAppsUseLightTheme();
         string themeMode = ThemeModes.System;
         try { themeMode = ThemeModes.Normalize(_store.Load().ThemeMode); } catch { }
-        _scene.IsLight = themeMode switch
-        {
-            ThemeModes.Light => true,
-            ThemeModes.Dark => false,
-            _ => systemLight,
-        };
-        uint accent = MetricsResolver.ReadAccentColor();
-        _scene.AccentR = (byte)(accent & 0xFF);
-        _scene.AccentG = (byte)((accent >> 8) & 0xFF);
-        _scene.AccentB = (byte)((accent >> 16) & 0xFF);
+        // 主题解析唯一来源：ThemeService 统一给出深浅色与强调色快照。
+        var theme = ThemeService.Shared.Resolve(themeMode);
+        _scene.IsLight = theme.IsLight;
+        _scene.AccentR = theme.AccentR;
+        _scene.AccentG = theme.AccentG;
+        _scene.AccentB = theme.AccentB;
         _scene.Scale = _scale;
+        ThemeService.Shared.Changed += OnThemeChanged;
 
         // 8 区外延模型：窗口 = 整数个标准格的功能区 + 四边各 2/5 格外延；无标题栏。
         int clientW = mode == DialogMode.WidgetManager
-            ? WidgetManagerLayoutCalc.LogicalWidth(_scale)
-            : DialogLayoutCalculator.LogicalWidth(_scale);
+            ? WidgetManagerLayoutCalc.LogicalWidth(_metrics)
+            : DialogLayoutCalculator.LogicalWidth(_metrics);
         int clientH = mode == DialogMode.WidgetManager
-            ? WidgetManagerLayoutCalc.LogicalHeight(_scale)
-            : DialogLayoutCalculator.LogicalHeight(_scale);
-        // 顶部外延带兼作拖动区（无独立标题栏）。
-        _titleBarH = ExtWindowLayout.ExtY * Math.Max(0.5f, _scale);
+            ? WidgetManagerLayoutCalc.LogicalHeight(_metrics)
+            : DialogLayoutCalculator.LogicalHeight(_metrics);
+        // 顶部外延带兼作拖动区（无独立标题栏）；外延为物理像素，不再二次缩放。
+        _titleBarH = WidgetGeometry.ExtY(_metrics);
         const uint style = Win32.WS_POPUP | Win32.WS_THICKFRAME | Win32.WS_CLIPCHILDREN;
         // 与托盘一致：DComp 合成交换链直接输出，无需系统重定向位图。
         const uint exStyle = Win32.WS_EX_NOREDIRECTIONBITMAP;
@@ -270,7 +268,51 @@ internal sealed class DialogWindow : IDisposable
 
     /// <summary>区 3 右上关闭按钮矩形：与托盘同源的 8 区外延几何（TrayChrome.Compute）。</summary>
     private System.Drawing.RectangleF CloseRect =>
-        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, 0f).Close;
+        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f).Close;
+
+    // ---- ShellWindow 外延壳契约 ----
+    protected override System.Drawing.RectangleF ContentRect =>
+        ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
+    protected override System.Drawing.RectangleF CloseButtonRect => CloseRect;
+    protected override float CaptionHeight => _titleBarH;
+    protected override ChromeLayout CurrentChrome =>
+        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f);
+
+    /// <summary>指针离开：回退光向、清除关闭按钮与所有控件悬停态。</summary>
+    protected override void OnPointerLeave()
+    {
+        // 光向回退固定值：即使此前未命中任何控件，也需重绘清除最后一帧倾斜光。
+        if (_scene.PointerX != -1 || _scene.PointerY != -1)
+        {
+            _scene.PointerX = -1;
+            _scene.PointerY = -1;
+            Invalidate();
+        }
+        if (_closeHover)
+        {
+            _closeHover = false;
+            _scene.CloseHover = false;
+            Invalidate();
+        }
+        if (_mode == DialogMode.WidgetManager)
+        {
+            if (_managerHover != -1 || _managerInstanceHover != -1
+                || _managerHoverControl != WidgetManagerScene.ControlNone)
+            {
+                _managerHover = -1;
+                _managerInstanceHover = -1;
+                _managerHoverControl = WidgetManagerScene.ControlNone;
+                _managerHoverControlIndex = -1;
+                Invalidate();
+            }
+            return;
+        }
+        if (_scene.HoverButton != DialogButton.None)
+        {
+            _scene.HoverButton = DialogButton.None;
+            Invalidate();
+        }
+    }
 
     private void BringToFront()
     {
@@ -329,11 +371,12 @@ internal sealed class DialogWindow : IDisposable
         _scene.Width = width;
         _scene.Height = height;
         _scene.Scale = _scale;
+        _scene.Metrics = _metrics;
         _scene.TitleBarHeight = _titleBarH;
-        _scene.Layout = DialogLayoutCalculator.Compute(width, height, _scale);
+        _scene.Layout = DialogLayoutCalculator.Compute(width, height, _scale, _metrics);
         if (_mode == DialogMode.WidgetManager)
         {
-            _managerScene.Layout = WidgetManagerLayoutCalc.Compute(width, height, _scale);
+            _managerScene.Layout = WidgetManagerLayoutCalc.Compute(width, height, _scale, _metrics);
             ClampManagerScroll();
         }
     }
@@ -388,6 +431,10 @@ internal sealed class DialogWindow : IDisposable
 
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        // 壳消息（NC / ERASEBKGND / MOUSELEAVE）由 ShellWindow 统一处理，业务消息留在本 switch。
+        var shellResult = HandleShellMessage(hWnd, msg, wParam, lParam, out bool shellHandled);
+        if (shellHandled) return shellResult;
+
         switch (msg)
         {
             case Win32.WM_PAINT:
@@ -413,32 +460,6 @@ internal sealed class DialogWindow : IDisposable
                 Win32.EndPaint(hWnd, ref ps);
                 return IntPtr.Zero;
             }
-            case Win32.WM_NCCALCSIZE:
-            {
-                // 无边框窗口：客户区扩展到整个窗口，去掉 WS_THICKFRAME 的非客户边框。
-                // wParam == TRUE 时 lParam 指向 NCCALCSIZE_PARAMS，返回 0 表示使用完整窗口矩形作为客户区。
-                if (wParam != IntPtr.Zero) return IntPtr.Zero;
-                return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
-            }
-            case Win32.WM_NCHITTEST:
-            {
-                // 无标题栏：顶部外延带（区 1/2/3 所在带）返回 HTCAPTION 可拖动，
-                // 区 3 关闭按钮返回 HTCLIENT 由自绘按钮处理点击，其余交给客户区。
-                var pt = new Win32.POINT
-                {
-                    X = (short)(lParam.ToInt64() & 0xFFFF),
-                    Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
-                };
-                Win32.ScreenToClient(hWnd, ref pt);
-                if (CloseRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
-                if (pt.Y >= 0 && pt.Y < _titleBarH) return new IntPtr(Win32.HTCAPTION);
-                return new IntPtr(Win32.HTCLIENT);
-            }
-            case Win32.WM_NCACTIVATE:
-            {
-                // 保留系统激活态（阴影/圆角随激活变化），但自绘内容不受影响；返回 TRUE 让 DWM 处理默认激活。
-                return new IntPtr(1);
-            }
             case Win32.WM_SIZE:
             {
                 int w = (int)(lParam.ToInt64() & 0xFFFF);
@@ -456,8 +477,7 @@ internal sealed class DialogWindow : IDisposable
                     Invalidate();
                 }
                 return IntPtr.Zero;
-            }            case Win32.WM_ERASEBKGND:
-                return new IntPtr(1);
+            }
             case Win32.WM_CTLCOLOREDIT:
             {
                 if (_editBrush != IntPtr.Zero)
@@ -498,7 +518,7 @@ internal sealed class DialogWindow : IDisposable
                     bool handCursor = _managerHover >= 0 || _managerInstanceHover >= 0
                         || _managerHoverControl != WidgetManagerScene.ControlNone || closeHover;
                     Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(handCursor ? Win32.IDC_HAND : Win32.IDC_ARROW)));
-                    EnsureMouseLeaveTracking();
+                    EnsureMouseLeaveTracking(hWnd);
                     return IntPtr.Zero;
                 }
                 if (_scene.PressedButton != DialogButton.None)
@@ -513,43 +533,9 @@ internal sealed class DialogWindow : IDisposable
                 }
                 bool hand = hit != DialogButton.None || closeHover;
                 Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(hand ? Win32.IDC_HAND : Win32.IDC_ARROW)));
-                EnsureMouseLeaveTracking();
+                EnsureMouseLeaveTracking(hWnd);
                 return IntPtr.Zero;
             }
-            case Win32.WM_MOUSELEAVE:
-                _trackingLeave = false;
-                // 光向回退固定值：即使此前未命中任何控件，也需重绘清除最后一帧倾斜光。
-                if (_scene.PointerX != -1 || _scene.PointerY != -1)
-                {
-                    _scene.PointerX = -1;
-                    _scene.PointerY = -1;
-                    Invalidate();
-                }
-                if (_closeHover)
-                {
-                    _closeHover = false;
-                    _scene.CloseHover = false;
-                    Invalidate();
-                }
-                if (_mode == DialogMode.WidgetManager)
-                {
-                    if (_managerHover != -1 || _managerInstanceHover != -1
-                        || _managerHoverControl != WidgetManagerScene.ControlNone)
-                    {
-                        _managerHover = -1;
-                        _managerInstanceHover = -1;
-                        _managerHoverControl = WidgetManagerScene.ControlNone;
-                        _managerHoverControlIndex = -1;
-                        Invalidate();
-                    }
-                    return IntPtr.Zero;
-                }
-                if (_scene.HoverButton != DialogButton.None)
-                {
-                    _scene.HoverButton = DialogButton.None;
-                    Invalidate();
-                }
-                return IntPtr.Zero;
             case Win32.WM_LBUTTONDOWN:
             {
                 var (x, y) = ClientXY(lParam);
@@ -753,20 +739,6 @@ internal sealed class DialogWindow : IDisposable
         }
     }
 
-    private void EnsureMouseLeaveTracking()
-    {
-        if (_trackingLeave) return;
-        var tme = new Win32.TRACKMOUSEEVENT
-        {
-            cbSize = (uint)Marshal.SizeOf<Win32.TRACKMOUSEEVENT>(),
-            dwFlags = Win32.TME_LEAVE,
-            hwndTrack = _hwnd,
-            dwHoverTime = 0,
-        };
-        Win32.TrackMouseEvent(ref tme);
-        _trackingLeave = true;
-    }
-
     // ---- 组件管理界面 ----
 
     private void ReloadManager(int selectIndex)
@@ -878,41 +850,27 @@ internal sealed class DialogWindow : IDisposable
     }
 
     /// <summary>命中组件列表/实例列表的行与控件：返回组件行、实例行、控件类型与控件所属行。</summary>
+    /// <summary>
+    /// 命中统一走 DisplayList 的 Id 查表：矩形由 BuildManagerEntries 从 WidgetManagerLayoutCalc 生成，
+    /// 本处不再重复任何 Contains/RowRect 几何判断，绘制与命中共享同一份条目表。
+    /// </summary>
     private (int component, int instance, int control, int controlIndex) HitManagerControl(int x, int y)
     {
-        var l = _managerScene.Layout;
-        if (_managerInstances.Count > 0 && l.InstanceBox.Contains(x, y))
-        {
-            int max = Math.Max(1, l.VisibleInstanceRows);
-            for (int r = 0; r < max; r++)
-            {
-                int idx = _managerInstanceScroll + r;
-                if (idx >= _managerInstances.Count) break;
-                var rect = WidgetManagerLayoutCalc.RowRect(l.InstanceBox, l, r, _scale);
-                if (!rect.Contains(x, y)) continue;
-                if (WidgetManagerLayoutCalc.ActionRect(rect, _scale).Contains(x, y))
-                    return (-1, idx, WidgetManagerScene.ControlInstanceAction, idx);
-                return (-1, idx, WidgetManagerScene.ControlNone, -1);
-            }
+        SyncManagerScene(); // 保证滚动/选中/悬停等场景状态与条目表同步
+        _renderer.BuildManagerEntries(_managerScene, _scale);
+        int id = _renderer.Display.Hit(x, y);
+        if (id < 0 || !_renderer.Display.TryGet(id, out var e))
             return (-1, -1, WidgetManagerScene.ControlNone, -1);
-        }
-        if (_managerItems.Count > 0 && l.ComponentBox.Contains(x, y))
-        {
-            int max = Math.Max(1, l.VisibleComponentRows);
-            for (int r = 0; r < max; r++)
-            {
-                int idx = _managerScroll + r;
-                if (idx >= _managerItems.Count) break;
-                var rect = WidgetManagerLayoutCalc.RowRect(l.ComponentBox, l, r, _scale);
-                if (!rect.Contains(x, y)) continue;
-                if (WidgetManagerLayoutCalc.SwitchRect(rect, _scale).Contains(x, y))
-                    return (idx, -1, WidgetManagerScene.ControlSwitch, idx);
-                if (WidgetManagerLayoutCalc.AddRect(rect, _scale).Contains(x, y))
-                    return (idx, -1, WidgetManagerScene.ControlAdd, idx);
-                return (idx, -1, WidgetManagerScene.ControlNone, -1);
-            }
-        }
-        return (-1, -1, WidgetManagerScene.ControlNone, -1);
+        int idx = e.Index;
+        if (id >= DisplayIds.ManagerActionBase)
+            return (-1, idx, WidgetManagerScene.ControlInstanceAction, idx);
+        if (id >= DisplayIds.ManagerInstanceBase)
+            return (-1, idx, WidgetManagerScene.ControlNone, -1);
+        if (id >= DisplayIds.ManagerAddBase)
+            return (idx, -1, WidgetManagerScene.ControlAdd, idx);
+        if (id >= DisplayIds.ManagerSwitchBase)
+            return (idx, -1, WidgetManagerScene.ControlSwitch, idx);
+        return (idx, -1, WidgetManagerScene.ControlNone, -1);
     }
 
     private void SyncManagerHover(int x, int y)
@@ -1047,7 +1005,10 @@ internal sealed class DialogWindow : IDisposable
     {
         uint newDpi = (uint)(wParam.ToInt64() & 0xFFFF);
         if (newDpi > 0) _dpi = newDpi;
-        _scale = _dpi / 96f;
+        // 快照失效后由 Catalog 统一重取；窗口自身不拼装度量。
+        Catalog.Shared.Invalidate();
+        _metrics = Catalog.Shared.Metrics;
+        _scale = ExtWindowLayout.ChromeScale(_metrics, _dpi / 96.0);
         try
         {
             var suggested = Marshal.PtrToStructure<Win32.RECT>(lParam);
@@ -1295,10 +1256,22 @@ internal sealed class DialogWindow : IDisposable
         return ((short)(v & 0xFFFF), (short)((v >> 16) & 0xFFFF));
     }
 
+    /// <summary>主题偏好变化后同步已打开对话框的场景配色（UI 线程事件驱动）。</summary>
+    private void OnThemeChanged(ThemeService.ThemeState state)
+    {
+        if (_disposed) return;
+        _scene.IsLight = state.IsLight;
+        _scene.AccentR = state.AccentR;
+        _scene.AccentG = state.AccentG;
+        _scene.AccentB = state.AccentB;
+        Invalidate();
+    }
+
     private void Cleanup()
     {
         if (_disposed) return;
         _disposed = true;
+        ThemeService.Shared.Changed -= OnThemeChanged;
         Instances.Remove(_hwnd);
         if (ReferenceEquals(Current, this)) Current = null;
         try { _renderer.Dispose(); } catch { }

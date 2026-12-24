@@ -124,8 +124,10 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
                 IntervalMs = m.IntervalMs,
             }.Normalize();
 
+            // 内存上限来自 manifest 可选声明（memoryLimitMb），未声明沿用 16 MB 默认；budgetMs 仍为宿主固定值。
+            int memoryLimitMb = m.MemoryLimitMb > 0 ? Math.Clamp(m.MemoryLimitMb, 4, 256) : 16;
             var cmp = new ScriptWidgetComponent(descriptor, script, m.Version,
-                hostContext.Theme, hostContext.DpiScale, 16 * 1024 * 1024, 30, instance, log);
+                hostContext.Theme, hostContext.DpiScale, memoryLimitMb * 1024 * 1024, 30, instance, log);
             log?.Invoke($"script widget created: {descriptor.Id} instance={cmp.InstanceId} caps={allowed}");
             if ((allowed & (WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps)) != 0)
             {
@@ -455,27 +457,6 @@ internal sealed class ScriptWidgetComponent : IWidgetComponent
             // 枚举失败视为未命中
         }
         return null;
-    }
-
-    private static void AppendJsonString(StringBuilder sb, string value)
-    {
-        sb.Append('"');
-        foreach (char c in value)
-        {
-            switch (c)
-            {
-                case '"': sb.Append("\\\""); break;
-                case '\\': sb.Append("\\\\"); break;
-                case '\n': sb.Append("\\n"); break;
-                case '\r': sb.Append("\\r"); break;
-                case '\t': sb.Append("\\t"); break;
-                default:
-                    if (c < 0x20) sb.Append("\\u").Append(((int)c).ToString("x4"));
-                    else sb.Append(c);
-                    break;
-            }
-        }
-        sb.Append('"');
     }
 
     // ---------------- 帧 / 命令 ----------------

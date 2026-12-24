@@ -70,6 +70,24 @@ internal sealed class InstanceStore
         return raw != null && bool.TryParse(raw, out var v) ? v : fallback;
     }
 
+    /// <summary>读取以 JSON 字符串文本保存的值；非字符串或缺失时返回 fallback。</summary>
+    public string GetString(string key, string fallback = "")
+    {
+        var raw = GetRaw(key);
+        if (string.IsNullOrWhiteSpace(raw)) return fallback;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            return doc.RootElement.ValueKind == JsonValueKind.String
+                ? doc.RootElement.GetString() ?? fallback
+                : fallback;
+        }
+        catch
+        {
+            return fallback;
+        }
+    }
+
     public List<string> GetStringList(string key)
     {
         var raw = GetRaw(key);

@@ -1,4 +1,5 @@
 using System.Drawing;
+using DesktopPallet.Core;
 using DesktopPallet.Host.Rendering;
 
 namespace DesktopPallet.Host.Widgets;
@@ -34,8 +35,9 @@ internal sealed class WidgetManagerInstance
 }
 
 /// <summary>
-/// 组件管理界面的宿主上下文：组件列表、启用切换、新增实例（每次新增启动一个新实例）、
-/// 实例列表与快速关闭/启动、脚本宿主总体资源。界面本身不接触注册表与配置文件。
+/// 组件管理界面的宿主上下文（<see cref="HostActions"/> 的视图）：组件列表、启用切换、
+/// 新增实例（每次新增启动一个新实例）、实例列表与快速关闭/启动、脚本宿主总体资源。
+/// 操作实现只存在于 HostActions.AsManagerView()，界面本身不接触注册表与配置文件。
 /// </summary>
 internal sealed class WidgetManagerContext
 {
@@ -67,8 +69,8 @@ internal readonly record struct WidgetManagerLayout(
 internal static class WidgetManagerLayoutCalc
 {
     /// <summary>窗口尺寸由 8 区外延模型给出：7×2 格功能区 + 四边 2/5 格外延 = 874×412 @96dpi。</summary>
-    public static int LogicalWidth(float scale) => ExtWindowLayout.FrameWidth(7, scale);
-    public static int LogicalHeight(float scale) => ExtWindowLayout.FrameHeight(2, scale);
+    public static int LogicalWidth(DesktopMetrics metrics) => ExtWindowLayout.FrameWidth(metrics, 7);
+    public static int LogicalHeight(DesktopMetrics metrics) => ExtWindowLayout.FrameHeight(metrics, 2);
     public const float LogicalRowHeight = 72f; // 行 62 + 10 间隙
 
     // 行内控件区（左侧组件行右侧的开关 / 增加托盘按钮）与右侧实例行的状态标签 / 操作按钮
@@ -84,11 +86,11 @@ internal static class WidgetManagerLayoutCalc
     /// 8 区外延布局：功能区 = 整数格，左栏占列 0–2（336）、右栏占列 3–6（448），
     /// 栏间分隔线落在列 3 界 x=381；行高 72 可见 3 行。内容全部落在功能区内部。
     /// </summary>
-    public static WidgetManagerLayout Compute(int width, int height, float scale, float topOffset = 0f)
+    public static WidgetManagerLayout Compute(int width, int height, float chromeScale, DesktopMetrics metrics, float topOffset = 0f)
     {
-        float s = Math.Max(0.5f, scale);
-        var fn = ExtWindowLayout.FunctionRect(width, height, s);
-        float colW = ExtWindowLayout.CellW * s;
+        float s = Math.Max(0.5f, chromeScale);
+        var fn = ExtWindowLayout.FunctionRect(width, height, metrics);
+        float colW = Math.Max(1, metrics.CellWidth);
         float leftX = fn.X + 8f * s;
         float leftW = 3f * colW - 16f * s;
         float rightX = fn.X + 3f * colW + 8f * s;

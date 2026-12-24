@@ -25,12 +25,13 @@ public sealed class ScriptRuntime : IDisposable
     private readonly int _budgetMs;
     private bool _disposed;
 
-    // Host 单线程串行处理请求，中断回调用静态 deadline 即可（AOT 下避免 GCHandle 转型）。
-    private static long _currentDeadline = long.MaxValue;
+    // 每 runtime 独立的中断期限：非托管 8 字节指针作为 JS_SetInterruptHandler 的 opaque，
+    // 避免静态 deadline 在多实例间串扰（AOT 下不使用 GCHandle 转型）。
+    private IntPtr _deadlinePtr;
 
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(System.Runtime.CompilerServices.CallConvCdecl) })]
-    private static int OnInterrupt(IntPtr opaque)
-        => Environment.TickCount64 >= _currentDeadline ? 1 : 0;
+    private static unsafe int OnInterrupt(IntPtr opaque)
+        => opaque != IntPtr.Zero && Environment.TickCount64 >= *(long*)opaque ? 1 : 0;
 
     /// <summary>dp 桥接：每次注入上下文后重新包装 dp.store / dp.fs / dp.shell / dp.perf，并定义收集函数。</summary>
     private const string BridgeBootstrap = """
@@ -114,9 +115,11 @@ public sealed class ScriptRuntime : IDisposable
         if (_rt == IntPtr.Zero) throw new InvalidOperationException("QuickJS NewRuntime failed");
         QuickJs.SetMemoryLimit(_rt, (nuint)memoryLimitBytes);
         QuickJs.SetMaxStackSize(_rt, 256 * 1024);
+        _deadlinePtr = Marshal.AllocHGlobal(sizeof(long));
+        Marshal.WriteInt64(_deadlinePtr, long.MaxValue);
         unsafe
         {
-            QuickJs.SetInterruptHandler(_rt, (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, int>)&OnInterrupt, IntPtr.Zero);
+            QuickJs.SetInterruptHandler(_rt, (IntPtr)(delegate* unmanaged[Cdecl]<IntPtr, int>)&OnInterrupt, _deadlinePtr);
         }
 
         _ctx = QuickJs.NewContext(_rt);
@@ -156,15 +159,22 @@ public sealed class ScriptRuntime : IDisposable
         try
         {
             var wrapper = QuickJs.ParseJson(_ctx, json, len, file);
-            if (QuickJs.IsException(wrapper))
-                throw new InvalidOperationException("dp context invalid: " + QuickJs.ConsumeException(_ctx));
-            // contextJson 形如 {"dp":{...}}；取内层 dp 对象注入为 globalThis.dp。
-            // 中间值不 FreeValue：交给 runtime 销毁时统一回收（见 Dispose 说明）。
-            var dpValue = QuickJs.GetPropertyStr(_ctx, wrapper, QuickJs.Utf8Name("dp"));
-            if (QuickJs.IsException(dpValue))
-                throw new InvalidOperationException("dp context missing dp: " + QuickJs.ConsumeException(_ctx));
-            var global = QuickJs.GetGlobalObject(_ctx);
-            QuickJs.SetPropertyStr(_ctx, global, QuickJs.Utf8Name("dp"), dpValue);
+            try
+            {
+                if (QuickJs.IsException(wrapper))
+                    throw new InvalidOperationException("dp context invalid: " + QuickJs.ConsumeException(_ctx));
+                // contextJson 形如 {"dp":{...}}；取内层 dp 对象注入为 globalThis.dp。
+                // JS_SetPropertyStr 消费 val（所有权转移），故 dpValue 不再 FreeValue；
+                // wrapper 与 global 是本调用持有的引用，必须显式释放，否则 FreeContext 时
+                // gc_obj_list 非空断言会终止 --host 进程。
+                var dpValue = QuickJs.GetPropertyStr(_ctx, wrapper, QuickJs.Utf8Name("dp"));
+                if (QuickJs.IsException(dpValue))
+                    throw new InvalidOperationException("dp context missing dp: " + QuickJs.ConsumeException(_ctx));
+                var global = QuickJs.GetGlobalObject(_ctx);
+                try { QuickJs.SetPropertyStr(_ctx, global, QuickJs.Utf8Name("dp"), dpValue); }
+                finally { QuickJs.FreeValue(_ctx, global); }
+            }
+            finally { QuickJs.FreeValue(_ctx, wrapper); }
         }
         finally { QuickJs.Free(json); QuickJs.Free(file); }
 
@@ -246,7 +256,7 @@ public sealed class ScriptRuntime : IDisposable
 
     private string? CallExport(JsValue fn, string[] args)
     {
-        _currentDeadline = Environment.TickCount64 + _budgetMs;
+        Marshal.WriteInt64(_deadlinePtr, Environment.TickCount64 + _budgetMs);
         var argv = IntPtr.Zero;
         var argValues = new JsValue[args.Length];
         if (args.Length > 0)
@@ -267,13 +277,13 @@ public sealed class ScriptRuntime : IDisposable
         {
             foreach (var v in argValues) QuickJs.FreeValue(_ctx, v);
             if (argv != IntPtr.Zero) Marshal.FreeHGlobal(argv);
-            _currentDeadline = long.MaxValue;
+            if (_deadlinePtr != IntPtr.Zero) Marshal.WriteInt64(_deadlinePtr, long.MaxValue);
         }
     }
 
     private string? CallExportValues(JsValue fn, JsValue[] args)
     {
-        _currentDeadline = Environment.TickCount64 + _budgetMs;
+        Marshal.WriteInt64(_deadlinePtr, Environment.TickCount64 + _budgetMs);
         int size = Marshal.SizeOf<JsValue>();
         var argv = Marshal.AllocHGlobal(Math.Max(1, args.Length) * size);
         try
@@ -285,7 +295,7 @@ public sealed class ScriptRuntime : IDisposable
         finally
         {
             Marshal.FreeHGlobal(argv);
-            _currentDeadline = long.MaxValue;
+            if (_deadlinePtr != IntPtr.Zero) Marshal.WriteInt64(_deadlinePtr, long.MaxValue);
         }
     }
 
@@ -337,10 +347,28 @@ public sealed class ScriptRuntime : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _currentDeadline = long.MaxValue;
-        // 注意：QuickJS 的引用计数与 GC 断言对跨 P/Invoke 的手动管理极敏感。
-        // 采用"由进程退出统一回收"策略：宿主子进程生命周期短，unload 仅丢弃托管引用，
-        // 不显式 FreeContext/FreeRuntime，避免 gc_obj_list 非空断言导致进程崩溃。
-        // 内存上限仍由 JS_SetMemoryLimit 约束，不会无界增长。
+        if (_deadlinePtr != IntPtr.Zero) Marshal.WriteInt64(_deadlinePtr, long.MaxValue);
+        try
+        {
+            if (_ctx != IntPtr.Zero)
+            {
+                // 逆序释放持有的 JSValue 引用（_exports 及其三个导出函数），
+                // 再销毁 context / runtime，避免 unload 后工作集单调增长。
+                QuickJs.FreeValue(_ctx, _init);
+                QuickJs.FreeValue(_ctx, _onCommand);
+                QuickJs.FreeValue(_ctx, _onTick);
+                QuickJs.FreeValue(_ctx, _exports);
+                QuickJs.FreeContext(_ctx);
+            }
+        }
+        finally
+        {
+            try { if (_rt != IntPtr.Zero) QuickJs.FreeRuntime(_rt); } catch { }
+            if (_deadlinePtr != IntPtr.Zero)
+            {
+                Marshal.FreeHGlobal(_deadlinePtr);
+                _deadlinePtr = IntPtr.Zero;
+            }
+        }
     }
 }

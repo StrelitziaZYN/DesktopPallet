@@ -73,6 +73,8 @@ internal static class ScriptHostRunner
                         rt.Dispose();
                         Runtimes.Remove(msg.Id);
                     }
+                    // 卸载即丢弃该实例遗留的待发日志，避免串到下一个实例。
+                    PendingLogs.Clear();
                     break;
                 }
                 case "tick":

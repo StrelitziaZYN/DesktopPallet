@@ -5,31 +5,29 @@ namespace DesktopPallet.Host.Rendering;
 
 /// <summary>
 /// 外延窗口（组件管理 / 创建托盘 / 选择媒体源）与托盘共用的 8 区外延几何。
-/// 规则与托盘完全同源：Cell=112×147 标准格，四边各 2/5 格外延（45 / 59），
-/// 窗口 = 整数格功能区 + 2×Ext；区 6 标题胶囊与区 3 关闭按钮直接由 TrayChrome.Compute 给出。
+/// 规则与托盘完全同源：格 = DesktopMetrics.CellWidth × CellHeight（物理像素，已按 DPI 适配），
+/// 四边各 2/5 格外延 = WidgetGeometry.ExtX / ExtY；窗口 = 整数格功能区 + 2×Ext。
+/// 缩放只在 ChromeScale(metrics, dpiScale) 一处产生（用于 chrome 元素，不再作用于格与外延）。
 /// 本类只提供几何，不改变 WidgetGeometry / WidgetGrid / 桌面网格对齐的任何既有规则。
 /// </summary>
 internal static class ExtWindowLayout
 {
-    /// <summary>标准格逻辑宽（与 DesktopMetrics 本机度量一致）。</summary>
-    public const float CellW = 112f;
-    /// <summary>标准格逻辑高。</summary>
-    public const float CellH = 147f;
-    /// <summary>水平外延 = round(0.4 × 112)。</summary>
-    public const float ExtX = 45f;
-    /// <summary>垂直外延 = round(0.4 × 147)。</summary>
-    public const float ExtY = 59f;
+    /// <summary>chrome 元素缩放的唯一入口（与托盘 WidgetWindow._uiScale 同定义）。</summary>
+    public static float ChromeScale(DesktopMetrics metrics, double dpiScale)
+        => (float)Math.Max(0.5, metrics.ChromeScale(dpiScale));
 
     public static float S(float scale) => Math.Max(0.5f, scale);
 
-    public static int FrameWidth(int cols, float scale) => (int)Math.Round((cols * CellW + 2f * ExtX) * S(scale));
-    public static int FrameHeight(int rows, float scale) => (int)Math.Round((rows * CellH + 2f * ExtY) * S(scale));
+    public static int FrameWidth(DesktopMetrics metrics, int cols)
+        => Math.Max(1, cols) * Math.Max(1, metrics.CellWidth) + 2 * WidgetGeometry.ExtX(metrics);
+
+    public static int FrameHeight(DesktopMetrics metrics, int rows)
+        => Math.Max(1, rows) * Math.Max(1, metrics.CellHeight) + 2 * WidgetGeometry.ExtY(metrics);
 
     /// <summary>功能区矩形（整数个标准格），窗口内坐标从 (ExtX, ExtY) 起。</summary>
-    public static RectangleF FunctionRect(int width, int height, float scale)
+    public static RectangleF FunctionRect(int width, int height, DesktopMetrics metrics)
     {
-        float s = S(scale);
-        float ex = ExtX * s, ey = ExtY * s;
+        float ex = WidgetGeometry.ExtX(metrics), ey = WidgetGeometry.ExtY(metrics);
         return new RectangleF(ex, ey, Math.Max(1f, width - ex * 2f), Math.Max(1f, height - ey * 2f));
     }
 
@@ -37,11 +35,12 @@ internal static class ExtWindowLayout
     /// 与托盘同一套外延工具区布局：返回区 6 标题胶囊（Title）与区 3 关闭按钮（Close）。
     /// titleTextWidth 为标题文字的实测物理宽度；其余宿主槽位在对话框中不启用。
     /// </summary>
-    public static ChromeLayout Chrome(int width, int height, float scale, float titleTextWidth)
+    public static ChromeLayout Chrome(int width, int height, float chromeScale, DesktopMetrics metrics, float titleTextWidth)
     {
-        float s = S(scale);
-        return TrayChrome.Compute(width, height, s, ExtX * s, ExtY * s,
-            Math.Max(1f, FunctionRect(width, height, s).Height), titleTextWidth, 0);
+        float s = S(chromeScale);
+        return TrayChrome.Compute(width, height, s,
+            WidgetGeometry.ExtX(metrics), WidgetGeometry.ExtY(metrics),
+            Math.Max(1f, FunctionRect(width, height, metrics).Height), titleTextWidth, 0);
     }
 
     /// <summary>三窗口格数（功能区列×行）。</summary>

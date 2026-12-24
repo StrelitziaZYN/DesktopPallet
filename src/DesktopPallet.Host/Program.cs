@@ -6,6 +6,7 @@ using DesktopPallet.Host.Framework;
 using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Native;
 using DesktopPallet.Host.Probe;
+using DesktopPallet.Host.Services;
 using DesktopPallet.Host.Widgets;
 
 namespace DesktopPallet.Host;
@@ -152,43 +153,9 @@ internal static class Program
             {
                 if (!TryEnsureConfigReady(showDialog: false)) return 4;
                 // 诊断：列出同目录 widgets/ 下发现并加载的所有外部组件，验证"放入即加载"。
-                using var probeHost = ScriptHostClient.Initialize(
-                    Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DesktopPallet.exe"),
-                    msg => AppendHostLog(msg));
-                using var probeRegistry = CreateRegistry();
-                int count = probeRegistry.DiscoverAndLoad();
-                Console.WriteLine($"widgets root: {probeRegistry.WidgetsRoot}");
-                Console.WriteLine($"loaded: {count}");
-                foreach (var kv in probeRegistry.Components)
-                {
-                    var d = kv.Value.Descriptor;
-                    Console.WriteLine($"  - {d.Id} [{d.Kind}] caps={d.Capabilities} abi={d.AbiVersion} isolation={kv.Value.IsolationTier} canvas={kv.Value.SupportsCanvas}");
-                    // 顺带做一次取帧，验证组件数据面（含沙箱 IPC 往返）可用
-                    try
-                    {
-                        if (kv.Value.SupportsCanvas)
-                        {
-                            var canvas = kv.Value.RenderCanvas(320, 200, Win32.GetDpiForSystem() / 96.0, "dark", 1);
-                            Console.WriteLine($"    canvas: ok={canvas?.Reply.Ok} unchanged={canvas?.Reply.Unchanged} pixels={canvas?.Pixels?.Length ?? 0} hotspots={canvas?.Reply.Hotspots.Count} msg=\"{canvas?.Reply.Message}\"");
-                            // 内容键未变化时第二次请求应回复 unchanged=true 且不带像素（core 复用上一帧）
-                            var again = kv.Value.RenderCanvas(320, 200, Win32.GetDpiForSystem() / 96.0, "dark", 2);
-                            Console.WriteLine($"    canvas(2nd): ok={again?.Reply.Ok} unchanged={again?.Reply.Unchanged} pixels={again?.Pixels?.Length ?? 0} hotspots={again?.Reply.Hotspots.Count} msg=\"{again?.Reply.Message}\"");
-                        }
-                        else
-                        {
-                            var frame = kv.Value.GetFrame();
-                            Console.WriteLine($"    frame: title=\"{frame.Title}\" items={frame.Items.Count} seq={frame.Sequence}");
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        Console.WriteLine($"    frame: error {ex.Message}");
-                    }
-                }
-                foreach (var err in probeRegistry.LoadErrors)
-                {
-                    Console.WriteLine($"  ! {err}");
-                }
+                // 与运行期共用 HostActions.ListWidgets 唯一实现（CLI 不再另写一遍取帧逻辑）。
+                HostActions.ListWidgets(Console.WriteLine, CreateRegistry, AppendHostLog,
+                    Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DesktopPallet.exe"));
                 return 0;
             }
 
@@ -225,7 +192,7 @@ internal static class Program
             if (args.Length >= 1 && args[0] == "--probe-grid")
             {
                 // 网格核查：工作区（显示区）网格尺寸/对齐 vs 桌面图标网格规范
-                var (gm, _, gdpi) = ResolveDesktop();
+                var (gm, _, gdpi) = DesktopMetricsService.ResolveDesktop();
                 int gex = WidgetGeometry.ExtX(gm), gey = WidgetGeometry.ExtY(gm);
                 Console.WriteLine($"dpi={gdpi} source={gm.Source} snapToGrid={gm.SnapToGrid}");
                 Console.WriteLine($"desktop-grid: icon={gm.IconSize} spacing={gm.SpacingX}x{gm.SpacingY} cell={gm.CellWidth}x{gm.CellHeight} origin=({gm.GridOriginX},{gm.GridOriginY})");
@@ -269,18 +236,6 @@ internal static class Program
             }
         }
         return result;
-    }
-
-    private static (DesktopMetrics metrics, DesktopProbe.DesktopLayerSnapshot snap, uint dpi) ResolveDesktop()
-    {
-        var snap = DesktopProbe.Capture(prepareWorkerW: true);
-        uint dpi = Win32.GetDpiForSystem();
-        DesktopProbe.TryGetListViewOrigin(snap, out var ox, out var oy);
-        var live = ShellBridge.QueryDesktopViewMetrics(snap.DefViewHwnd);
-        var reg = MetricsResolver.ReadRegistryMetrics();
-        var spi = MetricsResolver.ReadSpi();
-        var metrics = MetricsResolver.Resolve(dpi, live, reg, spi, ox, oy);
-        return (metrics, snap, dpi);
     }
 
     private static string? DefaultFolder()
@@ -327,7 +282,7 @@ internal static class Program
 
         try
         {
-            var (metrics, snap, dpi) = ResolveDesktop();
+            var (metrics, snap, dpi) = DesktopMetricsService.ResolveDesktop();
             var widgetArgs = new WidgetArgs
             {
                 Id = id,
@@ -512,7 +467,9 @@ internal static class Program
                                   | WidgetCapability.Media,
         };
 
-        return new WidgetRegistry(AppContext.BaseDirectory, hostContext, AppendHostLog);
+        var registry = new WidgetRegistry(AppContext.BaseDirectory, hostContext, AppendHostLog);
+        Catalog.Shared.SetRegistry(registry);
+        return registry;
     }
 
     /// <summary>打包组件目录为 .zip。</summary>

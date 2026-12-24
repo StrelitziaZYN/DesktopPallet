@@ -9,6 +9,7 @@ using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Native;
 using DesktopPallet.Host.Probe;
 using DesktopPallet.Host.Rendering;
+using DesktopPallet.Host.Services;
 
 namespace DesktopPallet.Host.Widgets;
 
@@ -42,7 +43,7 @@ internal sealed class WidgetArgs
 /// 显示区内：选中/双击打开、拖到桌面或其他托盘=真实移动文件；四边与四角可拖动按整格调整大小；
 /// 外延空白区可拖动移动托盘；支持从资源管理器拖入文件移入该文件夹。
 /// </summary>
-internal sealed class WidgetWindow : IDisposable
+internal sealed class WidgetWindow : ShellWindow, IDisposable
 {
     private const string ClassName = "DesktopPalletWidgetWindow";
     private const uint WM_APP_ICON = Win32.WM_APP + 1;
@@ -153,7 +154,6 @@ internal sealed class WidgetWindow : IDisposable
     private int _resizeStartRows;
     private string _dragSourcePath = "";
     private WidgetWindow? _dropTarget;
-    private bool _trackingLeave;
     private bool _hoverTimerOn;
     private ChromeLayout _chrome;
 
@@ -406,19 +406,14 @@ internal sealed class WidgetWindow : IDisposable
 
     private void ApplyTheme()
     {
-        bool systemLight = MetricsResolver.ReadAppsUseLightTheme();
-        _isLight = _themeMode switch
-        {
-            ThemeModes.Light => true,
-            ThemeModes.Dark => false,
-            _ => systemLight,
-        };
+        // 主题解析唯一来源：窗口按自身偏好向服务取快照，不直读注册表深浅色/强调色。
+        var state = ThemeService.Shared.Resolve(_themeMode);
+        _isLight = state.IsLight;
         _iconsOnly = MetricsResolver.ReadIconsOnly();
-        uint accent = MetricsResolver.ReadAccentColor();
         _scene.IsLight = _isLight;
-        _scene.AccentR = (byte)(accent & 0xFF);
-        _scene.AccentG = (byte)((accent >> 8) & 0xFF);
-        _scene.AccentB = (byte)((accent >> 16) & 0xFF);
+        _scene.AccentR = state.AccentR;
+        _scene.AccentG = state.AccentG;
+        _scene.AccentB = state.AccentB;
         _diag.Theme = _isLight ? "light" : "dark";
         Log($"theme:{(_isLight ? "light" : "dark")};mode={_themeMode};accent=#{_scene.AccentR:X2}{_scene.AccentG:X2}{_scene.AccentB:X2};iconsOnly={_iconsOnly}");
     }
@@ -1420,6 +1415,10 @@ internal sealed class WidgetWindow : IDisposable
 
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
+        // 壳消息（MOUSELEAVE；托盘不接管 NC）由 ShellWindow 统一处理。
+        var shellResult = HandleShellMessage(hWnd, msg, wParam, lParam, out bool shellHandled);
+        if (shellHandled) return shellResult;
+
         switch (msg)
         {
             case Win32.WM_PAINT:
@@ -1504,16 +1503,6 @@ internal sealed class WidgetWindow : IDisposable
             }
             case Win32.WM_MOUSEMOVE:
                 OnMouseMove(lParam);
-                return IntPtr.Zero;
-            case Win32.WM_MOUSELEAVE:
-                _trackingLeave = false;
-                bool hadPointer = _scene.PointerX >= 0 || _scene.PointerY >= 0;
-                _scene.PointerX = -1;
-                _scene.PointerY = -1;
-                _scene.HoverIndex = -1;
-                _scene.HoverButton = TrayButton.None;
-                // 光晕随光标消失：即使此前未命中任何项，也需重绘清除最后一帧光晕
-                if (hadPointer) RenderNow("hover-leave");
                 return IntPtr.Zero;
             case Win32.WM_LBUTTONDOWN:
                 OnLButtonDown(lParam);
@@ -1643,13 +1632,22 @@ internal sealed class WidgetWindow : IDisposable
         return CursorArrow;
     }
 
+    // ---- ShellWindow 外延壳契约 ----
+    // 托盘保留 WS_THICKFRAME 系统边框命中（四边/四角按整格缩放），不接管 NC 消息。
+    protected override bool UsesShellChrome => false;
+    protected override System.Drawing.RectangleF ContentRect =>
+        ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
+    protected override System.Drawing.RectangleF CloseButtonRect => _chrome.Close;
+    protected override float CaptionHeight => WidgetGeometry.ExtY(_metrics);
+    protected override ChromeLayout CurrentChrome => _chrome;
+
     /// <summary>
-    /// 外框按钮命中；左上角槽位仅在 widget 声明显示且带命令时参与命中；
+    /// 外框按钮命中过滤；左上角槽位仅在 widget 声明显示且带命令时参与命中；
     /// 外部组件标题仅在其声明了非空 TitleCommandId 时参与命中（无效果位置不做交互、不显示悬停反馈）。
+    /// 命中查表本身由 ShellWindow.HitChromeButton → TrayChrome.HitButton 唯一承担。
     /// </summary>
-    private int HitChromeButton(int x, int y)
+    protected override int FilterChromeButton(int btn)
     {
-        int btn = TrayChrome.HitButton(_chrome, x, y);
         if (btn == TrayButton.TopLeft && (!_scene.TopLeftVisible || string.IsNullOrWhiteSpace(_scene.TopLeftCmd)))
             return TrayButton.None;
         if ((btn == TrayButton.Top || btn == TrayButton.BottomRight || btn == TrayButton.Left)
@@ -1664,6 +1662,18 @@ internal sealed class WidgetWindow : IDisposable
         if (btn == TrayButton.Title && _external != null && string.IsNullOrWhiteSpace(_externalFrame?.TitleCommandId))
             return TrayButton.None;
         return btn;
+    }
+
+    /// <summary>指针离开：回退光晕、清除悬停项与外框按钮悬停态。</summary>
+    protected override void OnPointerLeave()
+    {
+        bool hadPointer = _scene.PointerX >= 0 || _scene.PointerY >= 0;
+        _scene.PointerX = -1;
+        _scene.PointerY = -1;
+        _scene.HoverIndex = -1;
+        _scene.HoverButton = TrayButton.None;
+        // 光晕随光标消失：即使此前未命中任何项，也需重绘清除最后一帧光晕
+        if (hadPointer) RenderNow("hover-leave");
     }
 
     private bool HitScrollbar(int x, int y)
@@ -2012,18 +2022,7 @@ internal sealed class WidgetWindow : IDisposable
             RenderNow("hover");
         }
 
-        if (!_trackingLeave)
-        {
-            var tme = new Win32.TRACKMOUSEEVENT
-            {
-                cbSize = (uint)Marshal.SizeOf<Win32.TRACKMOUSEEVENT>(),
-                dwFlags = Win32.TME_LEAVE,
-                hwndTrack = _hwnd,
-                dwHoverTime = 0,
-            };
-            Win32.TrackMouseEvent(ref tme);
-            _trackingLeave = true;
-        }
+        EnsureMouseLeaveTracking(_hwnd);
         Win32.SetCursor(CursorForClient(x, y));
     }
 
@@ -2492,12 +2491,9 @@ internal sealed class WidgetWindow : IDisposable
 
     private DesktopMetrics QueryMetrics(out string source)
     {
-        var snap = DesktopProbe.Capture(prepareWorkerW: false);
-        DesktopProbe.TryGetListViewOrigin(snap, out var ox, out var oy);
-        var live = ShellBridge.QueryDesktopViewMetrics(snap.DefViewHwnd);
-        var reg = MetricsResolver.ReadRegistryMetrics();
-        var spi = MetricsResolver.ReadSpi();
-        var metrics = MetricsResolver.Resolve(_dpi, live, reg, spi, ox, oy);
+        // DPI / 显示器变化后由 Catalog 使快照失效并统一重取；度量解析唯一实现在服务层。
+        Catalog.Shared.Invalidate();
+        var metrics = Catalog.Shared.Metrics;
         source = metrics.Source;
         return metrics;
     }
