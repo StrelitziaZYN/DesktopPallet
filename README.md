@@ -6,7 +6,7 @@
 
 <p align="center">把桌面文件夹平铺成对齐桌面网格的半透明托盘 —— 不用打开文件管理器，就能像在桌面上一样快速访问指定文件夹。</p>
 
-<p align="center"><b>当前版本：V0.3.0</b></p>
+<p align="center"><b>当前版本：V0.3.1</b></p>
 
 ---
 
@@ -126,9 +126,16 @@ docs/                        架构、框架、官方插件规范（plugin-spec-
 | `z` | patch | UI 小改动、修复问题 |
 
 - 标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前 main 为 `V0.3.0`；本次为架构与能力更新（声明式 UI、官方插件规范 v1、媒体能力与插件、8 区开放区、新建托盘向导、Liquid Glass 与 Win+D 常驻），由 `V0.2.1` 递增 y。
+- 当前 main 为 `V0.3.1`；由 `V0.3.0` 递增 z（规范 v2.1 落地、声明式对话框与缩放吸附动画修复）。
 
 ## 更新日志
+
+### V0.3.1（2026-12-24）
+
+- **官方插件规范 v2.1（只增不改）**：单元格 / 元素双层模型与 `dialogs[]` 声明式对话框（text / list / button / input / toggle / progress / image），`showDialogSpec` 与 `dialogs[]` 接入；`--lint` 与 JSON Schema 同步。
+- **声明式对话框统一渲染**：`DialogWindow` 由 `DialogSpec` 驱动，媒体源选择改用声明式 `MediaSourcePicker`，删除旧 `MediaSourceDialog`；对话框与托盘复用同一 D2D / DComp 渲染路径。
+- **托盘缩放重写**：单边整格吸附、其余三边严格固定；吸附动画只让被拖边单调逼近整格目标（无过冲 / 无橡皮筋），按 VSync 原子提交（`Present(1)` → `SetWindowPos(SWP_NOCOPYBITS)` → `DwmFlush`），消除慢拖与快拖时的边缘 / 关闭按钮错位闪烁；清理 `TrayLayoutGuard.ResolveResize` 死代码与调试期诊断日志。
+- **条目渲染增强**：跑马灯长文本循环滚动、黑胶封面纯封面居中、无图标元素布局与位图就绪签名。
 
 ### V0.3.0（2026-12-22）
 
