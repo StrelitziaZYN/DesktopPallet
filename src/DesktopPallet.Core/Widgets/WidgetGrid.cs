@@ -18,6 +18,26 @@ public readonly record struct WidgetGridPlacement(int Index, int Col, int Row, i
     public int EndRow => Row + SpanRows;
 }
 
+/// <summary>
+/// Cells 层（规范 v2.1）：单个标准格的显式占用记录，含所属元素索引与所属元素的合并矩形。
+/// 格是物理/动画单位（透镜、落点、滚动均以格为准），元素只是叠在格上的视觉/交互单位。
+/// </summary>
+public readonly record struct WidgetGridCell(
+    int Index, int Col, int Row, int OriginCol, int OriginRow, int SpanCols, int SpanRows);
+
+/// <summary>
+/// Elements 层（规范 v2.1）：相对「所占格合并矩形」左上角的逻辑像素 x/y/w/h；
+/// 随 <c>scale</c> 缩放，不锚定窗口。W/H ≤ 0 表示占满合并矩形剩余宽/高（1 格 1 元素退化情形）。
+/// </summary>
+public readonly record struct WidgetGridElement(float X, float Y, float W, float H)
+{
+    /// <summary>默认单元素：占满整个合并矩形，与 v2.0 的逐项绘制完全等价。</summary>
+    public static WidgetGridElement Full => new(0f, 0f, 0f, 0f);
+}
+
+/// <summary>元素落位结果（物理像素矩形，相对窗口原点；已含滚动偏移）。</summary>
+public readonly record struct WidgetElementPlacement(float X, float Y, float W, float H);
+
 /// <summary>内容框在单元格内的适配结果（物理像素）；保证图标 + 文本 + 追加行不超出所占单元格区域。</summary>
 public readonly record struct WidgetCellContentFit(
     float IconSize,
@@ -42,16 +62,22 @@ public sealed class WidgetGridLayout
 {
     public int Columns { get; }
     public int TotalRows { get; }
+    /// <summary>元素层落位：每个元素一个 placement（合并矩形）。</summary>
     public IReadOnlyList<WidgetGridPlacement> Placements { get; }
+    /// <summary>格层落位：每个被占用的 1×1 标准格一条记录（含所属元素与合并矩形）。</summary>
+    public IReadOnlyList<WidgetGridCell> Cells { get; }
 
-    private WidgetGridLayout(int columns, int totalRows, List<WidgetGridPlacement> placements)
+    private WidgetGridLayout(int columns, int totalRows, List<WidgetGridPlacement> placements,
+        List<WidgetGridCell> cells)
     {
         Columns = columns;
         TotalRows = totalRows;
         Placements = placements;
+        Cells = cells;
     }
 
-    public static WidgetGridLayout Empty { get; } = new(1, 0, new List<WidgetGridPlacement>());
+    public static WidgetGridLayout Empty { get; } =
+        new(1, 0, new List<WidgetGridPlacement>(), new List<WidgetGridCell>());
 
     /// <summary>
     /// 按顺序为每个元素在 columns 列的标准网格中寻找首个可容纳 spanCols×spanRows 的空位（行优先）。
@@ -62,6 +88,7 @@ public sealed class WidgetGridLayout
         int cols = Math.Max(1, columns);
         int n = spans?.Count ?? 0;
         var placements = new List<WidgetGridPlacement>(n);
+        var cells = new List<WidgetGridCell>(n);
         var occupied = new HashSet<long>();
         int totalRows = 0;
 
@@ -96,10 +123,13 @@ public sealed class WidgetGridLayout
             placements.Add(new WidgetGridPlacement(i, col, row, sc, sr));
             for (int dr = 0; dr < sr; dr++)
                 for (int dc = 0; dc < sc; dc++)
+                {
                     occupied.Add(Key(row + dr, col + dc));
+                    cells.Add(new WidgetGridCell(i, col + dc, row + dr, col, row, sc, sr));
+                }
             if (row + sr > totalRows) totalRows = row + sr;
         }
-        return new WidgetGridLayout(cols, totalRows, placements);
+        return new WidgetGridLayout(cols, totalRows, placements, cells);
     }
 
     /// <summary>取某元素在场景中的单元格矩形（相对窗口原点，物理像素；已含滚动偏移）。</summary>
@@ -108,6 +138,24 @@ public sealed class WidgetGridLayout
     {
         return (extX + p.Col * cellW, extY + p.Row * cellH - scrollOffset,
             p.SpanCols * cellW, p.SpanRows * cellH);
+    }
+
+    /// <summary>
+    /// 元素层落位（规范 v2.1）：把相对合并矩形的逻辑像素 x/y/w/h 换算为物理像素矩形，
+    /// 并夹在合并矩形内。W/H ≤ 0 表示占满剩余宽/高；逻辑像素随 scale 缩放。
+    /// 单元格矩形唯一由 <see cref="RectOf"/> 换算，元素不直接锚定窗口坐标。
+    /// </summary>
+    public static WidgetElementPlacement ElementPlacement(
+        WidgetGridPlacement p, WidgetGridElement e,
+        float cellW, float cellH, float extX, float extY, float scrollOffset, float scale)
+    {
+        var (x0, y0, w0, h0) = RectOf(p, cellW, cellH, extX, extY, scrollOffset);
+        float s = scale > 0f ? scale : 1f;
+        float ex = Math.Clamp(x0 + e.X * s, x0, x0 + w0);
+        float ey = Math.Clamp(y0 + e.Y * s, y0, y0 + h0);
+        float ew = e.W <= 0f ? Math.Max(0f, x0 + w0 - ex) : Math.Min(e.W * s, Math.Max(0f, x0 + w0 - ex));
+        float eh = e.H <= 0f ? Math.Max(0f, y0 + h0 - ey) : Math.Min(e.H * s, Math.Max(0f, y0 + h0 - ey));
+        return new WidgetElementPlacement(ex, ey, ew, eh);
     }
 
     /// <summary>候选九宫格锚点（cellAnchor）：元素内容框在其所占单元格区域内的位置。</summary>

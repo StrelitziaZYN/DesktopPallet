@@ -35,6 +35,12 @@ internal sealed class WidgetSceneItem
     public bool Vinyl { get; init; }
     /// <summary>播放中缓慢旋转（Vinyl 为真时生效）。</summary>
     public bool Spin { get; init; }
+    /// <summary>
+    /// Elements 层（规范 v2.1）：相对所占格合并矩形的逻辑像素元素列表。
+    /// null / 空表示退化为「1 格 1 元素」（占满合并矩形），与 v2.0 逐项绘制完全等价。
+    /// 宿主内部场景结构，不进 WidgetFrame ABI。
+    /// </summary>
+    public List<WidgetGridElement>? Elements { get; init; }
 }
 
 /// <summary>插件开放区槽位（8 区模型 2/5/8）：由 widget 通过 frame.Slots 声明，宿主绘制并回传命令。</summary>

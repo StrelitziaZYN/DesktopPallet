@@ -604,6 +604,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                     CoverPath = fi.CoverPath ?? "",
                     Vinyl = fi.Vinyl,
                     Spin = fi.Spin,
+                    // 规范 v2.1：ui.primitives 现有 spanCols/spanRows/cellAnchor 映射为 1 格 1 元素
+                    Elements = new List<WidgetGridElement> { WidgetGridElement.Full },
                 });
             }
             _scene.IsEmpty = items.Count == 0;

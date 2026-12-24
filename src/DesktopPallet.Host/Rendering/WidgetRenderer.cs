@@ -525,18 +525,18 @@ internal sealed class WidgetRenderer : IDisposable
                 if (outline >= 0 && outline < total && outline < grid.Placements.Count
                     && (!dragging || outline != s.DragFromIndex))
                 {
-                    var op = grid.Placements[outline];
-                    for (int dr = 0; dr < op.SpanRows; dr++)
+                    // 格级透镜：直接遍历 Cells 层（物理/动画单位）。跨格元素仍逐格取状态，透镜动画不丢。
+                    foreach (var cellInfo in grid.Cells)
                     {
-                        for (int dcl = 0; dcl < op.SpanCols; dcl++)
-                        {
-                            var (gx, gy, gw, gh) = WidgetGridLayout.RectOf(
-                                new WidgetGridPlacement(0, op.Col + dcl, op.Row + dr, 1, 1),
-                                cellW, cellH, extX, extY, s.ScrollOffset);
-                            var cell = new System.Drawing.RectangleF(gx, gy, gw, gh);
-                            var lens = _display.HoverState($"cell:{outline}:{dr}:{dcl}", cell, scale, dragging, lens: true);
-                            lenses.Add((lens.Rect, lens.Alpha * (dragging ? 1.25f : 1f)));
-                        }
+                        if (cellInfo.Index != outline) continue;
+                        int dr = cellInfo.Row - cellInfo.OriginRow;
+                        int dcl = cellInfo.Col - cellInfo.OriginCol;
+                        var (gx, gy, gw, gh) = WidgetGridLayout.RectOf(
+                            new WidgetGridPlacement(0, cellInfo.Col, cellInfo.Row, 1, 1),
+                            cellW, cellH, extX, extY, s.ScrollOffset);
+                        var cell = new System.Drawing.RectangleF(gx, gy, gw, gh);
+                        var lens = _display.HoverState($"cell:{outline}:{dr}:{dcl}", cell, scale, dragging, lens: true);
+                        lenses.Add((lens.Rect, lens.Alpha * (dragging ? 1.25f : 1f)));
                     }
                 }
 
@@ -545,15 +545,9 @@ internal sealed class WidgetRenderer : IDisposable
                 foreach (var (rect, strength) in lenses)
                     GlassLight.DrawSheen(dc, rect, cellRadius, s.IsLight, strength);
 
-                for (int i = 0; i < grid.Placements.Count && i < total; i++)
+                // 规范 v2.1：元素层绘制的唯一实现。1 格 1 元素时传入的矩形 == 合并矩形，视觉零回归。
+                void DrawElement(WidgetSceneItem item, float itemX, float itemY, float itemW, float itemH)
                 {
-                    var placement = grid.Placements[i];
-                    var item = s.Items[placement.Index];
-                    var (itemX, itemY, itemW, itemH) = WidgetGridLayout.RectOf(
-                        placement, cellW, cellH, extX, extY, s.ScrollOffset);
-                    if (itemY + itemH <= extY + 0.5f || itemY >= extY + clipH - 0.5f) continue;
-                    if (itemX + itemW <= extX + 0.5f || itemX >= extX + clipW - 0.5f) continue;
-
                     bool hasSub = item.SubText.Length > 0;
                     bool hasValue = item.Value >= 0;
                     float innerW = Math.Max(1f, itemW);
@@ -652,6 +646,24 @@ internal sealed class WidgetRenderer : IDisposable
                         }
                     }
                     dc.PopAxisAlignedClip();
+                }
+
+                // 双层模型：外层按 placement 取合并矩形，内层按 elements[] 逐个落位绘制；
+                // 未声明 elements 时退化为 1 格 1 元素。
+                var single = new[] { WidgetGridElement.Full };
+                for (int i = 0; i < grid.Placements.Count && i < total; i++)
+                {
+                    var placement = grid.Placements[i];
+                    var item = s.Items[placement.Index];
+                    var elements = item.Elements is { Count: > 0 } es ? es : (IReadOnlyList<WidgetGridElement>)single;
+                    foreach (var el in elements)
+                    {
+                        var ep = WidgetGridLayout.ElementPlacement(
+                            placement, el, cellW, cellH, extX, extY, s.ScrollOffset, scale);
+                        if (ep.Y + ep.H <= extY + 0.5f || ep.Y >= extY + clipH - 0.5f) continue;
+                        if (ep.X + ep.W <= extX + 0.5f || ep.X >= extX + clipW - 0.5f) continue;
+                        DrawElement(item, ep.X, ep.Y, ep.W, ep.H);
+                    }
                 }
 
                 // 悬浮 / 拖动落点：内容之上绘制 clear glass lens 的三层描边 rimlight（保持原样不动），
