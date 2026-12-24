@@ -260,9 +260,9 @@ internal sealed class DialogRenderer : IDisposable
         _surface.BeginFrame();
         // 对话框面板使用完全不透明基底（DialogPanelAlpha）：与托盘同一路径/边框，但不透出桌面背景。
         // 面板内不叠白光层，白光只作用于悬浮框与有交互的按钮。
-        LiquidGlass.DrawPanel(rt, _surface.Noise, new RectangleF(0.5f * sc, 0.5f * sc,
-            Math.Max(1f, s.Width - 1f * sc), Math.Max(1f, s.Height - 1f * sc)), Fluent2.CornerPanel * sc, sc,
-            light, s.AccentR, s.AccentG, s.AccentB, LiquidGlass.DialogPanelAlpha);
+        RenderFrame.DrawDialogPanel(rt, _surface, new RectangleF(0.5f * sc, 0.5f * sc,
+            Math.Max(1f, s.Width - 1f * sc), Math.Max(1f, s.Height - 1f * sc)), sc,
+            light, s.AccentR, s.AccentG, s.AccentB);
         DrawExtChrome(rt, s, sc, light);
         using var textBrush = rt.CreateSolidColorBrush(text);
         using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
@@ -340,8 +340,7 @@ internal sealed class DialogRenderer : IDisposable
             rt.DrawText(s.PrimaryText, _btnFormat, R(layout.Primary), whiteBrush);
         }
 
-        _display.EndFrame();
-        _surface.EndFrame();
+        RenderFrame.End(_surface, _display);
     }
 
     /// <summary>自绘单行输入框：水平滚动保持光标可见，选区/光标/占位与主题同源。</summary>
@@ -529,9 +528,9 @@ internal sealed class DialogRenderer : IDisposable
 
         _surface.BeginFrame();
         // 对话框面板使用完全不透明基底（DialogPanelAlpha），覆盖完整窗口含四边外延带；灰色 1px 细边框。
-        LiquidGlass.DrawPanel(rt, _surface.Noise, new RectangleF(0.5f * sc, 0.5f * sc,
-            Math.Max(1f, owner.Width - 1f * sc), Math.Max(1f, owner.Height - 1f * sc)), Fluent2.CornerPanel * sc, sc,
-            light, owner.AccentR, owner.AccentG, owner.AccentB, LiquidGlass.DialogPanelAlpha);
+        RenderFrame.DrawPanel(rt, _surface, new RectangleF(0.5f * sc, 0.5f * sc,
+            Math.Max(1f, owner.Width - 1f * sc), Math.Max(1f, owner.Height - 1f * sc)), sc,
+            light, owner.AccentR, owner.AccentG, owner.AccentB);
         DrawExtChrome(rt, owner, sc, light);
         using var textBrush = rt.CreateSolidColorBrush(text);
         using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
@@ -732,8 +731,7 @@ internal sealed class DialogRenderer : IDisposable
                 rt.DrawText(m.Rejected, _hintFormat, R(layout.Rejected), secondaryBrush);
         }
 
-        _display.EndFrame();
-        _surface.EndFrame();
+        RenderFrame.End(_surface, _display);
     }
 
     private void DrawButtonBg(ID2D1RenderTarget rt, RectangleF rect, int id, DialogScene s, bool light, bool bordered, Color4 accent, float radius, float sc)
@@ -767,5 +765,179 @@ internal sealed class DialogRenderer : IDisposable
     {
         DisposeFormats();
         _surface.Dispose();
+    }
+
+    /// <summary>
+    /// 规范 v2.1：绘制 manifest.dialogs[] 编译出的声明式对话框（纯自绘，无原生子窗口）。
+    /// 复用本渲染器的文本格式与同一个 DisplayList，外延 chrome 由 DrawExtChrome 统一承担。
+    /// </summary>
+    public void DrawSpec(DialogSpec spec, DialogScene s, DialogControlData data,
+        RectangleF functionRect, float scale)
+    {
+        spec.Layout(s.Metrics.CellWidth, s.Metrics.CellHeight, functionRect.X, functionRect.Y, scale);
+        foreach (var e in spec.Elements)
+        {
+            var state = new DisplayEntryState(false, false, true);
+            _display.Add(e.DisplayId, DialogControlKind(e.Type), e.Rect,
+                $"dialog:{spec.Id}:{e.DisplayId}", state, commandId: e.Action.Length > 0 ? e.Action : null);
+            DialogControlPainter.DrawElement(_rt, e, state, data,
+                s.IsLight, s.AccentR, s.AccentG, s.AccentB, scale,
+                _labelFormat, _hintFormat, _glyphFormat);
+        }
+    }
+
+    private static DisplayEntryKind DialogControlKind(string type) => type switch
+    {
+        "button" => DisplayEntryKind.Button,
+        "input" => DisplayEntryKind.Input,
+        "toggle" => DisplayEntryKind.Toggle,
+        "list" => DisplayEntryKind.ListRow,
+        "image" => DisplayEntryKind.Image,
+        "progress" => DisplayEntryKind.Progress,
+        _ => DisplayEntryKind.Text,
+    };
+}
+
+/// <summary>声明式对话框元素的运行期数据（由 HostActions / 实例存储注入，spec 不碰文件系统）。</summary>
+internal sealed class DialogControlData
+{
+    public string Text { get; set; } = "";
+    public IReadOnlyList<string> ListItems { get; set; } = Array.Empty<string>();
+    public int SelectedIndex { get; set; } = -1;
+    public bool Checked { get; set; }
+    public double Value { get; set; } = -1;
+}
+
+/// <summary>
+/// 规范 v2.1 通用控件绘制的唯一实现：text / list / button / input / toggle / progress / image。
+/// 与托盘共用 Fluent2 配色、DisplayList 条目状态与外延 chrome；全部为 D2D 自绘。
+/// </summary>
+internal static class DialogControlPainter
+{
+    public static void DrawElement(ID2D1RenderTarget rt, DialogSpecElement e,
+        in DisplayEntryState state, DialogControlData data,
+        bool light, byte ar, byte ag, byte ab, float scale,
+        IDWriteTextFormat? text, IDWriteTextFormat? small, IDWriteTextFormat? glyph)
+    {
+        var rect = e.Rect;
+        if (rect.Width <= 0.5f || rect.Height <= 0.5f) return;
+        float s = Math.Max(0.5f, scale);
+        float radius = 8f * s;
+        var rr = new RoundedRectangle(rect, radius, radius);
+        using var textBrush = rt.CreateSolidColorBrush(Fluent2.TextPrimary(light));
+        using var subBrush = rt.CreateSolidColorBrush(Fluent2.TextSecondary(light));
+        using var trackBrush = rt.CreateSolidColorBrush(Fluent2.ControlTrack(light));
+        using var accentBrush = rt.CreateSolidColorBrush(Fluent2.C(ar, ag, ab));
+        using var surfaceBrush = rt.CreateSolidColorBrush(light ? Fluent2.C(255, 255, 255, 235) : Fluent2.C(0x2D, 0x2D, 0x2D, 235));
+
+        switch (e.Type)
+        {
+            case "text":
+            {
+                string t = e.Text.Length > 0 ? e.Text : data.Text;
+                if (t.Length > 0 && text != null)
+                    rt.DrawText(t, text, new Rect(rect.X + 6f * s, rect.Y, Math.Max(1f, rect.Width - 12f * s), rect.Height), textBrush);
+                break;
+            }
+            case "image":
+            {
+                rt.FillRoundedRectangle(rr, trackBrush);
+                if (glyph != null && e.Icon.Length > 0)
+                    rt.DrawText("◆", glyph, new Rect(rect.X, rect.Y, rect.Width, rect.Height), textBrush);
+                break;
+            }
+            case "input":
+            {
+                rt.FillRoundedRectangle(rr, surfaceBrush);
+                using var border = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 40) : Fluent2.C(255, 255, 255, 52));
+                rt.DrawRoundedRectangle(rr, border, 1f);
+                string t = data.Text.Length > 0 ? data.Text : e.Help;
+                if (t.Length > 0 && text != null)
+                {
+                    using var brush = rt.CreateSolidColorBrush(data.Text.Length > 0
+                        ? Fluent2.TextPrimary(light) : Fluent2.TextSecondary(light));
+                    rt.DrawText(t, text, new Rect(rect.X + 10f * s, rect.Y, Math.Max(1f, rect.Width - 20f * s), rect.Height), brush);
+                }
+                break;
+            }
+            case "button":
+            {
+                Color4 fill = e.Action.Equals("cancel", StringComparison.OrdinalIgnoreCase)
+                    ? (light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x2D, 0x2D, 0x2D))
+                    : Fluent2.C(ar, ag, ab);
+                using var fillBrush = rt.CreateSolidColorBrush(fill);
+                rt.FillRoundedRectangle(rr, fillBrush);
+                if (state.Pressed || state.Hovered)
+                    DisplayPainter.DrawButtonFeedback(rt, rect, radius, state, light, ar, ag, ab,
+                        s, 0.8f, rect.X + rect.Width / 2f, rect.Y + rect.Height / 2f,
+                        pressedFill: false, Fluent2.C(ar, ag, ab));
+                string t = e.Text.Length > 0 ? e.Text : data.Text;
+                if (t.Length > 0 && text != null)
+                {
+                    using var labelBrush = rt.CreateSolidColorBrush(
+                        e.Action.Equals("cancel", StringComparison.OrdinalIgnoreCase)
+                            ? Fluent2.TextPrimary(light) : Fluent2.C(255, 255, 255));
+                    rt.DrawText(t, text, new Rect(rect.X, rect.Y, rect.Width, rect.Height), labelBrush);
+                }
+                break;
+            }
+            case "toggle":
+            {
+                float tw = Math.Min(rect.Width, 40f * s), th = Math.Min(rect.Height, 20f * s);
+                float trackX = rect.X + (rect.Width - tw) / 2f, trackY = rect.Y + (rect.Height - th) / 2f;
+                var track = new RoundedRectangle(new System.Drawing.RectangleF(trackX, trackY, tw, th), th / 2f, th / 2f);
+                using var onBrush = rt.CreateSolidColorBrush(data.Checked ? Fluent2.C(ar, ag, ab) : Fluent2.ControlTrack(light));
+                rt.FillRoundedRectangle(track, onBrush);
+                float knob = th - 4f * s;
+                var knobRect = new RoundedRectangle(new System.Drawing.RectangleF(
+                    data.Checked ? trackX + tw - knob - 2f * s : trackX + 2f * s,
+                    trackY + 2f * s, knob, knob), knob / 2f, knob / 2f);
+                using var knobBrush = rt.CreateSolidColorBrush(Fluent2.C(255, 255, 255));
+                rt.FillRoundedRectangle(knobRect, knobBrush);
+                break;
+            }
+            case "progress":
+            {
+                float ph = Math.Min(rect.Height, 6f * s);
+                float barY = rect.Y + (rect.Height - ph) / 2f;
+                var bar = new RoundedRectangle(new System.Drawing.RectangleF(
+                    rect.X, barY, rect.Width, ph), ph / 2f, ph / 2f);
+                rt.FillRoundedRectangle(bar, trackBrush);
+                double v = data.Value >= 0 ? data.Value : 0;
+                float fw = Math.Max(0f, (float)Math.Clamp(v, 0, 1) * rect.Width);
+                if (fw > 0.5f)
+                {
+                    var fill = new RoundedRectangle(new System.Drawing.RectangleF(rect.X, barY, fw, ph), ph / 2f, ph / 2f);
+                    rt.FillRoundedRectangle(fill, accentBrush);
+                }
+                break;
+            }
+            case "list":
+            {
+                rt.FillRoundedRectangle(rr, surfaceBrush);
+                using var border = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 28) : Fluent2.C(255, 255, 255, 36));
+                rt.DrawRoundedRectangle(rr, border, 1f);
+                float rowH = 24f * s;
+                int count = Math.Min(data.ListItems.Count, (int)(rect.Height / Math.Max(1f, rowH)));
+                rt.PushAxisAlignedClip(new Vortice.RawRectF(rect.X + 1f, rect.Y + 1f, rect.Right - 1f, rect.Bottom - 1f),
+                    AntialiasMode.Aliased);
+                for (int i = 0; i < count; i++)
+                {
+                    float y = rect.Y + i * rowH;
+                    if (i == data.SelectedIndex)
+                    {
+                        using var sel = rt.CreateSolidColorBrush(Fluent2.C(ar, ag, ab, light ? (byte)48 : (byte)72));
+                        rt.FillRoundedRectangle(new RoundedRectangle(
+                            new System.Drawing.RectangleF(rect.X + 2f * s, y, Math.Max(1f, rect.Width - 4f * s), rowH),
+                            4f * s, 4f * s), sel);
+                    }
+                    if (text != null)
+                        rt.DrawText(data.ListItems[i], text,
+                            new Rect(rect.X + 10f * s, y, Math.Max(1f, rect.Width - 20f * s), rowH), textBrush);
+                }
+                rt.PopAxisAlignedClip();
+                break;
+            }
+        }
     }
 }

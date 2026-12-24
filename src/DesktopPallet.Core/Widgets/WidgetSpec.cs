@@ -126,6 +126,51 @@ public sealed class WidgetSettingField
     public string OptionsSource { get; set; } = "";
 }
 
+/// <summary>
+/// 声明式对话框（规范 v2.1）：与托盘 <c>ui.primitives</c> 共用「格 + 元素」双层语义。
+/// 格（col/row/span）只表达占用与合并，元素（type/bind/action + 格内逻辑像素 x/y/w/h）是视觉/交互单位。
+/// 宿主只提供功能区画布，不决策插件内容；组件管理（宿主编辑器）不声明化。
+/// </summary>
+public sealed class WidgetDialogSpec
+{
+    /// <summary>对话框 id（同一 manifest 内唯一），如 settings / mediaSource。</summary>
+    public string Id { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Status { get; set; } = "";
+    /// <summary>功能区格列数（逻辑格，非物理像素）。</summary>
+    public int Columns { get; set; } = 4;
+    /// <summary>功能区格行数。</summary>
+    public int Rows { get; set; } = 3;
+    public List<WidgetDialogElement> Elements { get; set; } = new();
+}
+
+/// <summary>对话框元素：相对所占格合并矩形的逻辑像素元素（随 scale 缩放，不锚定窗口）。</summary>
+public sealed class WidgetDialogElement
+{
+    /// <summary>text | list | button | input | toggle | progress | image。</summary>
+    public string Type { get; set; } = "text";
+    /// <summary>格坐标起点（0 基）。</summary>
+    public int Col { get; set; }
+    public int Row { get; set; }
+    /// <summary>占用格数（默认 1×1）。</summary>
+    public int SpanCols { get; set; } = 1;
+    public int SpanRows { get; set; } = 1;
+    /// <summary>设置字段键（复用 WidgetSettingField.key 语义，toggle/input/list）。</summary>
+    public string Key { get; set; } = "";
+    /// <summary>数据源绑定：media.sessions / selectedApp / folderPath / showHidden / perf.items。</summary>
+    public string Bind { get; set; } = "";
+    /// <summary>点击回传宿主的命令 id（button）。</summary>
+    public string Action { get; set; } = "";
+    public string Text { get; set; } = "";
+    public string Icon { get; set; } = "";
+    public string Help { get; set; } = "";
+    /// <summary>相对合并矩形左上角的逻辑像素偏移/尺寸；W/H ≤ 0 表示铺满剩余宽/高。</summary>
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float W { get; set; }
+    public float H { get; set; }
+}
+
 /// <summary>插件开放区（8 区模型中的 2 上边 / 5 右下 / 8 左边）声明。</summary>
 public sealed class WidgetZoneSpec
 {
@@ -162,6 +207,10 @@ public static class WidgetSpecLinter
     private static readonly string[] SettingTypes = { "toggle", "select", "multiSelect", "number", "text", "folder", "perfItems" };
     private static readonly string[] TitleCommands = { "openFolder" };
     private static readonly string[] ZoneKeys = { "top", "bottomRight", "left" };
+    private static readonly string[] DialogElementTypes =
+        { "text", "list", "button", "input", "toggle", "progress", "image" };
+    private static readonly string[] DialogBinds =
+        { "media.sessions", "selectedApp", "folderPath", "showHidden", "perf.items" };
 
     /// <summary>校验一个解析后的 manifest，返回错误列表（空 = 通过）。</summary>
     public static List<string> Validate(WidgetPackageManifest m)
@@ -196,6 +245,16 @@ public static class WidgetSpecLinter
 
         if (m.Settings != null) ValidateSettings(m, errors);
         if (m.Zones != null && m.Zones.Count > 0) ValidateZones(m, errors);
+        if (m.Dialogs != null && m.Dialogs.Count > 0) ValidateDialogs(m, errors);
+        if (!string.IsNullOrWhiteSpace(m.ShowDialogSpec))
+        {
+            bool found = false;
+            if (m.Dialogs != null)
+                foreach (var d in m.Dialogs)
+                    if (d != null && string.Equals(d.Id, m.ShowDialogSpec.Trim(), StringComparison.OrdinalIgnoreCase))
+                    { found = true; break; }
+            if (!found) errors.Add($"showDialogSpec: 未声明 id 为 '{m.ShowDialogSpec}' 的对话框");
+        }
         return errors;
     }
 
@@ -359,6 +418,61 @@ public static class WidgetSpecLinter
                     errors.Add($"{at}.optionsSource: 未知选项源 '{f.OptionsSource}'（v1 支持：media.apps）");
                 if (src == "media.apps" && (m.Capabilities & WidgetCapability.Media) == 0)
                     errors.Add($"{at}: media.apps 需要声明 Media 能力位");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 规范 v2.1：校验 dialogs[] 的格/元素双层声明。
+    /// 格坐标只表达占用与合并，元素必须落在功能格内（越出功能格报错）；控件类型与绑定源白名单校验。
+    /// </summary>
+    public static void ValidateDialogs(WidgetPackageManifest m, List<string> errors)
+    {
+        var dialogs = m.Dialogs!;
+        var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        for (int di = 0; di < dialogs.Count; di++)
+        {
+            var d = dialogs[di];
+            string at = $"dialogs[{di}]";
+            if (d == null) { errors.Add($"{at}: 不能为空"); continue; }
+            if (string.IsNullOrWhiteSpace(d.Id)) errors.Add($"{at}.id: 必填");
+            else if (!IdPattern.IsMatch(d.Id)) errors.Add($"{at}.id: '{d.Id}' 只允许字母/数字/点/下划线/连字符");
+            else if (!ids.Add(d.Id)) errors.Add($"{at}.id: 重复 id '{d.Id}'");
+            if (d.Columns < 1 || d.Columns > WidgetLimits.MaxColumns)
+                errors.Add($"{at}.columns: {d.Columns} 超出 [1, {WidgetLimits.MaxColumns}]");
+            if (d.Rows < 1 || d.Rows > WidgetLimits.MaxRows)
+                errors.Add($"{at}.rows: {d.Rows} 超出 [1, {WidgetLimits.MaxRows}]");
+            if (d.Elements == null || d.Elements.Count == 0)
+            { errors.Add($"{at}.elements: 至少声明一个元素"); continue; }
+
+            // 一格式可含多元素（或零元素），只校验不越出功能格，不做格占用互斥。
+            for (int ei = 0; ei < d.Elements.Count; ei++)
+            {
+                var e = d.Elements[ei];
+                string eat = $"{at}.elements[{ei}]";
+                if (e == null) { errors.Add($"{eat}: 不能为空"); continue; }
+                string type = (e.Type ?? "").Trim().ToLowerInvariant();
+                if (Array.IndexOf(DialogElementTypes, type) < 0)
+                    errors.Add($"{eat}.type: 未知控件 '{e.Type}'（允许：{string.Join("/", DialogElementTypes)}）");
+                if (e.Col < 0 || e.Row < 0) errors.Add($"{eat}: col/row 不能为负");
+                if (e.SpanCols < 1 || e.SpanCols > WidgetLimits.MaxColumns)
+                    errors.Add($"{eat}.spanCols: {e.SpanCols} 超出 [1, {WidgetLimits.MaxColumns}]");
+                if (e.SpanRows < 1 || e.SpanRows > WidgetLimits.MaxRows)
+                    errors.Add($"{eat}.spanRows: {e.SpanRows} 超出 [1, {WidgetLimits.MaxRows}]");
+                if (e.Col + e.SpanCols > d.Columns || e.Row + e.SpanRows > d.Rows)
+                    errors.Add($"{eat}: 越出功能格（col+spanCols<=columns、row+spanRows<=rows）");
+                string bind = (e.Bind ?? "").Trim();
+                if (bind.Length > 0 && Array.IndexOf(DialogBinds, bind) < 0)
+                    errors.Add($"{eat}.bind: 未知绑定源 '{e.Bind}'（允许：{string.Join("/", DialogBinds)}）");
+                if (type == "list" && bind.Length == 0)
+                    errors.Add($"{eat}.bind: list 控件必须声明数据源绑定");
+                if (type == "button" && string.IsNullOrWhiteSpace(e.Action))
+                    errors.Add($"{eat}.action: button 控件必须声明命令");
+                if ((type == "toggle" || type == "input") && bind.Length == 0
+                    && string.IsNullOrWhiteSpace(e.Key))
+                    errors.Add($"{eat}: {type} 控件需要 key 或 bind");
+                if (!string.IsNullOrWhiteSpace(e.Icon) && !WidgetLayoutSpec.IsAllowedIcon(e.Icon))
+                    errors.Add($"{eat}.icon: 未知图标别名 '{e.Icon}'");
             }
         }
     }

@@ -41,6 +41,10 @@ public sealed class WidgetPackageManifest
     public WidgetSettingsSchema? Settings { get; set; }
     /// <summary>插件开放区（8 区模型中的 2 上边 / 5 右下 / 8 左边）声明；键：top / bottomRight / left。</summary>
     public Dictionary<string, WidgetZoneSpec>? Zones { get; set; }
+    /// <summary>声明式对话框（规范 v2.1）：格 + 元素双层语义，与托盘 ui 共用模型。</summary>
+    public List<WidgetDialogSpec>? Dialogs { get; set; }
+    /// <summary>默认使用的对话框 id（规范 v2.1，可选）；非空时须指向 dialogs[] 中已声明的 id。</summary>
+    public string ShowDialogSpec { get; set; } = "";
 }
 
 /// <summary>组件包的 JSON 源生成上下文（AOT 友好，无反射）。</summary>

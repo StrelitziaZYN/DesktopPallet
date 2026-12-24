@@ -51,6 +51,8 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
 
     // 与托盘共用的单一绘制引擎（RenderDevicePool + ID2D1DeviceContext + DComp 合成交换链）
     private readonly GlassSurface _surface;
+    /// <summary>T1.14：与托盘/对话框共用的帧条目表（命中与悬停按 Id 查表）。</summary>
+    private readonly DisplayList _display = new();
     private ID2D1DeviceContext? _rt;
     private IDWriteTextFormat? _iconFormat;
     private IDWriteTextFormat? _hintFormat;
@@ -572,18 +574,37 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
         var layout = ComputeLayout();
         ClampRowTop(layout);
 
-        _surface.BeginFrame();
+        RenderFrame.Begin(_surface, _display);
 
         // 与托盘完全同源的 Liquid Glass 面板（覆盖完整窗口含四边外延带）：不透明基底（DialogPanelAlpha）
         // + 同心路径 1px 细边框，不叠加任何渐变 rim / 镜面高光，确保不透出桌面背景。
         var panel = new RectangleF(0.5f * s, 0.5f * s,
             Math.Max(1f, _width - 1f * s), Math.Max(1f, _height - 1f * s));
-        LiquidGlass.DrawPanel(rt, _surface.Noise, panel, Fluent2.CornerPanel * s, s, light, AccentR, AccentG, AccentB,
-            LiquidGlass.DialogPanelAlpha);
+        RenderFrame.DrawDialogPanel(rt, _surface, panel, s, light, AccentR, AccentG, AccentB);
 
         // 外延区 6 标题：无标题栏模型下仅用于取外延 chrome 几何（关闭按钮落区 3 右上）；
         // 标题文字绘制与否不影响布局，此处与旧版一致不画标题文字。
         var chrome = ExtWindowLayout.Chrome(_width, _height, s, _metrics, 0f);
+
+        // T1.14：自绘列表行与按钮登记进 DisplayList，与托盘/对话框共用帧条目表。
+        _display.Add(DisplayIds.MediaSourceBase, DisplayEntryKind.Button, chrome.Close,
+            "media:close", new DisplayEntryState(_closeHover, _closePressed, true), commandId: "cancel");
+        _display.Add(DisplayIds.MediaSourceBase + 1, DisplayEntryKind.Button, layout.Cancel,
+            "media:cancel", new DisplayEntryState(_hoverButton == BtnCancel, _pressedButton == BtnCancel, true), commandId: "cancel");
+        _display.Add(DisplayIds.MediaSourceBase + 2, DisplayEntryKind.Button, layout.Ok,
+            "media:ok", new DisplayEntryState(_hoverButton == BtnOk, _pressedButton == BtnOk, true), commandId: "ok");
+        int visibleForEntries = VisibleRows(layout);
+        for (int r = 0; r < visibleForEntries; r++)
+        {
+            int idx = _rowTop + r;
+            if (idx >= _sources.Count) break;
+            float rowY = layout.List.Y + ListPad + r * RowHeight;
+            float rowW = Math.Max(1f, layout.List.Width - 8f * s
+                - (_sources.Count > visibleForEntries ? 10f * s : 0f));
+            var rowRect = new RectangleF(layout.List.X + 4f * s, rowY + 1f, rowW, Math.Max(1f, RowHeight - 2f));
+            _display.Add(DisplayIds.MediaSourceBase + 100 + r, DisplayEntryKind.ListRow, rowRect,
+                $"media:row:{idx}", new DisplayEntryState(idx == _hoverRow, false, true), idx);
+        }
 
         // 区 3：右上关闭（32×scale），pressed 用 SubtlePressed 填充，hover 用 DrawGlassEdge。
         var closeRect = chrome.Close;
@@ -743,7 +764,7 @@ internal sealed class MediaSourceDialog : ShellWindow, IDisposable
             }
         }
 
-        _surface.EndFrame();
+        RenderFrame.End(_surface, _display);
     }
 
     private static Rect R(RectangleF r) => new(r.X, r.Y, r.Width, r.Height);

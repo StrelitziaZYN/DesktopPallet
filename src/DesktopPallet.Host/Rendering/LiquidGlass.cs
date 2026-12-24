@@ -19,7 +19,7 @@ namespace DesktopPallet.Host.Rendering;
 internal static class LiquidGlass
 {
     /// <summary>托盘玻璃基底不透明度：90%（230/255），透出桌面属材质设计。</summary>
-    private const byte PanelAlpha = 230;
+    public const byte PanelAlpha = 230;
 
     /// <summary>对话框玻璃基底不透明度：完全不透明（255），避免对话框透出桌面背景。</summary>
     public const byte DialogPanelAlpha = 255;

@@ -132,6 +132,28 @@ public sealed class WidgetGridLayout
         return new WidgetGridLayout(cols, totalRows, placements, cells);
     }
 
+    /// <summary>
+    /// 由显式格坐标构造布局（规范 v2.1 声明式对话框 dialogs[] 使用）：
+    /// 元素已声明 col/row/spanCols/spanRows，无需行优先 Pack；Cells 层仍按逐格展开。
+    /// </summary>
+    public static WidgetGridLayout FromPlacements(int columns, IReadOnlyList<WidgetGridPlacement> placements)
+    {
+        int cols = Math.Max(1, columns);
+        var ps = new List<WidgetGridPlacement>(placements.Count);
+        var cells = new List<WidgetGridCell>(placements.Count);
+        int totalRows = 0;
+        foreach (var p in placements)
+        {
+            ps.Add(p);
+            for (int dr = 0; dr < p.SpanRows; dr++)
+                for (int dc = 0; dc < p.SpanCols; dc++)
+                    cells.Add(new WidgetGridCell(p.Index, p.Col + dc, p.Row + dr,
+                        p.Col, p.Row, p.SpanCols, p.SpanRows));
+            if (p.Row + p.SpanRows > totalRows) totalRows = p.Row + p.SpanRows;
+        }
+        return new WidgetGridLayout(cols, totalRows, ps, cells);
+    }
+
     /// <summary>取某元素在场景中的单元格矩形（相对窗口原点，物理像素；已含滚动偏移）。</summary>
     public static (float X, float Y, float W, float H) RectOf(
         WidgetGridPlacement p, float cellW, float cellH, float extX, float extY, float scrollOffset)

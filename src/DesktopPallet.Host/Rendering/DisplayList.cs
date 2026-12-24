@@ -55,6 +55,10 @@ internal static class DisplayIds
     public const int ManagerInstanceBase = 200000;
     /// <summary>实例行「关闭/启动」的基准 Id（+ 实例索引）。</summary>
     public const int ManagerActionBase = 240000;
+    /// <summary>声明式对话框 dialogs[] 元素的基准 Id（+ 元素索引）。</summary>
+    public const int DialogElementBase = 400000;
+    /// <summary>媒体源自绘弹窗的基准 Id（+ 行/按钮索引）。</summary>
+    public const int MediaSourceBase = 500000;
     /// <summary>字符串键（跨格透镜等）自动分配的起始 Id。</summary>
     public const int SyntheticBase = 1000000;
 }

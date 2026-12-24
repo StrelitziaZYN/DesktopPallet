@@ -418,9 +418,7 @@ internal sealed class WidgetRenderer : IDisposable
         EnsureTextFormats(s.Scale, s.IconSize);
         var dc = _dc;
         float scale = Math.Max(0.5f, s.Scale);
-        _display.BeginFrame();
-
-        _surface.BeginFrame();
+        RenderFrame.Begin(_surface, _display);
 
         float w = s.Width, h = s.Height;
         float radius = Fluent2.CornerPanel * scale;
@@ -429,7 +427,7 @@ internal sealed class WidgetRenderer : IDisposable
 
         // 自绘 Liquid Glass 面板：纯色 90% 基底 + 同一路径的灰色 1px 细边框（静态、不随光标）。
         // 面板内不叠任何白光层；白光只作用于悬浮单元格与有交互的按钮。
-        LiquidGlass.DrawPanel(dc, _surface.Noise, panelRect, radius, scale, s.IsLight,
+        RenderFrame.DrawPanel(dc, _surface, panelRect, scale, s.IsLight,
             s.AccentR, s.AccentG, s.AccentB);
 
         Color4 textColor = Fluent2.TextPrimary(s.IsLight);
@@ -686,7 +684,7 @@ internal sealed class WidgetRenderer : IDisposable
         }
 
         // 存下与本帧绘制完全一致的布局（含标题实测宽度），输入命中检测必须以此为准
-        var chrome = _chrome = TrayChrome.Compute(w, h, scale, extX, extY, gridH, titleTextW, s.TopButtons.Count);
+        var chrome = _chrome = RenderFrame.Chrome(w, h, scale, extX, extY, gridH, titleTextW, s.TopButtons.Count);
 
         // ---- 右侧滚动条（内容溢出时，仅此一条自绘滚动条）----
         if (s.MaxScroll > 0.5f && chrome.ScrollTrack.Height > 1f)
@@ -899,8 +897,7 @@ internal sealed class WidgetRenderer : IDisposable
             }
         }
 
-        _display.EndFrame();
-        _surface.EndFrame();
+        RenderFrame.End(_surface, _display);
 
         RenderCount++;
         RenderMsTotal += frameWatch.Elapsed.TotalMilliseconds;
