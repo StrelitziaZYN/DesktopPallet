@@ -31,7 +31,7 @@
 
 ## 3. 与 DesktopPallet v3 架构的对照
 
-v3 三层边界（见 `docs/widget-architecture-v3.md`）：
+v3 三层边界（历史模型；现行边界见 `docs/plugin-spec-v1.md` 与 `docs/MIGRATION_ROADMAP.md`）：
 
 - **Core**：包管理、渲染、能力执行器、窗口/托盘；**唯一能碰系统资源的地方**。
 - **Host**：全局单例 QuickJS 子进程，只跑 `widget.js`，注入只读 `dp` 快照，无任何系统句柄。

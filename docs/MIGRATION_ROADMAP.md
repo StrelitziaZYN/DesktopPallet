@@ -1,6 +1,6 @@
 # DesktopPallet 迁移与重构路线图（WinUI 3 / MSIX / 组件合并）
 
-> 状态：**规划稿，长期指引**（2026-12-23 定稿；D1–D7 已全部落定；2026-12-24 18:46 按 `rebuild-r1` HEAD `a425245` 复核并统一口径）。修订已并入正文，不再保留“原/修订/备选”痕迹。配套：`docs/plugin-spec-v1.md`、`docs/schema/widget-manifest.schema.json`、`docs/widget-architecture-v3.md`。
+> 状态：**规划稿，长期指引**（2026-12-23 定稿；D1–D7 已全部落定；2026-12-24 18:46 按 `rebuild-r1` HEAD `a425245` 复核并统一口径）。修订已并入正文，不再保留“原/修订/备选”痕迹。配套：`docs/plugin-spec-v1.md`、`docs/schema/widget-manifest.schema.json`。
 > 行号与基线来自 2026-12-23 代码盘点（23:13 复查），**保留为基线对照**；实施时以当前源码为准。`⚠`= 尚未完成，`✅`= 已落地。
 
 ### 0.2 进展快照（2026-12-24 18:46 复核，HEAD `a425245`）
@@ -10,7 +10,7 @@
 - ✅ **三个官方插件全声明式**：`dp.folder-tray` 1.2.0、`dp.media-control` 2.0.0、`sample.system-resource` 1.4.0（`items.source=perf` + `orderField`/`enabledField` + `settings.fields[].type="perfItems"`，实例存储格式与 1.3.0 脚本版兼容）。
 - ✅ **r1 收尾 T1.12–T1.15 全部落地（规范 v2.1）**：`WidgetGrid.Cells`/`WidgetGridElement`/`ElementPlacement`、`WidgetSceneItem.Elements[]`、`Widgets/DialogSpec.cs`、`WidgetSpec.dialogs[]`/`showDialogSpec`、`ValidateDialogs`、`RenderFrame`（共用面板/chrome/DisplayList）、`DialogControlPainter` 七类控件；`folder-tray` 设置页与 `media-control` 媒体源弹窗由 `dialogs[]` 驱动文案/顺序/绑定，绘制几何不回归；规范文档 §12、schema v2.1、README 同步。
 - ✅ **AOT 实测**：`DesktopPallet.exe` **8,699,392 B（8.3 MiB）**（v2.0 为 8,605,696 B，新增 dialogs 代码约 94 KB），较 10.1 MB 减约 1.4 MB；三 manifest `--lint ok`、非法 dialog（越界/未知控件/悬空 showDialogSpec）明确拒绝；`--pack` 三包仅含 `manifest.json`；`--list-widgets` 三组件均 `declarative-host`（system-resource items=9）；部署目录 exe（SHA256 `01001B97…D143`）与三份 zip 与构建/仓库一致，`host.log` 19:05 无新增错误。
-- ⚠ **未完成**：W1 出口的 `WidgetWindow` 行数降 ≥30% 与 T1.7 全量 DisplayList 化（含 `MediaSourceDialog` 手写布局，现仅登记条目表）未彻底达成；W2（MSIX 自包含）、T3.1 导入器、T3.2 混合 UI 后端（WinUI 3 XAML）未开始；仅剩用户目视验收（对话框不透底、输入/IME、系统资源排序/显隐、dialogs 文案）。
+- ⚠ **未完成**：W1 出口的 `WidgetWindow` 行数降 ≥30% 与 T1.7 全量 DisplayList 化（含组件管理手写布局，现仅登记条目表；`MediaSourceDialog` 已删，媒体源弹窗走 `DialogWindow`/`DrawSpec`）未彻底达成；W2（MSIX 自包含）、T3.1 导入器、T3.2 混合 UI 后端（WinUI 3 XAML）未开始；仅剩用户目视验收（对话框不透底、输入/IME、系统资源排序/显隐、dialogs 文案）。
 
 ---
 
@@ -36,7 +36,7 @@
 
 - r2 以 r1 的 W1 成果为地基；不得反向修改 r1 的合并结果。
 - 版本号规则：**未合并 main / 未打 release tag 前不改**（`DesktopPallet.Host.csproj` `0.3.0`、README `V0.3.0` 静默不动）；合并发布按 SemVer 打 tag（x 产品 / y 架构能力 / z 修复）。
-- **落地注记（2026-12-24 22:50）**：`rebuild-r1` 已合并 `main` 并合并回 `main`，版本号由 `0.3.0` 递增 z 至 `0.3.1`（`V0.3.1`）；上表为 17:16 决策时的历史口径。
+- **落地注记（2026-12-24 22:50；23:01 补体积与文档清理）**：`rebuild-r1` 已合并 `main` 并合并回 `main`，版本号由 `0.3.0` 递增 z 至 `0.3.1`（`V0.3.1`）；V0.3.1 含缩放原子提交与吸附动画后 AOT exe 实测 **8,929,792 B（8.5 MiB）**；上表为 17:16 决策时的历史口径。
 
 ### 0.3 rebuild-r1 收尾任务表 · 单元格 / 元素双层模型与对话框统一（2026-12-24 16:41 定稿；✅ 19:05 全部落地）
 
@@ -76,7 +76,7 @@ element = 视觉/交互单位：相对“所占格矩形”的逻辑像素 x,y,w
 | 依赖 | Vortice D2D/D3D11/DXGI/DComp 3.9.0 + CsWin32 0.3.382 + .NET 8 NativeAOT；**无 QuickJS、无 WinRT / WASDK 依赖** |
 | exe 目录硬依赖 | `Core/ConfigStore.cs:79`（`ResolveRoot`）、`Program.cs:515`、`DialogWindow.cs:1250` |
 | 构建环境 | 离线 NuGet 缓存无 WASDK / Runtime 包；WinSDK 10.0.26100 含 `makeappx.exe`；AOT 需手动 MSVC `link.exe @link.rsp` |
-| 历史遗留 | `publish/widget-v3/widget.js` 已删（D5）；`widget-architecture-v3.md` 为 V2.0 历史设计；无 `DESKTOPALLET_PRODUCT_RETHINK.md` |
+| 历史遗留 | `publish/widget-v3/widget.js` 已删（D5）；V2.0 脚本架构设计稿已清理；无 `DESKTOPALLET_PRODUCT_RETHINK.md` |
 
 ### 1.2 重复清单（唯一实现目标）
 
@@ -272,6 +272,5 @@ T0 ─► T1.1 … T1.11（W1 ✅）─► W4 删脚本 + 声明式等价（✅ 
 ## 5. 相关文档
 
 - `docs/plugin-spec-v1.md` + `docs/schema/widget-manifest.schema.json` — 插件规范 **v2.1**（纯声明式 + `dialogs[]` 双层模型，ABI v4；schema `$id` = `widget-manifest-v2.1.json`）
-- `docs/widget-architecture-v3.md`、`docs/widget-framework.md` — 架构（V2.0 历史 + V0.3.0 增补）
-- `docs/folder-tray-widget-design.md`、`docs/context-menu-native-plan.md`、`docs/hid-battery-widget-feasibility.md` — 组件设计 / 右键菜单计划 / 电池可行性
+- `docs/hid-battery-widget-feasibility.md` — 电池组件可行性（历史研究，需按声明式重做）
 - Ardot 画板：文件 `761071212560936`（01 桌面总览 / 02 8 区模型与组件管理 / 03 创建托盘·媒体源·规范）
