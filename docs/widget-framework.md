@@ -2,7 +2,9 @@
 
 > 本文档描述框架分层、注册加载、渲染接入与扩展方式。组件模型与安全设计已按 **v3（Core / Host / Widget 三层极简架构）** 修订，安全论证与完整设计见 [widget-architecture-v3.md](widget-architecture-v3.md)。v2 的 AppContainer 子进程、路径 ACL 授权与第三方原生 DLL 直接加载方案已废止。代码迁移对照见 v3 文档 §12。
 >
-> **V0.3.0 起**新增官方插件规范 v1（声明式 UI 为主 + 脚本扩展）：manifest 的 `ui` / `settings` / `zones` 字段、内容原语、设置表单 schema、能力位与校验规则见 [plugin-spec-v1.md](plugin-spec-v1.md)；架构更新见 [widget-architecture-v3.md](widget-architecture-v3.md) §14。
+> **过时说明（2026-12-24）**：本文 §1–§10 描述 V2.0–V0.3.0 的 QuickJS 脚本宿主模型（`--host` 子进程 / `widget.js`）；**QuickJS 引擎、`ScriptHost*` 与 `--host` 已从代码与构建中彻底移除**，组件一律为纯声明式 `manifest.json`（规范 v2.0，见 [plugin-spec-v1.md](plugin-spec-v1.md)）。本文仅作历史参考。
+>
+> **V0.3.0 起**新增官方插件规范（声明式 UI；v2.0 起仅声明式）：manifest 的 `ui` / `settings` / `zones` 字段、内容原语、设置表单 schema、能力位与校验规则见 [plugin-spec-v1.md](plugin-spec-v1.md)；架构更新见 [widget-architecture-v3.md](widget-architecture-v3.md) §14。
 
 ## 1. 目标与约束
 

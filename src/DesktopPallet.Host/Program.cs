@@ -25,13 +25,6 @@ internal static class Program
 
         try
         {
-            if (args.Length >= 2 && args[0] == "--host")
-            {
-                // v3 Host 子进程：QuickJS 脚本执行与权限管控，全局单例，服务 Core 的请求。
-                try { return ScriptHostRunner.Run(args); }
-                catch { return 9; }
-            }
-
             if (args.Length >= 2 && args[0] == "--lint")
             {
                 var errors = WidgetSpecLinter.LintPath(args[1], out var subject);
@@ -154,8 +147,7 @@ internal static class Program
                 if (!TryEnsureConfigReady(showDialog: false)) return 4;
                 // 诊断：列出同目录 widgets/ 下发现并加载的所有外部组件，验证"放入即加载"。
                 // 与运行期共用 HostActions.ListWidgets 唯一实现（CLI 不再另写一遍取帧逻辑）。
-                HostActions.ListWidgets(Console.WriteLine, CreateRegistry, AppendHostLog,
-                    Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DesktopPallet.exe"));
+                HostActions.ListWidgets(Console.WriteLine, CreateRegistry, AppendHostLog);
                 return 0;
             }
 
@@ -379,11 +371,8 @@ internal static class Program
     private static int RunResident()
     {
         if (!TryEnsureConfigReady(showDialog: true)) return 4;
-        // v3 装配：先初始化 ScriptHost 管理器（懒启动子进程），再发现并登记脚本组件。
+        // 规范 v2.0 装配：仅加载声明式组件（宿主直接渲染，无脚本宿主子进程）。
         // 组件注册表由宿主消费：按配置 Kind/WidgetId 创建对应托盘窗口。
-        using var scriptHost = ScriptHostClient.Initialize(
-            Environment.ProcessPath ?? Path.Combine(AppContext.BaseDirectory, "DesktopPallet.exe"),
-            msg => AppendHostLog(msg));
         using var registry = CreateRegistry();
         registry.DiscoverAndLoad();
 
@@ -521,8 +510,7 @@ internal static class Program
                     manifest.Capabilities = (WidgetCapability)caps;
                 }
             }
-            string entryName = flag("entry", string.IsNullOrWhiteSpace(manifest.Entry) ? "widget.js" : manifest.Entry);
-            WidgetPackageReader.Pack(inputDir, entryName, manifest, outPath, Console.WriteLine);
+            WidgetPackageReader.Pack(inputDir, manifest, outPath, Console.WriteLine);
             return 0;
         }
         catch (Exception ex)

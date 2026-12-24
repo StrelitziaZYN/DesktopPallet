@@ -5,7 +5,9 @@ using DesktopPallet.Core.Widgets;
 namespace DesktopPallet.Host.Interop;
 
 /// <summary>
-/// 系统性能快照（perfJson）→ 帧条目的唯一转换实现：CPU/内存/GPU/磁盘/网络/音量/电池/运行时间，
+/// 系统性能快照（perfJson）→ 帧条目的唯一转换实现：CPU/内存/GPU/磁盘/网络/音量/电池/运行时间；
+/// 每个条目的 CommandId 为稳定指标 id（cpu/mem/gpu/disk:{mount}/net/volume/battery/uptime），
+/// 供声明式 items.source=perf 的排序（orderField）、显隐（enabledField）与单击查看详情复用。
 /// 以及数值格式化（Fmt / FmtRate / FmtUptime*）与 tooltip 文案。声明式 items.source=perf 与宿主
 /// 其它性能展示路径共用，避免 C# 侧与绘制侧各写一份指标副本。
 /// </summary>
@@ -18,7 +20,7 @@ internal static class PerfPresenter
         double cores = GetNum(root, "logicalCores", 0);
         items.Add(new WidgetFrameItem
         {
-            Text = "CPU", SubText = Fmt(cpu) + "%", Icon = "cpu", Value = Math.Clamp(cpu / 100.0, 0, 1),
+            Text = "CPU", SubText = Fmt(cpu) + "%", Icon = "cpu", Value = Math.Clamp(cpu / 100.0, 0, 1), CommandId = "cpu",
             Tooltip = $"CPU {Fmt(cpu)}% · {(int)Math.Round(cores)} 逻辑核心",
         });
         if (root.TryGetProperty("memory", out var mem) && mem.ValueKind == JsonValueKind.Object)
@@ -28,7 +30,7 @@ internal static class PerfPresenter
             double total = GetNum(mem, "totalMb", 0);
             items.Add(new WidgetFrameItem
             {
-                Text = "内存", SubText = Fmt(used) + "%", Icon = "mem", Value = Math.Clamp(used / 100.0, 0, 1),
+                Text = "内存", SubText = Fmt(used) + "%", Icon = "mem", Value = Math.Clamp(used / 100.0, 0, 1), CommandId = "mem",
                 Tooltip = $"内存已用 {Fmt(used)}% · 可用 {Fmt(avail)} / {Fmt(total)} MB",
             });
         }
@@ -39,7 +41,7 @@ internal static class PerfPresenter
             {
                 items.Add(new WidgetFrameItem
                 {
-                    Text = "GPU", SubText = Fmt(gpu) + "%", Icon = "gpu", Value = Math.Clamp(gpu / 100.0, 0, 1),
+                    Text = "GPU", SubText = Fmt(gpu) + "%", Icon = "gpu", Value = Math.Clamp(gpu / 100.0, 0, 1), CommandId = "gpu",
                     Tooltip = $"GPU 利用率 {Fmt(gpu)}%",
                 });
             }
@@ -56,7 +58,7 @@ internal static class PerfPresenter
                 string label = d.TryGetProperty("label", out var lEl) && lEl.ValueKind == JsonValueKind.String ? lEl.GetString() ?? "" : "";
                 items.Add(new WidgetFrameItem
                 {
-                    Text = "磁盘 " + mount, SubText = Fmt(usedPct) + "%", Icon = "disk",
+                    Text = "磁盘 " + mount, SubText = Fmt(usedPct) + "%", Icon = "disk", CommandId = "disk:" + mount,
                     Value = Math.Clamp(usedPct / 100.0, 0, 1),
                     Tooltip = $"{mount} 已用 {Fmt(usedPct)}% · 可用 {Fmt(freeGb)} GB / 共 {Fmt(totalGb)} GB" + (label.Length > 0 ? " · " + label : ""),
                 });
@@ -68,7 +70,7 @@ internal static class PerfPresenter
             double up = GetNum(net, "sentKbPerSec", 0);
             items.Add(new WidgetFrameItem
             {
-                Text = "网络", SubText = "↓" + FmtRate(down) + " ↑" + FmtRate(up), Icon = "net", Value = -1,
+                Text = "网络", SubText = "↓" + FmtRate(down) + " ↑" + FmtRate(up), Icon = "net", Value = -1, CommandId = "net",
                 Tooltip = $"下载 {Fmt(down)} KB/s · 上传 {Fmt(up)} KB/s",
             });
         }
@@ -79,7 +81,7 @@ internal static class PerfPresenter
             {
                 items.Add(new WidgetFrameItem
                 {
-                    Text = "音量", SubText = Fmt(vol) + "%", Icon = "volume", Value = Math.Clamp(vol / 100.0, 0, 1),
+                    Text = "音量", SubText = Fmt(vol) + "%", Icon = "volume", Value = Math.Clamp(vol / 100.0, 0, 1), CommandId = "volume",
                     Tooltip = $"系统音量 {Fmt(vol)}%",
                 });
             }
@@ -93,7 +95,7 @@ internal static class PerfPresenter
                 bool ac = bat.TryGetProperty("acOnline", out var aEl) && aEl.ValueKind == JsonValueKind.True;
                 items.Add(new WidgetFrameItem
                 {
-                    Text = "电池", SubText = Fmt(pct) + "%", Icon = "battery", Value = Math.Clamp(pct / 100.0, 0, 1),
+                    Text = "电池", SubText = Fmt(pct) + "%", Icon = "battery", Value = Math.Clamp(pct / 100.0, 0, 1), CommandId = "battery",
                     Tooltip = $"电池 {Fmt(pct)}% · " + (ac ? "已接通电源" : "使用电池"),
                 });
             }
@@ -101,7 +103,7 @@ internal static class PerfPresenter
         double uptime = GetNum(root, "uptimeSec", 0);
         items.Add(new WidgetFrameItem
         {
-            Text = "运行时间", SubText = FmtUptimeShort(uptime), Icon = "time", Value = -1,
+            Text = "运行时间", SubText = FmtUptimeShort(uptime), Icon = "time", Value = -1, CommandId = "uptime",
             Tooltip = "系统已运行 " + FmtUptime(uptime),
         });
     }

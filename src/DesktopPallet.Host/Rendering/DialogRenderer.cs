@@ -29,35 +29,36 @@ internal readonly record struct DialogLayout(
     RectangleF EditNative);
 
 /// <summary>
-/// 创建托盘 / 更改路径对话框布局：功能区 = 4×1 个标准格（448×147），四边各外延 2/5 格（45 / 59），
-/// 窗口 538×265；内容边距 14，全部元素落在功能区内部（外延带只放区 6 标题胶囊与区 3 关闭）。
+/// 创建托盘 / 更改路径对话框布局：功能区 = 2 行×4 个标准格（448×294），四边各外延 2/5 格（45 / 59），
+/// 窗口 538×412；内容边距 18，标题/输入/提示/按钮按上下两行分配，全部落在功能区内部
+/// （外延带只放区 6 居中纯文字标题与区 3 关闭）。
 /// </summary>
 internal static class DialogLayoutCalculator
 {
     public static int LogicalWidth(DesktopMetrics metrics) => ExtWindowLayout.FrameWidth(metrics, 4);
-    public static int LogicalHeight(DesktopMetrics metrics) => ExtWindowLayout.FrameHeight(metrics, 1);
+    public static int LogicalHeight(DesktopMetrics metrics) => ExtWindowLayout.FrameHeight(metrics, 2);
 
     public static DialogLayout Compute(int width, int height, float chromeScale, DesktopMetrics metrics)
     {
         float s = Math.Max(0.5f, chromeScale);
         var fn = ExtWindowLayout.FunctionRect(width, height, metrics);
-        float mx = fn.X + 14f * s;
-        float contentW = Math.Max(1f, fn.Width - 28f * s);
-        var label = new RectangleF(mx, fn.Y + 8f * s, contentW, 16f * s);
-        float editH = 34f * s;
-        float editY = label.Bottom + 4f * s;
-        float browseW = 34f * s;
-        float editW = Math.Max(1f, contentW - browseW - 8f * s);
+        float mx = fn.X + 18f * s;
+        float contentW = Math.Max(1f, fn.Width - 36f * s);
+        var label = new RectangleF(mx, fn.Y + 42f * s, contentW, 18f * s);
+        float editH = 36f * s;
+        float editY = label.Bottom + 10f * s;
+        float browseW = 36f * s;
+        float editW = Math.Max(1f, contentW - browseW - 10f * s);
         var editBox = new RectangleF(mx, editY, editW, editH);
-        var browse = new RectangleF(mx + editW + 8f * s, editY, browseW, editH);
-        var hint = new RectangleF(mx + 2f * s, editBox.Bottom + 8f * s, Math.Max(1f, contentW - 4f * s), 16f * s);
+        var browse = new RectangleF(mx + editW + 10f * s, editY, browseW, editH);
+        var hint = new RectangleF(mx + 2f * s, editBox.Bottom + 14f * s, Math.Max(1f, contentW - 4f * s), 18f * s);
         var error = new RectangleF(hint.X, hint.Y, hint.Width, hint.Height);
-        float btnH = 34f * s;
-        float primaryW = 108f * s;
-        float cancelW = 82f * s;
-        float btnY = fn.Bottom - 12f * s - btnH;
-        var primary = new RectangleF(fn.Right - 14f * s - primaryW, btnY, primaryW, btnH);
-        var cancel = new RectangleF(primary.X - 8f * s - cancelW, btnY, cancelW, btnH);
+        float btnH = 36f * s;
+        float primaryW = 112f * s;
+        float cancelW = 86f * s;
+        float btnY = fn.Bottom - 18f * s - btnH;
+        var primary = new RectangleF(fn.Right - 18f * s - primaryW, btnY, primaryW, btnH);
+        var cancel = new RectangleF(primary.X - 10f * s - cancelW, btnY, cancelW, btnH);
         var editNative = new RectangleF(editBox.X + 10f * s, editBox.Y + (editBox.Height - 21f * s) / 2f, Math.Max(1f, editBox.Width - 20f * s), 21f * s);
         return new DialogLayout(label, editBox, browse, hint, error, cancel, primary, editNative);
     }
@@ -81,6 +82,11 @@ internal sealed class DialogScene
     public int PressedButton { get; set; } = DialogButton.None;
     public bool EditFocused { get; set; }
     public bool EditEmpty { get; set; } = true;
+    /// <summary>自绘输入框内容（不再使用原生 EDIT 子窗口）；光标与选区为 UTF-16 索引。</summary>
+    public string EditText { get; set; } = "";
+    public int EditCaret { get; set; }
+    public int EditSelectionStart { get; set; } = -1;
+    public bool ShowCaret { get; set; }
     public DialogLayout Layout { get; set; }
     /// <summary>标题栏文字（自绘一体化标题栏）。</summary>
     public string Title { get; set; } = "";
@@ -112,6 +118,7 @@ internal sealed class DialogRenderer : IDisposable
     private IDWriteTextFormat? _rowNameFormat;
     private IDWriteTextFormat? _rowSubFormat;
     private IDWriteTextFormat? _badgeFormat;
+    private IDWriteTextFormat? _titleFormat;
     private IDWriteTextFormat? _titleBarGlyphFormat;
     private float _fmtScale = -1f;
 
@@ -193,6 +200,12 @@ internal sealed class DialogRenderer : IDisposable
         _badgeFormat.TextAlignment = TextAlignment.Center;
         _badgeFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
+        // 外延区 6 居中纯文字标题（无胶囊衬底/边框/图标）
+        _titleFormat = _dwrite.CreateTextFormat("Segoe UI", FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12.5f * s);
+        _titleFormat.WordWrapping = WordWrapping.NoWrap;
+        _titleFormat.TextAlignment = TextAlignment.Center;
+        _titleFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
         // 与托盘 _titleGlyphFormat / _btnGlyphFormat 同字号（FontSizeTitle）：外延区图标大小一致。
         _titleBarGlyphFormat = _dwrite.CreateTextFormat("Segoe MDL2 Assets", FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeTitle * s);
         _titleBarGlyphFormat.WordWrapping = WordWrapping.NoWrap;
@@ -202,6 +215,7 @@ internal sealed class DialogRenderer : IDisposable
 
     private void DisposeFormats()
     {
+        _titleFormat?.Dispose(); _titleFormat = null;
         _labelFormat?.Dispose(); _labelFormat = null;
         _hintFormat?.Dispose(); _hintFormat = null;
         _errorFormat?.Dispose(); _errorFormat = null;
@@ -244,11 +258,11 @@ internal sealed class DialogRenderer : IDisposable
         Color4 accent = Fluent2.C(s.AccentR, s.AccentG, s.AccentB);
 
         _surface.BeginFrame();
-        // 与托盘完全同源的 Liquid Glass 面板：纯色 90% 基底 + 同一路径的灰色 1px 细边框。
+        // 对话框面板使用完全不透明基底（DialogPanelAlpha）：与托盘同一路径/边框，但不透出桌面背景。
         // 面板内不叠白光层，白光只作用于悬浮框与有交互的按钮。
         LiquidGlass.DrawPanel(rt, _surface.Noise, new RectangleF(0.5f * sc, 0.5f * sc,
             Math.Max(1f, s.Width - 1f * sc), Math.Max(1f, s.Height - 1f * sc)), Fluent2.CornerPanel * sc, sc,
-            light, s.AccentR, s.AccentG, s.AccentB);
+            light, s.AccentR, s.AccentG, s.AccentB, LiquidGlass.DialogPanelAlpha);
         DrawExtChrome(rt, s, sc, light);
         using var textBrush = rt.CreateSolidColorBrush(text);
         using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
@@ -275,12 +289,12 @@ internal sealed class DialogRenderer : IDisposable
         {
             rt.DrawRoundedRectangle(editRR, editBorderBrush, 1f);
         }
-        if (s.EditEmpty && _placeholderFormat != null)
-        {
-            var ph = new RectangleF(layout.EditNative.X, layout.EditNative.Y, Math.Max(1f, layout.EditBox.Right - 14f * sc - layout.EditNative.X), layout.EditNative.Height);
-            using var phBrush = rt.CreateSolidColorBrush(light ? Fluent2.C(0x8A, 0x8F, 0x98) : Fluent2.C(0x8A, 0x8F, 0x98));
-            rt.DrawText("输入文件夹路径，或点击右侧按钮选择", _placeholderFormat, R(ph), phBrush);
-        }
+        // 自绘输入框内容：单行文本 + 选区高亮 + 闪烁光标 + 空态占位提示。
+        // （原生 EDIT 子窗口在 WS_EX_NOREDIRECTIONBITMAP + DComp 合成下会透出桌面壁纸，故改为自绘。）
+        DrawEditContent(rt, s, layout, textArea: new RectangleF(
+            layout.EditBox.X + 12f * sc, layout.EditBox.Y,
+            Math.Max(1f, layout.EditBox.Width - 24f * sc), layout.EditBox.Height),
+            light, textBrush, sc);
 
         // 文件夹浏览按钮
         DrawButtonBg(rt, layout.Browse, DialogButton.Browse, s, light, false, accent, radius, sc);
@@ -330,16 +344,106 @@ internal sealed class DialogRenderer : IDisposable
         _surface.EndFrame();
     }
 
+    /// <summary>自绘单行输入框：水平滚动保持光标可见，选区/光标/占位与主题同源。</summary>
+    private void DrawEditContent(ID2D1RenderTarget rt, DialogScene s, DialogLayout layout, RectangleF textArea,
+        bool light, ID2D1Brush textBrush, float sc)
+    {
+        if (_placeholderFormat == null) return;
+        string text = s.EditText ?? "";
+        int len = text.Length;
+        int caret = Math.Clamp(s.EditCaret, 0, len);
+        if (text.Length == 0)
+        {
+            var phColor = light ? Fluent2.C(0x8A, 0x8A, 0x8A) : Fluent2.C(0x8A, 0x8E, 0x96);
+            using var phBrush = rt.CreateSolidColorBrush(phColor);
+            rt.DrawText("输入文件夹路径", _placeholderFormat, R(textArea), phBrush);
+            if (s.EditFocused && s.ShowCaret)
+                DrawCaret(rt, textArea.X, textArea, light, sc);
+            return;
+        }
+        float availW = Math.Max(1f, textArea.Width);
+        float caretX = MeasurePrefix(text, caret);
+        float scrollX = Math.Max(0f, caretX - Math.Max(1f, availW - 2f * sc));
+        // 选区高亮（在文字下层）
+        int selStart = s.EditSelectionStart;
+        if (selStart >= 0 && selStart != caret)
+        {
+            int a = Math.Min(selStart, caret), b = Math.Max(selStart, caret);
+            float x1 = MeasurePrefix(text, a) - scrollX;
+            float x2 = MeasurePrefix(text, b) - scrollX;
+            rt.PushAxisAlignedClip(new Vortice.RawRectF(textArea.X, textArea.Y, textArea.Right, textArea.Bottom), AntialiasMode.Aliased);
+            try
+            {
+                using var selBrush = rt.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB,
+                    (byte)(light ? 64 : 96)));
+                rt.FillRectangle(new RectangleF(textArea.X + Math.Max(0f, x1), textArea.Y + 5f * sc,
+                    Math.Max(1f, Math.Max(0f, x2) - Math.Max(0f, x1)), Math.Max(1f, textArea.Height - 10f * sc)), selBrush);
+            }
+            finally { rt.PopAxisAlignedClip(); }
+        }
+        rt.PushAxisAlignedClip(new Vortice.RawRectF(textArea.X, textArea.Y, textArea.Right, textArea.Bottom), AntialiasMode.Aliased);
+        try
+        {
+            rt.DrawText(text, _placeholderFormat,
+                new Rect(textArea.X - scrollX, textArea.Y, 8192f, textArea.Height), textBrush);
+        }
+        finally { rt.PopAxisAlignedClip(); }
+        if (s.EditFocused && s.ShowCaret)
+            DrawCaret(rt, textArea.X + Math.Clamp(caretX - scrollX, 0f, availW - 1f), textArea, light, sc);
+    }
+
+    private void DrawCaret(ID2D1RenderTarget rt, float x, RectangleF textArea, bool light, float sc)
+    {
+        using var brush = rt.CreateSolidColorBrush(light ? Fluent2.C(0x14, 0x18, 0x1F) : Fluent2.C(0xF5, 0xF7, 0xFA));
+        rt.FillRectangle(new RectangleF(x, textArea.Y + 5f * sc, 1f, Math.Max(1f, textArea.Height - 10f * sc)), brush);
+    }
+
+    /// <summary>测量文本前缀宽度（光标/选区定位）；异常时按等宽估算回退。</summary>
+    private float MeasurePrefix(string text, int count)
+    {
+        if (count <= 0) return 0f;
+        int n = Math.Min(count, text.Length);
+        if (_placeholderFormat == null) return n * 7.5f * Math.Max(0.5f, _fmtScale);
+        try
+        {
+            using var layout = _dwrite.CreateTextLayout(text.Substring(0, n), _placeholderFormat, 100000f, 100f);
+            return layout.Metrics.WidthIncludingTrailingWhitespace;
+        }
+        catch
+        {
+            return n * 7.5f * Math.Max(0.5f, _fmtScale);
+        }
+    }
+
+    private float MeasureTitleWidth(string title, float sc)
+    {
+        if (string.IsNullOrEmpty(title) || _titleFormat == null) return 0f;
+        try
+        {
+            using var layout = _dwrite.CreateTextLayout(title, _titleFormat, 4096f, 100f);
+            return layout.Metrics.WidthIncludingTrailingWhitespace;
+        }
+        catch
+        {
+            return title.Length * 13f * sc;
+        }
+    }
+
     /// <summary>
-    /// 外延窗口 chrome（无标题栏）：标题移入区 6 底部居中胶囊、关闭固定在区 3 右上，
+    /// 外延窗口 chrome（无标题栏）：区 6 底部居中纯文字标题、关闭固定在区 3 右上，
     /// 几何与托盘同源（TrayChrome.Compute）。面板镜面高光与外框渐变 rim 由 LiquidGlass.DrawPanel
     /// 统一绘制（同源同心路径），此处不再叠加第二层，避免圆弧处出现粗细不一的双线。
     /// </summary>
     public ChromeLayout DrawExtChrome(ID2D1RenderTarget rt, DialogScene s, float sc, bool light)
     {
-        // 区 6 标题胶囊整体移除：胶囊衬底、图标与文字都不再绘制，标题位留空。
-        // Chrome 仍用于取区 3 关闭按钮矩形；titleTextWidth 传 0 不再影响任何绘制。
-        var chrome = ExtWindowLayout.Chrome(s.Width, s.Height, sc, s.Metrics, 0f);
+        // 区 6 标题：遵循八区布局，居中纯文字（无胶囊衬底、无边框、无图标，避免按钮观感）。
+        float titleTextW = MeasureTitleWidth(s.Title, sc);
+        var chrome = ExtWindowLayout.Chrome(s.Width, s.Height, sc, s.Metrics, titleTextW);
+        if (s.Title.Length > 0 && chrome.Title.Width > 4f * sc && _titleFormat != null)
+        {
+            using var titleBrush = rt.CreateSolidColorBrush(light ? Fluent2.C(0x14, 0x18, 0x1F) : Fluent2.C(0xF5, 0xF7, 0xFA));
+            rt.DrawText(s.Title, _titleFormat, R(chrome.Title), titleBrush);
+        }
 
         // 区 3：右上关闭（32×scale），与托盘同源：pressed 用 SubtlePressed 填充，
         // hover 用 DrawGlassEdge（白光层 + 光向随光标倾斜的 rimlight 亮线）。
@@ -424,10 +528,10 @@ internal sealed class DialogRenderer : IDisposable
         Color4 controlBg = light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x33, 0x33, 0x33);
 
         _surface.BeginFrame();
-        // 与托盘完全同源的 Liquid Glass 面板，覆盖完整窗口含四边外延带；灰色 1px 细边框。
+        // 对话框面板使用完全不透明基底（DialogPanelAlpha），覆盖完整窗口含四边外延带；灰色 1px 细边框。
         LiquidGlass.DrawPanel(rt, _surface.Noise, new RectangleF(0.5f * sc, 0.5f * sc,
             Math.Max(1f, owner.Width - 1f * sc), Math.Max(1f, owner.Height - 1f * sc)), Fluent2.CornerPanel * sc, sc,
-            light, owner.AccentR, owner.AccentG, owner.AccentB);
+            light, owner.AccentR, owner.AccentG, owner.AccentB, LiquidGlass.DialogPanelAlpha);
         DrawExtChrome(rt, owner, sc, light);
         using var textBrush = rt.CreateSolidColorBrush(text);
         using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
@@ -502,10 +606,11 @@ internal sealed class DialogRenderer : IDisposable
 
                 float textX = rowRect.X + 12f * sc;
                 float textW = WidgetManagerLayoutCalc.ComponentTextWidth(rowRect, sc);
+                float textY = rowRect.Y + (rowRect.Height - 46f * sc) / 2f;
                 if (_rowNameFormat != null)
                 {
                     rt.DrawText(item.Name, _rowNameFormat,
-                        new Rect(textX, rowRect.Y + 6f * sc, textW, 20f * sc), textBrush);
+                        new Rect(textX, textY, textW, 20f * sc), textBrush);
                 }
                 if (_rowSubFormat != null)
                 {
@@ -513,12 +618,12 @@ internal sealed class DialogRenderer : IDisposable
                     string tier = item.IsolationTier.ToLowerInvariant() switch
                     {
                         "inproc" => "内置",
-                        "quickjs-vm" => "QuickJS",
+                        "declarative-host" => "声明式",
                         _ => item.IsolationTier,
                     };
                     string sub = $"{ver} · {tier} · 实例 {item.RunningCount}/{item.InstanceCount}";
                     rt.DrawText(sub, _rowSubFormat,
-                        new Rect(textX, rowRect.Y + 28f * sc, textW, 16f * sc), secondaryBrush);
+                        new Rect(textX, textY + 22f * sc, textW, 16f * sc), secondaryBrush);
                 }
 
                 // 启用开关（点击切换该组件所有实例的显隐）
@@ -577,17 +682,18 @@ internal sealed class DialogRenderer : IDisposable
 
                 float textX = rowRect.X + 12f * sc;
                 float textW = WidgetManagerLayoutCalc.InstanceTextWidth(rowRect, sc);
+                float textY = rowRect.Y + (rowRect.Height - 60f * sc) / 2f;
                 if (_rowNameFormat != null)
                 {
                     rt.DrawText(inst.Name, _rowNameFormat,
-                        new Rect(textX, rowRect.Y + 6f * sc, textW, 20f * sc), textBrush);
+                        new Rect(textX, textY, textW, 20f * sc), textBrush);
                 }
                 if (_rowSubFormat != null)
                 {
                     rt.DrawText(inst.Detail, _rowSubFormat,
-                        new Rect(textX, rowRect.Y + 26f * sc, textW, 16f * sc), secondaryBrush);
+                        new Rect(textX, textY + 20f * sc, textW, 16f * sc), secondaryBrush);
                     rt.DrawText(inst.Resource, _rowSubFormat,
-                        new Rect(textX, rowRect.Y + 42f * sc, textW, 16f * sc), secondaryBrush);
+                        new Rect(textX, textY + 36f * sc, textW, 16f * sc), secondaryBrush);
                 }
 
                 // 状态标签：运行中（强调色）/ 已关闭（描边）

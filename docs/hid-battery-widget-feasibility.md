@@ -3,7 +3,7 @@
 > 研究对象：`E:\Program Files\Workbuddy Files\个人vibe\HIDBattery`（HID Battery Hub v1.6.2，Python + PySide6 + hidapi）
 > 部署副本：`E:\系统工具\HID Battery`
 >
-> **过时说明（2026-12-23）**：可行性结论仍有效（能力执行器在 Core 侧），但脚本引擎将在 `rebuild-r2` 移除，`Battery` 能力需以声明式原语/数据源承载（见 `docs/MIGRATION_ROADMAP.md`）。
+> **过时说明（2026-12-24）**：可行性结论仍有效（能力执行器在 Core 侧），但 QuickJS 脚本引擎已从核心移除，`Battery` 能力需以声明式原语/数据源承载（规范 v2.0，见 `docs/plugin-spec-v1.md` 与 `docs/MIGRATION_ROADMAP.md`）；文中 `widget.js` 描述为历史模型。
 
 ## 1. 结论（TL;DR）
 

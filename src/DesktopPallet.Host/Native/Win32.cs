@@ -607,9 +607,13 @@ internal static unsafe class Win32
     public const uint WM_SETTEXT = 0x000C;
     public const uint WM_KEYDOWN = 0x0100;
     public const uint WM_CHAR = 0x0102;
+    public const uint WM_IME_CHAR = 0x0286;
     public const uint WM_SETFONT = 0x0030;
     public const uint WM_SETICON = 0x0080;
     public const uint WM_CTLCOLOREDIT = 0x0133;
+    public const uint WM_CTLCOLORSTATIC = 0x0134;
+    public const uint WM_CTLCOLORBTN = 0x0135;
+    public const uint WM_CTLCOLORLISTBOX = 0x0136;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_APP_SUBMIT = WM_APP + 40;
     public const uint WM_APP_EDIT_CHANGED = WM_APP + 41;
@@ -619,13 +623,24 @@ internal static unsafe class Win32
     public const int EM_SETMARGINS = 0x00D3;
     public const int EC_LEFTMARGIN = 0x0001;
     public const int EC_RIGHTMARGIN = 0x0002;
-    public const int VK_RETURN = 0x0D;
-    public const int VK_ESCAPE = 0x1B;
-    public const int VK_TAB = 0x09;
     public const int VK_BACK = 0x08;
+    public const int VK_TAB = 0x09;
+    public const int VK_RETURN = 0x0D;
+    public const int VK_SHIFT = 0x10;
+    public const int VK_CONTROL = 0x11;
+    public const int VK_ESCAPE = 0x1B;
     public const int VK_SPACE = 0x20;
+    public const int VK_END = 0x23;
+    public const int VK_HOME = 0x24;
+    public const int VK_LEFT = 0x25;
     public const int VK_UP = 0x26;
+    public const int VK_RIGHT = 0x27;
     public const int VK_DOWN = 0x28;
+    public const int VK_DELETE = 0x2E;
+    public const int VK_A = 0x41;
+    public const int VK_C = 0x43;
+    public const int VK_V = 0x56;
+    public const int VK_X = 0x58;
     public const int ICON_SMALL = 0;
     public const int ICON_BIG = 1;
     public const int IDC_ARROW = 32512;
@@ -635,6 +650,7 @@ internal static unsafe class Win32
     public const int IDC_SIZENS = 32645;
     public const int IDC_SIZEALL = 32646;
     public const int IDC_HAND = 32649;
+    public const int IDC_IBEAM = 32513;
     public const uint IMAGE_ICON = 1;
     public const uint LR_DEFAULTCOLOR = 0x0000;
     public const uint WS_CAPTION = 0x00C00000;
@@ -669,6 +685,40 @@ internal static unsafe class Win32
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetFocus();
+
+    [DllImport("user32.dll")]
+    public static extern short GetKeyState(int vKey);
+
+    // ---- 剪贴板（自绘文本输入框的复制 / 剪切 / 粘贴）----
+    public const uint CF_UNICODETEXT = 13;
+    public const uint GMEM_MOVEABLE = 0x0002;
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool OpenClipboard(IntPtr hWndNewOwner);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool CloseClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool EmptyClipboard();
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr GetClipboardData(uint uFormat);
+
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern IntPtr SetClipboardData(uint uFormat, IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GlobalFree(IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern IntPtr GlobalLock(IntPtr hMem);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern bool GlobalUnlock(IntPtr hMem);
 
     [DllImport("user32.dll")]
     public static extern IntPtr SetCursor(IntPtr hCursor);

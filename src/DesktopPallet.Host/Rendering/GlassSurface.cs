@@ -48,6 +48,9 @@ internal sealed class GlassSurface : IDisposable
         Pool = RenderDevicePool.Acquire();
         try
         {
+            // topmost=true：玻璃层位于窗口内容之上。全部窗口（托盘 / 对话弹窗）均为纯自绘，
+            // 不使用原生子窗口；在 WS_EX_NOREDIRECTIONBITMAP 下 GDI 子窗口无法与 DComp 合成共存
+            // （曾导致原生 EDIT / LISTBOX / BUTTON 区域透出桌面壁纸），因此输入框与列表也由 D2D 自绘。
             Pool.DcompDevice.CreateTargetForHwnd(_hwnd, true, out _dcompTarget);
             _visual = Pool.DcompDevice.CreateVisual();
             _dcompTarget.SetRoot(_visual);

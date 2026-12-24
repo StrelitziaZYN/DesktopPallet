@@ -307,19 +307,9 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    private static string GetRuntimeSummary()
-    {
-        try
-        {
-            long ws = ScriptHostClient.Shared?.ProcessWorkingSetBytes ?? 0;
-            if (ws <= 0) return "";
-            return $"脚本宿主占用 {FormatBytes(ws)}";
-        }
-        catch
-        {
-            return "";
-        }
-    }
+    /// <summary>规范 v2.0 已移除脚本宿主子进程，无跨实例共享运行时的资源摘要。</summary>
+    private static string GetRuntimeSummary() => "";
+
 
     private static string FormatBytes(long bytes)
     {

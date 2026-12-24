@@ -3,6 +3,14 @@
 > 状态：**规划稿，长期指引**（2026-12-23 定稿；D1–D7 已全部落定）。修订已并入正文，不再保留“原/修订/备选”痕迹。配套：`docs/plugin-spec-v1.md`、`docs/schema/widget-manifest.schema.json`、`docs/widget-architecture-v3.md`。
 > 基线与行号来自 2026-12-23 代码盘点（23:13 复查）；实施时以当前源码为准。`⚠`= 尚未完成，`✅`= 已落地。
 
+### 0.2 进展快照（2026-12-24）
+
+- ✅ **W4 提前落地（规范 v2.0）**：QuickJS 引擎、`ScriptHost*`、`--host` 子进程、`vendor/quickjs-ng`、`WidgetIpc` 全部删除；`WidgetSpecLinter` 拒绝非空 `entry` 并要求 `ui` 必填；`WidgetRegistry` 仅加载声明式插件（隔离档位统一 `declarative-host`）；`--pack` 只读 `manifest.json`；schema 升 v2.0（`widget-manifest-v2.json`）。
+- ✅ **`sample.system-resource` 1.4.0 声明式**：`items.source=perf` + `orderField`/`enabledField` + `settings.fields[].type="perfItems"`（显隐开关、拖拽排序、点击条目 tooltip 状态栏详情、`ui.status`/`settings.status`），实例存储格式与 1.3.0 脚本版兼容。
+- ✅ **`dp.folder-tray` 声明式**（1.2.0，v1.3 规范字段）；`dp.media-control` 2.0.0 声明式不变。
+- ✅ **W1 组件合并（部分）**：`ShellWindow`、`HostActions`、`DisplayList`、`DialogSpec`、`ThemeService`、`DesktopMetricsService`、`PerfPresenter`、`Catalog`、`MediaSelection`、`InstanceStore`、`JsonText`、`WidgetCapabilityPolicy` 已建并被三窗口/声明式引擎引用；`GlassTitleBar.cs`、`Isolation.cs` 已删；4 份私有 `Color4 C()` 与 `AppendJsonString` 已收敛为 `Fluent2.C` / `JsonText`；`MediaSourceDialog` 与 `DialogWindow` 已纯自绘（无 GDI 原生子窗口）。
+- ⚠ 未完成：主窗口 `WidgetWindow` 仍为旧结构（T1.6/T1.7 的托盘侧彻底迁移）；W2（MSIX 自包含）、T3.1 导入器、T3.2 W3 混合 UI 后端（WinUI 3 XAML）未开始；T3.4 QuickJS 修复随脚本引擎删除而免做；W4 的 exe 体积验收待本次 AOT 实测（预期 ~7 MB 级）。
+
 ---
 
 ## 0. 原则（第一性原理：按“输出产物”归类）
@@ -22,11 +30,38 @@
 
 | 分支 | 版本 | 阶段 | 内容 | 里程碑 |
 |---|---|---|---|---|
-| `rebuild-r1`（当前 HEAD） | **不改版本号**（csproj / README 保持 V0.3.0；合并 main + 打 tag 时才定，建议 `v0.3.x`） | **W0 · W1** + T3.4 QuickJS 修复 | 纯重构：只合并/复用/去重、不改行为、不引入 WASDK/MSIX。**保留 QuickJS**（只修 `Dispose` 泄漏、`OnInterrupt` 每 runtime deadline）。**T3.1 导入器不属 r1** | **M0b**：组件合并完成、插件零改动、10–12 MB |
-| `rebuild-r2`（r1 到 M0b 后再 `git switch -c rebuild-r2`） | 同上，合并 main + tag 时再定（建议 `v0.4.0`） | **W2 · W3 · W4** | MSIX 自包含化、导入器、混合架构对话框、全局控制、删脚本引擎 + `folder-tray` 声明式验收 | **M1**（W2 末）→ **M2**（W3 末） |
+| `rebuild-r1`（当前 HEAD） | **不改版本号**（csproj / README 保持 V0.3.0；合并 main + 打 tag 时才定，建议 `v0.3.x`） | **W0 · W1** + ~~T3.4 QuickJS 修复~~ + **W4 提前落地（删脚本，规范 v2.0）** | 纯重构与去脚本：合并/复用/去重；**QuickJS 已删除**（2026-12-24，早于 r2 计划）、`folder-tray` 与 `system-resource` 均已声明式。**T3.1 导入器不属 r1** | **M0b**：组件合并完成、插件声明式等价、exe ≈7–8 MB |
+| `rebuild-r2`（r1 到 M0b 后再 `git switch -c rebuild-r2`） | 同上，合并 main + tag 时再定（建议 `v0.4.0`） | **W2 · W3** | MSIX 自包含化、导入器、混合架构对话框、全局控制（删脚本部分已提前完成） | **M1**（W2 末）→ **M2**（W3 末） |
 
 - r2 以 r1 的 W1 成果为地基；不得反向修改 r1 的合并结果。
 - 版本号规则：**未合并 main / 未打 release tag 前不改**（`DesktopPallet.Host.csproj` `0.3.0`、README `V0.3.0` 静默不动）；合并发布按 SemVer 打 tag（x 产品 / y 架构能力 / z 修复）。
+
+### 0.2 rebuild-r1 演进补充 · 单元格 / 元素双层模型与对话框统一（2026-12-24 16:41 定稿）
+
+> **定位**：r1 收尾的追加工作，**在 r2 分支创建之前完成**（不改版本号、不引入 WASDK/MSIX）。决策：①格 = 物理/动画单位、元素 = 相对所占格的视觉单位（同意）；②元素像素坐标用逻辑像素并随 `scale` 缩放（同意）；③对话框与托盘共享渲染帧，**不共享**窗口外壳与生命周期（同意）；④**S3（WorkerW 内嵌对话框）不做**。
+
+**模型（规范 v1.4，只增不改）**
+
+```
+cell   = 物理/动画单位：整数格坐标（col,row,spanCols,spanRows → 物理像素），唯一由 WidgetGridLayout.RectOf 换算
+element = 视觉/交互单位：相对“所占格矩形”的逻辑像素 x,y,w,h + type + bind/action，可一格式多元素或零元素
+```
+
+- **格坐标只表达占用与合并**；元素坐标**锚定到所占单元格/合并矩形**（不锚定窗口），随 DPI、桌面图标尺寸、滚动偏移、外延宽度自动走同一次变换。
+- **格级动画保持**：悬停/拖动透镜仍按 `1×1` 逐格取 `HoverState`（`cell:index:dr:dcl`），跨格元素不合并格→透镜动画不丢；元素只是叠在格上的视觉层。
+- **1 格 = 1 元素** 时退化为现有条目（`ui.primitives` 现有字段映射），视觉零回归。
+- **对话框与托盘同模型**：托盘入口 `ui.primitives[]`，对话框入口 `dialogs[]`（同一份 `cells + elements` 语义）；宿主只提供功能区画布、不决策插件内容。
+
+**任务表（r1 收尾，串行 T1.12 → T1.13 → T1.14；T1.15 并行收尾）**
+
+| # | 任务 | 文件与改动 | 验收 / 风险 |
+|---|---|---|---|
+| T1.12 | 单元格/元素双层模型 | `Core/Widgets/WidgetGrid.cs`：`WidgetGridLayout` 增 `Cells` 层（`col/row/span` 显式占用 + 合并矩形）与 `ElementPlacement`（相对合并矩形的逻辑像素 → 物理像素）；`WidgetRenderer.Draw` 绘制循环改为“每 placement 先画格级透镜 → 再按 `elements[]` 画元素”；`WidgetSceneItem` 增 `Elements[]`，`ui.primitives` 现有 `spanCols/spanRows/cellAnchor` 映射为 1 格 1 元素 | 1×1 视觉零回归（截图对比）；`--probe-grid` 通过；跨格仍逐格透镜；越界 lint 报错。风险：`EnsureGrid` 缓存失效路径 |
+| T1.13 | 声明式对话框 | 新建 `Widgets/DialogSpec.cs`（`cells` + `elements[]`，字段复用 `WidgetSettingField`）；`WidgetSpec` 增 `dialogs[]` + `ShowDialogSpec`；`WidgetSpecLinter` 增 `ValidateDialogs`（`col+span<=cols` 等，越出功能格报错）；`DialogRenderer` 增通用控件绘制（text / list / button / input / toggle / progress / image），与托盘共用面板 + 外延 chrome | `--lint` 覆盖越界用例；`MediaSourceDialog`（4×3）与 `folder-tray` 设置页改为 `dialogs[]`；无原生子窗口（纯自绘）；键盘/IME/焦点由 `ShellWindow` 承接。风险：现有 `MediaSourceDialog` 550 行自绘替换为通用控件 |
+| T1.14 | 复用渲染路径 | `RenderFrame` 抽象：托盘与对话框共用 `GlassSurface` + `RenderDevicePool` + `LiquidGlass.DrawPanel` + `TrayChrome` + `DisplayList`；**不合并**窗口外壳、WndProc、生命周期（`DialogWindow.Open` 触发/回收不变）；`ShellWindow` 保留各自 NC/指针/消息；托盘仍 WorkerW 子窗口，对话框仍顶层 `WS_POPUP` | 无视觉回归；两窗口消息面零合并（拖放/Shell 菜单在托盘；键盘/IME/焦点/捕获在对话框）；`DialogWindow.Open` / `MediaSourceDialog.Select` 签名语义不变 |
+| T1.15 | 对话框数据接入 + 规范 v1.4 | `folder-tray` 设置页、`media-control` 媒体源各自 `dialogs[]` 声明 `cells + elements`（`bind: media.sessions / selectedApp / folderPath / showHidden`）；`docs/plugin-spec-v1.md` 升 v1.4（§4.4 双层模型、`dialogs` 段、控件枚举、`bind/action` 清单）；`docs/schema/widget-manifest.schema.json` 同步；`--pack` 不收非法 dialog | 两份官方 manifest `--lint`/`--pack` 通过；组件管理（宿主编辑器）不声明化；`WidgetFrame` / ABI v4 字段不变（只增） |
+
+**r1 出口修订（M0b′）**：T1.12–T1.15 完成、`--lint`/`--list-widgets`/`--probe-grid` 通过、两插件视觉无回归；**S3 不做**；随后才 `git switch -c rebuild-r2` 进入 W2。若工期冲突，优先 T1.12/T1.13（模型与对话框），T1.14 可顺延至 r2 首步。
 
 ## 1. 现状与结构诊断（23:13 复查）
 
@@ -34,14 +69,16 @@
 
 | 项 | 值 |
 |---|---|
-| 发布产物 | 原生 AOT 单 exe **10.1 MB**（含静态链接 QuickJS 2.75 MB，仅依赖系统 DLL） |
-| 官方插件 | `dp.folder-tray` 1.1.0（脚本，caps 7999 偏宽）；`dp.media-control` 2.0.0（纯声明式，8247） |
-| 依赖 | Vortice D2D/D3D11/DXGI/DComp 3.9.0 + CsWin32 0.3.382 + QuickJS + .NET 8 NativeAOT；**无 WinRT / WASDK 依赖** |
+| 发布产物 | 原生 AOT 单 exe **10.1 MB**（含静态链接 QuickJS 2.75 MB，仅依赖系统 DLL）；✅ 2026-12-24 删 QuickJS 后待实测（预期 ~7–8 MB） |
+| 官方插件 | ✅ 均为纯声明式：`dp.folder-tray` 1.2.0（7223）、`dp.media-control` 2.0.0（8247）、`sample.system-resource` 1.4.0（831） |
+| 依赖 | Vortice D2D/D3D11/DXGI/DComp 3.9.0 + CsWin32 0.3.382 + .NET 8 NativeAOT；**无 QuickJS、无 WinRT / WASDK 依赖** |
 | exe 目录硬依赖 | `Core/ConfigStore.cs:79`（`ResolveRoot`）、`Program.cs:515`、`DialogWindow.cs:1250` |
 | 构建环境 | 离线 NuGet 缓存无 WASDK / Runtime 包；WinSDK 10.0.26100 含 `makeappx.exe`；AOT 需手动 MSVC `link.exe @link.rsp` |
 | 历史遗留 | `publish/widget-v3/widget.js` 已删（D5）；`widget-architecture-v3.md` 为 V2.0 历史设计；无 `DESKTOPALLET_PRODUCT_RETHINK.md` |
 
 ### 1.2 重复清单（唯一实现目标）
+
+> **状态备注（2026-12-24 16:41）**：本表为 12-23 23:13 代码盘点基线，下表多数 ⚠ 项已在 `c365733`（W1 完成）落地、且工作树已删除 QuickJS（W4 提前）。见 §1.3 的补充说明与 §0.2 的后续任务；本表保留作为基线对照，不再逐格改写。
 
 | 输出类 | 现状（处数 / 位置） | 唯一实现 |
 |---|---|---|
@@ -60,6 +97,8 @@
 | 数据·媒体选择 | `selectedApp` 键名 3 处硬编码；`items.media` 与 `media-control` 语义不一致 | `MediaSelection` + 声明化（T3.3） |
 
 ### 1.3 完成状态（23:13 实测）
+
+> **补充（2026-12-24 16:41 实测）**：`c365733` 已落地 W1 全部组件（`ShellWindow` / `DisplayList` / `HostActions` / `Catalog` / `ThemeService` / `DesktopMetricsService` / `ExtWindowLayout` / `PerfPresenter` / `InstanceStore` / `JsonText` / `WidgetCapabilityPolicy`；T1.9 删除 `GlassTitleBar.cs`、`Isolation.cs`）；工作树自 16:21 起已删除 QuickJS 与脚本宿主（`QuickJs.cs` / `ScriptRuntime.cs` / `WidgetIpc.cs` / `ScriptHost*` / `ScriptWidgetComponent.cs` / `vendor/quickjs-ng/`），`folder-tray` 1.2.0 为纯声明式（`entry:""`），`--lint` 对脚本包报错；对话框纯自绘（无原生子窗口）。**未提交**：以上变更尚未 commit/push；`DialogSpec` 仍不存在（§0.2 T1.13 任务）。
 
 - ✅ 已建：`WidgetCapabilityPolicy`、`InstanceStore`、`JsonText`；`ScriptWidgetComponent` 已全部改调三者；8 区外延化 + 光照精简已落地；`dotnet build` 0 错误。
 - ⚠ 未完成：`DeclarativeWidgetComponent` 仍自带 `LoadStore/SaveStore/AppendJsonString`（T1.1/T1.3 另一半）；`ResidentHost.ApplyMediaSource` 仍 `JsonObject`；`AppendJsonString` 仍 4 份、`Color4 C()` 仍 4 份；`ShellWindow`/`HostActions`/`DisplayList`/`DialogSpec`/`ThemeService`/`DesktopMetricsService`/`PerfPresenter`/`Catalog`/`MediaSelection` 均未创建；`GlassTitleBar.cs` 无引用、`Isolation.cs` 无调用方。
@@ -80,7 +119,7 @@
 | D1 | **仅支持 Windows 11**（放弃 Win10）；TFM 可升 `net8.0-windows10.0.22621.0`，manifest `MinVersion 10.0.22000.0` |
 | D2 | **Store + GitHub Release 双轨**：同一 manifest/产物，两套签名配置（Store 微软签名；Release 自签 + 证书/指纹说明） |
 | D3 | **MSIX 自包含**（`WindowsAppSDKSelfContained=true`，~150–250 MB）；不引 WASDK 元包，用组件子包 |
-| D4 | **不保留脚本引擎**：W4 删 QuickJS / `ScriptHost*` / `--host`；`folder-tray` 改声明式；`entry` 包 `--lint` 报错。**r1 期间保留 QuickJS** |
+| D4 | **不保留脚本引擎**：删 QuickJS / `ScriptHost*` / `--host`；`folder-tray` 改声明式；`entry` 包 `--lint` 报错。**✅ 已提前于 2026-12-24 落地（规范 v2.0，含 `system-resource` 声明式迁移）** |
 | D5 | **删除** `publish/widget-v3/widget.js`（已执行）；`PerfPresenter` 只服务声明式 `items.source=perf` |
 | D6 | **开放信任**（不设来源白名单）+ 对系统访问做风险管控（§2.1） |
 | D7 | **混合架构**：前端 `DialogSpec`/`DisplayList` 声明式，后端 `ShellWindow` 自绘 + WinUI 3 XAML 容器/原生输入控件（T3.2） |
@@ -142,7 +181,7 @@
 | T2.4 | 新建 `Package.appxmanifest` | `<Application Executable="DesktopPallet.exe" EntryPoint="Windows.FullTrustApplication">`；`<Capabilities>` 仅 `runFullTrust`；`<StartupTask>`；`<TargetDeviceFamily MinVersion="10.0.22000.0">`（Win11）；Store + 自签两套 `PublishProfile` | D2 双轨 |
 | T2.5 | `TrayIcon.cs` + `Core/ToolPaths.cs`（`AutoStart`） | 打包态开机启动走 `StartupTask.RequestEnableAsync`；未打包保持 HKCU `Run` | 需 WASDK 引用（随 T3.2） |
 | T2.6 | `DesktopPallet.Host.csproj` | 单项目 MSIX：`<WindowsPackageType>MSIX</WindowsPackageType>`、`<EnableMsixTooling>true</EnableMsixTooling>`、`<AppxManifest>`、`<PublishProfile>` ×2；`<WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>`（D3） | 包体 ~150–250 MB |
-| T2.7 | `ScriptHostClient.cs:71` | 命名管道加 `PipeSecurity`（当前用户 RW）；MSIX 下实测 `--host` 子进程连接 | **W2 最大不确定点**：失败则拆独立 `DesktopPallet.ScriptHost.exe`（r1 已删脚本时此条免做） |
+| T2.7 | ~~`ScriptHostClient.cs:71`~~ | **免做**（脚本宿主已删除，无命名管道/子进程） | — |
 | T2.8 | `DesktopProbe.cs`（`Embed`） | 实测 MSIX 全信任进程下 `SetParent(hwnd, WorkerW)` 与 `WorkerW` 定位 | 失败退回 `bottom-most` |
 
 **W2 出口（M1）**：自签 MSIX 安装 → 启动 → 两插件零改动加载 → `config.json` 在 `%LOCALAPPDATA%\DesktopPallet\config` → 文件夹托盘列目录、打开文件；Store 配置同样构建成功。
@@ -159,6 +198,8 @@
 - **验收**：导入 `media-control.zip` → 出现 → 启用 → 运行；损坏 zip 明确报错不落位；覆盖同 id 保留实例配置；`host.log` 有 `[audit]`；卸载清 `consent`/`widget-data/`。
 
 ### T3.2 混合架构对话框（D7，C 案）
+
+> **前置依赖（2026-12-24 增补，见 §0.2）**：r1 收尾的 T1.12–T1.14 已把「cells + elements 双层模型」与「对话框 `dialogs[]` → 共用渲染帧」落到 r1；本节只需在 r1 成果上叠加 WinUI 3 容器/原生输入控件（后端为可选），**不再从零设计 DialogSpec**。§0.2 的 S3（WorkerW 内嵌对话框）不做。
 
 **前端（唯一声明层）**：新建 `Widgets/DialogSpec.cs`（`Title/Cells/Fields[]/Actions[]/List?/Footer?`，字段复用 `WidgetSettingField`）——`CreateTray`(4×1)、`ChangePath`(同布局)、`WidgetManager`(7×2)、`MediaSource`(3×2)；宿主数据由 `HostActions` 注入，spec 不碰文件系统。`DialogWindow` 改为 `ShellWindow` 子类，内部 `DialogSpec → DisplayList` 渲染；`DialogWindow.Open(...)`、`MediaSourceDialog.Select(...)` 签名与返回语义不变；模态/键盘规则（回车/Esc/Tab/焦点陷阱）留在 `ShellWindow`。
 
@@ -194,13 +235,14 @@
 
 **W3 出口（M2）**：混合对话框 + 导入器 + 全局设置可用；`elevated` consent 与 `[audit]` 生效；脚本泄漏修复（或已删）。
 
-## W4 · 删脚本引擎 + 声明式等价（r2）
+## W4 · 删脚本引擎 + 声明式等价（✅ 2026-12-24 提前完成）
 
-- `publish/widget-v3/folder-tray/manifest.json` + `widget.js` → 纯声明式（`ui.primitives: items.source=fs` + `settings.fields`），删除脚本；回归：`hidden` 过滤读 `showHidden`、设置持久化、`titleCommandId:"openFolder"`、`target` 拖放/Shell 菜单、空文件夹文案。
-- 删 `Core/Widgets/QuickJs.cs`、`ScriptRuntime.cs`；删/改 `ScriptHostClient.cs`、`ScriptHostRunner.cs`、`ScriptWidgetComponent.cs`（`IWidgetComponent`/`WidgetRegistry` 去脚本分支或留空）。
-- `DesktopPallet.Host.csproj`：删 `DirectPInvoke Include="quickjs"`、`LinkerArg`、`QuickJsLib`；删 `vendor/quickjs-ng/build/*.lib`。
-- 脚本类包在 `--lint` 报错（“本版本核心不支持脚本入口”）。
-- **验收**：exe 再减 3–4 MB；`--list-widgets` 只列声明式插件；`folder-tray` 功能等价。
+- ✅ 删 `Core/Widgets/QuickJs.cs`、`ScriptRuntime.cs`、`WidgetIpc.cs`；删 `ScriptHostClient.cs`、`ScriptHostRunner.cs`、`ScriptWidgetComponent.cs`（共享契约迁至 `Framework/WidgetContracts.cs`）；`WidgetRegistry` 仅声明式分支；`Program.cs` 删 `--host`。
+- ✅ `DesktopPallet.Host.csproj` 删 QuickJS 静态链接（`DirectPInvoke` / `LinkerArg` / `QuickJsLib`）；`vendor/` 清空。
+- ✅ `publish/widget-v3/folder-tray`（1.2.0）与 `publish/widget-v3/system-resource`（`sample.system-resource` 1.4.0）均为纯声明式 `manifest.json`（`entry: ""`），脚本文件删除。
+- ✅ 脚本类包在 `--lint` 报错（“本版本核心不支持脚本入口”），`WidgetPackageReader.Pack` 忽略除 `manifest.json` 外内容。
+- ✅ 规范 v2.0（`docs/plugin-spec-v1.md`）、schema v2.0、`widgets/README.md`、`README.md` 同步。
+- ⚠ 余项：本次 AOT 实测 exe 体积（验收：再减 ~3 MB）；部署目录 `widgets/system-resource.zip` 替换为新包并目视验收。
 
 ## 3. 依赖与里程碑
 
@@ -233,7 +275,7 @@ T0 ─► T1.1 ─► T1.2 ─► T1.3 ─► T1.5 ─► T1.4 ─► T1.6 ─�
 
 ## 5. 相关文档
 
-- `docs/plugin-spec-v1.md` + `docs/schema/widget-manifest.schema.json` — 插件规范 v1（ABI v4）
+- `docs/plugin-spec-v1.md` + `docs/schema/widget-manifest.schema.json` — 插件规范 v2.0（纯声明式，ABI v4）
 - `docs/widget-architecture-v3.md`、`docs/widget-framework.md` — 架构（V2.0 历史 + V0.3.0 增补）
 - `docs/folder-tray-widget-design.md`、`docs/context-menu-native-plan.md`、`docs/hid-battery-widget-feasibility.md` — 组件设计 / 右键菜单计划 / 电池可行性
 - Ardot 画板：文件 `761071212560936`（01 桌面总览 / 02 8 区模型与组件管理 / 03 创建托盘·媒体源·规范）

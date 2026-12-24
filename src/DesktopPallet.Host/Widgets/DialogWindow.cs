@@ -28,13 +28,12 @@ internal enum DialogMode
 internal sealed class DialogWindow : ShellWindow, IDisposable
 {
     private const string ClassName = "DesktopPalletDialogWindow";
-    private const int EditId = 1001;
-    private const uint WM_APP_FOCUS = Win32.WM_APP + 42;
-    private const uint EM_SETCUEBANNER = 0x1501;
     private const uint ManagerTimerId = 1;
     private const int ManagerTimerIntervalMs = 1000;
     private const uint HoverTimerId = 2;
     private const int HoverTimerIntervalMs = 15;
+    private const uint CaretTimerId = 3;
+    private const int CaretTimerIntervalMs = 530;
 
     private static readonly Dictionary<IntPtr, DialogWindow> Instances = new();
     private static Win32.WndProc? _classProc;
@@ -58,11 +57,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private int _managerHoverControl = WidgetManagerScene.ControlNone;
     private int _managerHoverControlIndex = -1;
     private readonly IntPtr _hwnd;
-    private readonly IntPtr _edit;
-    private readonly IntPtr _oldEditProc;
-    private readonly Win32.WndProc _editProc;
-    private readonly IntPtr _editBrush;
-    private readonly IntPtr _editFont;
     private uint _dpi;
     private DesktopMetrics _metrics;
     private float _scale;
@@ -71,7 +65,13 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private bool _closePressed;
     private bool _hoverTimerOn;
     private long _hoverLastPaintMs;
-    private bool _editEmpty = true;
+    // 自绘文本输入框状态（创建托盘 / 更改路径）：文本 + 光标 + 选区锚点（-1 无选区）+ 闪烁。
+    private string _editText = "";
+    private int _editCaret;
+    private int _editSelectionStart = -1;
+    private bool _editFocused;
+    private bool _caretVisible;
+    private bool _caretTimerOn;
     private bool _disposed;
 
     public event Action? Saved;
@@ -129,13 +129,13 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             : DialogLayoutCalculator.LogicalHeight(_metrics);
         // 顶部外延带兼作拖动区（无独立标题栏）；外延为物理像素，不再二次缩放。
         _titleBarH = WidgetGeometry.ExtY(_metrics);
-        const uint style = Win32.WS_POPUP | Win32.WS_THICKFRAME | Win32.WS_CLIPCHILDREN;
+        // 只用 WS_POPUP：不加 WS_THICKFRAME（WM_NCCALCSIZE 返回 0 时边框扩张会凭空放大窗口 14px），
+        // 窗口物理尺寸精确等于八区模型外框，功能区落在整数格上。
+        const uint style = Win32.WS_POPUP | Win32.WS_CLIPCHILDREN;
         // 与托盘一致：DComp 合成交换链直接输出，无需系统重定向位图。
         const uint exStyle = Win32.WS_EX_NOREDIRECTIONBITMAP;
-        var rc = new Win32.RECT { Left = 0, Top = 0, Right = clientW, Bottom = clientH };
-        Win32.AdjustWindowRectExForDpi(ref rc, style, false, 0, _dpi);
-        int winW = rc.Right - rc.Left;
-        int winH = rc.Bottom - rc.Top;
+        int winW = clientW;
+        int winH = clientH;
 
         Win32.GetCursorPos(out var cursor);
         var monitor = Win32.MonitorFromPoint(cursor, Win32.MONITOR_DEFAULTTONEAREST);
@@ -185,41 +185,9 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
 
         ApplyDwmChrome();
 
-        // 原生 EDIT 子窗口（输入/IME/剪贴板沿用系统组件）；组件管理界面没有输入框
+        // 纯自绘窗口：不再创建原生 EDIT 子窗口（WS_EX_NOREDIRECTIONBITMAP + DComp 下原生子窗口会透出桌面壁纸）；
+        // 输入框文本、选区、光标与 IME 提交结果由 DialogRenderer 绘制、本窗口处理键盘/剪贴板。
         UpdateSceneLayout(clientW, clientH);
-        _editProc = EditProc;
-        if (mode == DialogMode.WidgetManager)
-        {
-            _editFont = IntPtr.Zero;
-            _edit = IntPtr.Zero;
-            _editBrush = IntPtr.Zero;
-            _oldEditProc = IntPtr.Zero;
-        }
-        else
-        {
-            var e = _scene.Layout.EditNative;
-            _editFont = Win32.CreateFontW(-(int)Math.Round(14 * _scale), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI");
-            _edit = Win32.CreateWindowExW(0, "EDIT", "",
-                Win32.WS_CHILD | Win32.WS_VISIBLE | Win32.WS_TABSTOP | Win32.ES_LEFT | Win32.ES_AUTOHSCROLL,
-                (int)e.X, (int)e.Y, (int)e.Width, (int)e.Height,
-                _hwnd, new IntPtr(EditId), Win32.GetModuleHandleW(null), IntPtr.Zero);
-            if (_edit != IntPtr.Zero)
-            {
-                Win32.SendMessageW(_edit, Win32.WM_SETFONT, _editFont, new IntPtr(1));
-                Win32.SendMessageW(_edit, (uint)Win32.EM_LIMITTEXT, new IntPtr(32767), IntPtr.Zero);
-                Win32.SetWindowTheme(_edit, _scene.IsLight ? "Explorer" : "DarkMode_Explorer", null);
-                Win32.SendMessageStringW(_edit, EM_SETCUEBANNER, new IntPtr(1), "输入文件夹路径");
-                var bgColor = _scene.IsLight ? 0xFFFFFFu : 0x2B2B2Bu;
-                _editBrush = Win32.CreateSolidBrush(ColorRef(bgColor));
-                _oldEditProc = Win32.SetWindowLongPtr(_edit, Win32.GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(_editProc));
-            }
-            else
-            {
-                _editBrush = IntPtr.Zero;
-                _oldEditProc = IntPtr.Zero;
-            }
-        }
-
         _renderer = new DialogRenderer(_hwnd, clientW, clientH);
 
         string initial = "";
@@ -236,17 +204,10 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 initial = w.FolderPath;
             }
         }
-        if (_edit != IntPtr.Zero && initial.Length > 0)
-        {
-            Win32.SetWindowTextW(_edit, initial);
-            _editEmpty = initial.Length == 0;
-            Win32.SendMessageW(_edit, (uint)Win32.EM_SETSEL, IntPtr.Zero, new IntPtr(-1));
-        }
-        else
-        {
-            _editEmpty = true;
-        }
-        _scene.EditEmpty = _editEmpty;
+        _editText = initial;
+        _editCaret = initial.Length;
+        _editSelectionStart = -1;
+        SyncEditScene();
 
         Win32.ShowWindow(_hwnd, Win32.SW_SHOW);
         Win32.UpdateWindow(_hwnd);
@@ -257,9 +218,12 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             Win32.SetTimer(_hwnd, (UIntPtr)ManagerTimerId, ManagerTimerIntervalMs, IntPtr.Zero);
             Win32.SetFocus(_hwnd);
         }
-        else if (_edit != IntPtr.Zero)
+        else
         {
-            Win32.SetFocus(_edit);
+            _editFocused = true;
+            _caretVisible = true;
+            Win32.SetFocus(_hwnd);
+            SyncCaretTimer(true);
         }
         Invalidate();
     }
@@ -318,8 +282,10 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     {
         Win32.ShowWindow(_hwnd, Win32.SW_SHOW);
         Win32.SetForegroundWindow(_hwnd);
-        if (_edit != IntPtr.Zero) Win32.SetFocus(_edit);
-        else Win32.SetFocus(_hwnd);
+        Win32.SetFocus(_hwnd);
+        _editFocused = true;
+        _caretVisible = true;
+        SyncCaretTimer(true);
     }
 
     private void ApplyDwmChrome()
@@ -386,37 +352,239 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         if (_hwnd != IntPtr.Zero) Win32.InvalidateRect(_hwnd, IntPtr.Zero, false);
     }
 
-    private IntPtr EditProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
+    // ---------------- 自绘文本输入框（创建托盘 / 更改路径） ----------------
+
+    private void SyncEditScene()
     {
-        switch (msg)
+        string editText = _editText ?? "";
+        _scene.EditText = editText;
+        _scene.EditCaret = _editCaret;
+        _scene.EditSelectionStart = _editSelectionStart;
+        _scene.EditEmpty = editText.Length == 0;
+        _scene.EditFocused = _editFocused;
+        _scene.ShowCaret = _editFocused && _caretVisible;
+    }
+
+    private void SyncCaretTimer(bool active)
+    {
+        if (active && !_caretTimerOn)
         {
-            case Win32.WM_KEYDOWN:
-                if (wParam.ToInt64() == Win32.VK_RETURN)
-                {
-                    Win32.PostMessageW(_hwnd, Win32.WM_APP_SUBMIT, IntPtr.Zero, IntPtr.Zero);
-                    return IntPtr.Zero;
-                }
-                if (wParam.ToInt64() == Win32.VK_ESCAPE)
-                {
-                    Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                    return IntPtr.Zero;
-                }
-                break;
-            case Win32.WM_CHAR:
-                if (wParam.ToInt64() == Win32.VK_RETURN || wParam.ToInt64() == Win32.VK_ESCAPE || wParam.ToInt64() == Win32.VK_TAB)
-                {
-                    return IntPtr.Zero;
-                }
-                break;
-            case Win32.WM_SETFOCUS:
-            case Win32.WM_KILLFOCUS:
-            {
-                var r = Win32.CallWindowProcW(_oldEditProc, hWnd, msg, wParam, lParam);
-                Win32.PostMessageW(_hwnd, WM_APP_FOCUS, IntPtr.Zero, IntPtr.Zero);
-                return r;
-            }
+            Win32.SetTimer(_hwnd, (UIntPtr)CaretTimerId, CaretTimerIntervalMs, IntPtr.Zero);
+            _caretTimerOn = true;
         }
-        return Win32.CallWindowProcW(_oldEditProc, hWnd, msg, wParam, lParam);
+        else if (!active && _caretTimerOn)
+        {
+            Win32.KillTimer(_hwnd, (UIntPtr)CaretTimerId);
+            _caretTimerOn = false;
+        }
+    }
+
+    /// <summary>编辑后重置光标为可见并重新计时闪烁周期。</summary>
+    private void ResetCaretBlink()
+    {
+        _caretVisible = true;
+        if (_caretTimerOn)
+        {
+            Win32.KillTimer(_hwnd, (UIntPtr)CaretTimerId);
+            Win32.SetTimer(_hwnd, (UIntPtr)CaretTimerId, CaretTimerIntervalMs, IntPtr.Zero);
+        }
+    }
+
+    private bool HasEditSelection => _editSelectionStart >= 0 && _editSelectionStart != _editCaret;
+
+    private (int a, int b) EditSelectionRange()
+    {
+        int caret = Math.Clamp(_editCaret, 0, _editText.Length);
+        int anchor = Math.Clamp(_editSelectionStart, 0, _editText.Length);
+        return anchor <= caret ? (anchor, caret) : (caret, anchor);
+    }
+
+    private string SelectedEditText()
+    {
+        if (!HasEditSelection) return "";
+        var (a, b) = EditSelectionRange();
+        return _editText.Substring(a, b - a);
+    }
+
+    private void DeleteEditSelection()
+    {
+        if (!HasEditSelection) { _editSelectionStart = -1; return; }
+        var (a, b) = EditSelectionRange();
+        _editText = _editText.Remove(a, b - a);
+        _editCaret = a;
+        _editSelectionStart = -1;
+    }
+
+    private void InsertEditText(string text)
+    {
+        if (string.IsNullOrEmpty(text) || _editText.Length >= 32767) return;
+        if (text.Length > 32767 - _editText.Length) text = text.Substring(0, 32767 - _editText.Length);
+        if (HasEditSelection) DeleteEditSelection();
+        int caret = Math.Clamp(_editCaret, 0, _editText.Length);
+        _editText = _editText.Insert(caret, text);
+        _editCaret = caret + text.Length;
+        _editSelectionStart = -1;
+        _scene.Error = "";
+        ResetCaretBlink();
+        Invalidate();
+    }
+
+    private void DeleteEditBackOrForward(int direction)
+    {
+        if (HasEditSelection)
+        {
+            DeleteEditSelection();
+        }
+        else if (direction < 0 && _editCaret > 0)
+        {
+            _editText = _editText.Remove(_editCaret - 1, 1);
+            _editCaret--;
+        }
+        else if (direction > 0 && _editCaret < _editText.Length)
+        {
+            _editText = _editText.Remove(_editCaret, 1);
+        }
+        else
+        {
+            return;
+        }
+        _scene.Error = "";
+        ResetCaretBlink();
+        Invalidate();
+    }
+
+    private void MoveEditCaret(int delta, bool extend)
+    {
+        if (!extend && HasEditSelection)
+        {
+            var (a, b) = EditSelectionRange();
+            _editCaret = delta < 0 ? a : b;
+            _editSelectionStart = -1;
+        }
+        else
+        {
+            if (extend && _editSelectionStart < 0) _editSelectionStart = _editCaret;
+            _editCaret = Math.Clamp(_editCaret + delta, 0, _editText.Length);
+            if (extend && _editSelectionStart == _editCaret) _editSelectionStart = -1;
+        }
+        ResetCaretBlink();
+        Invalidate();
+    }
+
+    private void MoveEditCaretTo(int pos, bool extend)
+    {
+        int target = Math.Clamp(pos, 0, _editText.Length);
+        if (!extend)
+        {
+            _editSelectionStart = -1;
+            _editCaret = target;
+        }
+        else
+        {
+            if (_editSelectionStart < 0) _editSelectionStart = _editCaret;
+            _editCaret = target;
+            if (_editSelectionStart == _editCaret) _editSelectionStart = -1;
+        }
+        ResetCaretBlink();
+        Invalidate();
+    }
+
+    private void SelectAllEdit()
+    {
+        if (_editText.Length == 0) return;
+        _editSelectionStart = 0;
+        _editCaret = _editText.Length;
+        ResetCaretBlink();
+        Invalidate();
+    }
+
+    private void CopySelection(bool cut)
+    {
+        string selected = SelectedEditText();
+        if (selected.Length == 0) return;
+        SetClipboardText(selected);
+        if (cut) DeleteEditSelection();
+        ResetCaretBlink();
+        Invalidate();
+    }
+
+    private void PasteClipboard()
+    {
+        string text = GetClipboardText();
+        if (text.Length == 0) return;
+        var sb = new System.Text.StringBuilder(text.Length);
+        foreach (char ch in text) if (ch >= 32 && ch != 127) sb.Append(ch);
+        InsertEditText(sb.ToString());
+    }
+
+    private string GetClipboardText()
+    {
+        try
+        {
+            if (!Win32.OpenClipboard(_hwnd)) return "";
+            try
+            {
+                var h = Win32.GetClipboardData(Win32.CF_UNICODETEXT);
+                if (h == IntPtr.Zero) return "";
+                var p = Win32.GlobalLock(h);
+                if (p == IntPtr.Zero) return "";
+                try { return Marshal.PtrToStringUni(p) ?? ""; }
+                finally { Win32.GlobalUnlock(h); }
+            }
+            finally { Win32.CloseClipboard(); }
+        }
+        catch { return ""; }
+    }
+
+    private void SetClipboardText(string text)
+    {
+        try
+        {
+            if (!Win32.OpenClipboard(_hwnd)) return;
+            try
+            {
+                Win32.EmptyClipboard();
+                int bytes = (text.Length + 1) * 2;
+                var h = Win32.GlobalAlloc(Win32.GMEM_MOVEABLE, (UIntPtr)bytes);
+                if (h == IntPtr.Zero) return;
+                var p = Win32.GlobalLock(h);
+                if (p == IntPtr.Zero) { Win32.GlobalFree(h); return; }
+                Marshal.Copy(text.ToCharArray(), 0, p, text.Length);
+                Marshal.WriteInt16(p, text.Length * 2, 0);
+                Win32.GlobalUnlock(h);
+                Win32.SetClipboardData(Win32.CF_UNICODETEXT, h);
+            }
+            finally { Win32.CloseClipboard(); }
+        }
+        catch { }
+    }
+
+    private void OnEditKeyDown(int vk)
+    {
+        bool ctrl = (Win32.GetKeyState(Win32.VK_CONTROL) & 0x8000) != 0;
+        bool shift = (Win32.GetKeyState(Win32.VK_SHIFT) & 0x8000) != 0;
+        if (ctrl)
+        {
+            switch (vk)
+            {
+                case Win32.VK_A: SelectAllEdit(); return;
+                case Win32.VK_C: CopySelection(false); return;
+                case Win32.VK_X: CopySelection(true); return;
+                case Win32.VK_V: PasteClipboard(); return;
+            }
+            return;
+        }
+        switch (vk)
+        {
+            case Win32.VK_RETURN: Submit(); return;
+            case Win32.VK_ESCAPE: Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero); return;
+            case Win32.VK_BACK: DeleteEditBackOrForward(-1); return;
+            case Win32.VK_DELETE: DeleteEditBackOrForward(1); return;
+            case Win32.VK_LEFT: MoveEditCaret(-1, shift); return;
+            case Win32.VK_RIGHT: MoveEditCaret(1, shift); return;
+            case Win32.VK_HOME: MoveEditCaretTo(0, shift); return;
+            case Win32.VK_END: MoveEditCaretTo(_editText.Length, shift); return;
+        }
     }
 
     private int HitButton(int x, int y)
@@ -450,7 +618,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     }
                     else
                     {
-                        _scene.EditFocused = _edit != IntPtr.Zero && Win32.GetFocus() == _edit;
+                        SyncEditScene();
                         _renderer.Draw(_scene);
                     }
                     _hoverLastPaintMs = Environment.TickCount64;
@@ -467,33 +635,11 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 if (w > 0 && h > 0)
                 {
                     UpdateSceneLayout(w, h);
-                    var e = _scene.Layout.EditNative;
-                    if (_edit != IntPtr.Zero)
-                    {
-                        Win32.SetWindowPos(_edit, IntPtr.Zero, (int)e.X, (int)e.Y, (int)e.Width, (int)e.Height,
-                            Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
-                    }
                     _renderer.Resize(w, h);
                     Invalidate();
                 }
                 return IntPtr.Zero;
             }
-            case Win32.WM_CTLCOLOREDIT:
-            {
-                if (_editBrush != IntPtr.Zero)
-                {
-                    var hdc = wParam;
-                    uint bg = _scene.IsLight ? 0xFFFFFFu : 0x2B2B2Bu;
-                    uint fg = _scene.IsLight ? 0x1F1814u : 0xFAF7F5u;
-                    Win32.SetTextColor(hdc, ColorRef(fg));
-                    Win32.SetBkColor(hdc, ColorRef(bg));
-                    return _editBrush;
-                }
-                break;
-            }
-            case WM_APP_FOCUS:
-                Invalidate();
-                return IntPtr.Zero;
             case Win32.WM_MOUSEMOVE:
             {
                 var (x, y) = ClientXY(lParam);
@@ -532,7 +678,9 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     Invalidate();
                 }
                 bool hand = hit != DialogButton.None || closeHover;
-                Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(hand ? Win32.IDC_HAND : Win32.IDC_ARROW)));
+                bool iBeam = !hand && _scene.Layout.EditBox.Contains(x, y);
+                int cursorId = hand ? Win32.IDC_HAND : (iBeam ? Win32.IDC_IBEAM : Win32.IDC_ARROW);
+                Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(cursorId)));
                 EnsureMouseLeaveTracking(hWnd);
                 return IntPtr.Zero;
             }
@@ -574,6 +722,17 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                         LoadManagerInstances();
                         Invalidate();
                     }
+                    return IntPtr.Zero;
+                }
+                // 点击编辑框：聚焦并把光标放到末尾（清空选区），不抢占按钮按压逻辑。
+                if (_scene.Layout.EditBox.Contains(x, y))
+                {
+                    _editFocused = true;
+                    _editSelectionStart = -1;
+                    _editCaret = _editText.Length;
+                    Win32.SetFocus(_hwnd);
+                    ResetCaretBlink();
+                    Invalidate();
                     return IntPtr.Zero;
                 }
                 int hit = HitButton(x, y);
@@ -629,12 +788,44 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             }
             case Win32.WM_KEYDOWN:
             {
+                int vk = (int)wParam.ToInt64();
                 if (_mode == DialogMode.WidgetManager)
                 {
-                    OnManagerKeyDown((int)wParam.ToInt64());
+                    OnManagerKeyDown(vk);
                     return IntPtr.Zero;
                 }
-                break;
+                OnEditKeyDown(vk);
+                return IntPtr.Zero;
+            }
+            case Win32.WM_CHAR:
+            case Win32.WM_IME_CHAR:
+            {
+                if (_mode == DialogMode.WidgetManager) break;
+                int code = (int)wParam.ToInt64();
+                if (code >= 32 && code != 127) InsertEditText(((char)code).ToString());
+                return IntPtr.Zero;
+            }
+            case Win32.WM_SETFOCUS:
+            {
+                if (_mode != DialogMode.WidgetManager)
+                {
+                    _editFocused = true;
+                    _caretVisible = true;
+                    SyncCaretTimer(true);
+                    Invalidate();
+                }
+                return IntPtr.Zero;
+            }
+            case Win32.WM_KILLFOCUS:
+            {
+                if (_mode != DialogMode.WidgetManager)
+                {
+                    _editFocused = false;
+                    _caretVisible = false;
+                    SyncCaretTimer(false);
+                    Invalidate();
+                }
+                return IntPtr.Zero;
             }
             case Win32.WM_MOUSEWHEEL:
             {
@@ -667,6 +858,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 break;
             }
             case Win32.WM_TIMER:
+                if (wParam.ToInt64() == CaretTimerId)
+                {
+                    if (_editFocused)
+                    {
+                        _caretVisible = !_caretVisible;
+                        Invalidate();
+                    }
+                    return IntPtr.Zero;
+                }
                 if (wParam.ToInt64() == HoverTimerId)
                 {
                     // 悬浮高光聚焦收敛动画：逐帧重绘直到收敛完成；窗口不可见/被遮挡长时间无绘制时自动停表
@@ -842,7 +1042,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             string tier = it.IsolationTier.ToLowerInvariant() switch
             {
                 "inproc" => "进程内（内置）",
-                "quickjs-vm" => "QuickJS 脚本",
+                "declarative-host" => "声明式（宿主渲染）",
                 _ => it.IsolationTier,
             };
             _managerScene.Footer = $"版本：{ver} · 隔离：{tier} · {it.Columns}×{it.Rows}";
@@ -1017,6 +1217,9 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
         }
         catch { }
+        Win32.GetClientRect(_hwnd, out var cr);
+        if (cr.Right - cr.Left > 0 && cr.Bottom - cr.Top > 0)
+            UpdateSceneLayout(cr.Right - cr.Left, cr.Bottom - cr.Top);
         Invalidate();
     }
 
@@ -1040,15 +1243,12 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     {
         string path = PickFolderPath(_hwnd, "选择文件夹");
         if (path.Length == 0) return;
-        if (_edit != IntPtr.Zero)
-        {
-            Win32.SetWindowTextW(_edit, path);
-            Win32.SendMessageW(_edit, (uint)Win32.EM_SETSEL, IntPtr.Zero, new IntPtr(-1));
-            Win32.SetFocus(_edit);
-        }
-        _editEmpty = false;
+        _editText = path;
+        _editCaret = path.Length;
+        _editSelectionStart = -1;
         _scene.EditEmpty = false;
         _scene.Error = "";
+        ResetCaretBlink();
         Invalidate();
     }
 
@@ -1112,7 +1312,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private void Submit()
     {
         if (_scene.Error.StartsWith("该托盘已不存在", StringComparison.Ordinal)) return;
-        string raw = _edit != IntPtr.Zero ? Win32.GetWindowTextString(_edit) : "";
+        string raw = _editText ?? "";
         raw = raw.Trim().Trim('"').Trim();
         if (raw.Length == 0)
         {
@@ -1222,12 +1422,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                         // 忽略损坏的包
                     }
                 }
-                foreach (var dir in Directory.EnumerateDirectories(root))
-                {
-                    if (File.Exists(Path.Combine(dir, "widget.js"))
-                        && string.Equals(Path.GetFileName(dir), "dp.folder-tray", StringComparison.OrdinalIgnoreCase))
-                        return true;
-                }
             }
             catch
             {
@@ -1274,9 +1468,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         ThemeService.Shared.Changed -= OnThemeChanged;
         Instances.Remove(_hwnd);
         if (ReferenceEquals(Current, this)) Current = null;
+        SyncCaretTimer(false);
         try { _renderer.Dispose(); } catch { }
-        if (_editBrush != IntPtr.Zero) Win32.DeleteObject(_editBrush);
-        if (_editFont != IntPtr.Zero) Win32.DeleteObject(_editFont);
         if (_quitOnDestroy) Win32.PostQuitMessage(0);
     }
 

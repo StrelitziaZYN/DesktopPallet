@@ -1,29 +1,28 @@
-# DesktopPallet 官方插件规范 v1.2
+# DesktopPallet 官方插件规范 v2.0
 
-> 适用版本：core ABI v4（DesktopPallet V0.3.0 起）；v1.1 新增 `media-control` 原语与 `zones.top.buttons` 按钮组；v1.2 增补 §11 后续机制（原语新增机制、`settings.fields` 对脚本生效、`widget-data/` 缓存 API、Canvas 通道），只增不改。  
+> 适用版本：core ABI v4（DesktopPallet V0.3.0 起）。演进：v1.1 新增 `media-control` 原语与 `zones.top.buttons` 按钮组；v1.2 增补 §11 后续机制；v1.3 新增 `ui.titleCommand` / `ui.emptyTextHidden` / `items.hiddenField` / `settings.fields[].type="folder"`；**v2.0 为破坏性版本：插件仅支持纯声明式（`ui` 必填、`entry` 必须为空），脚本入口（QuickJS）已从核心移除**。
 
 > 规范由 `DesktopPallet.Core.Widgets.WidgetSpec`（模型 + 校验器）实现，`DesktopPallet.exe --lint` 与组件加载期共用同一套规则；  
-> JSON Schema 见 [`docs/schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)。
+> JSON Schema 见 [`docs/schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（`$id: widget-manifest-v2.json`）。
 
 ## 1. 设计取向
 
-1. **声明式为主**：绝大多数插件（媒体控制、系统指标、静态条目）只需在 `manifest.json` 里声明 `ui` / `settings` / `zones`，**不需要入口脚本**；宿主把声明编译为 display-list 帧，用统一渲染器绘制（含 Liquid Glass 面板）。
-2. **脚本为扩展**：需要动态逻辑时再提供 `entry`（`widget.js`，QuickJS），与 `ui` 不冲突；`ui` + `entry` 并存时，脚本可覆盖/补充条目。
+1. **纯声明式**：所有插件只需在 `manifest.json` 里声明 `ui` / `settings` / `zones`，**不需要也不允许入口脚本**；宿主把声明编译为 display-list 帧，用统一渲染器绘制（含 Liquid Glass 面板）。`entry` 必须为 `""`（或省略），非空即被 `--lint` 拒绝、加载期拒绝。
+2. **数据由宿主提供**：条目、数值、进度等数据一律通过原语的 `source`（`fs` / `perf` / `media` / `static`）与 `field` 声明，由宿主按能力位读取；插件不携带任何可执行代码。
 3. **能力显式声明**：凡触及敏感数据（文件作用域、Shell 动作、媒体会话、性能快照）的能力位必须在 `capabilities` 中声明并通过校验，否则 `--lint` 报错、加载期拒绝。
-4. **向后兼容**：规范只增不改。新增字段/原语/选项源属于小版本更新（`y+1`）；破坏性变更新开 `v2` 文档。
+4. **规范版本**：v1.x 只增不改；v2.0 移除脚本入口属破坏性变更，已另开 v2 文档（本文件）。
 
 ## 2. 包格式
 
 ```
 media-control.zip
-├── manifest.json      # 必需：清单
-├── widget.js          # 可选：入口脚本（entry 指向；纯声明式插件可省略）
-└── assets/            # 可选：脚本资源
+└── manifest.json      # 唯一必需且唯一的入口文件：清单 + 声明式 UI
 ```
 
-- 打包：`DesktopPallet.exe --pack --dir <发布目录> --out <x.zip> [--id … --name … --version … --kind … --caps … --columns … --rows … --interval … --min-abi … --entry …]`；`--dir` 含 `manifest.json` 时以清单为准并先执行 lint。
+- 组件包内只读取 `manifest.json`（`--pack` 会忽略目录中的其它文件，如遗留的 `widget.js`）；`assets/` 等附加文件不再被脚本入口引用。
+- 打包：`DesktopPallet.exe --pack --dir <发布目录> --out <x.zip> [--id … --name … --version … --kind … --caps … --columns … --rows … --interval … --min-abi …]`；`--dir` 含 `manifest.json` 时以清单为准并先执行 lint。`--entry` 参数已移除。
 - 校验：`DesktopPallet.exe --lint <manifest.json | 插件目录 | .zip>`，通过输出 `lint ok: …`，否则逐条列出错误并返回非零退出码。
-- 不做签名/信任校验：`widgets/` 目录即授权，运行期由能力门控与作用域校验约束行为。
+- 不做签名/信任校验：`widgets/` 目录即授权，运行期由能力位门控、作用域校验与只读快照约束行为。
 
 ## 3. manifest.json 字段
 
@@ -36,25 +35,25 @@ media-control.zip
 | `version` | string | 是 | `x.y.z`（可带 `-pre` / `+build`） |
 | `kind` | string | 否 | 旧版内置映射键（如 `folder-tray` / `media-control`）；新插件可省略，使用 `id` |
 | `icon` | string | 否 | 标题图标别名（见 §7） |
-| `entry` | string | 条件 | 入口脚本名（默认 `widget.js`）；有 `ui` 且纯声明式时为 `""`；无 `ui` 时必填且以 `.js` 结尾 |
+| `entry` | string | 否 | **必须为空串（或省略）**；保留字段仅用于识别旧脚本包，非空时 `--lint` 报错「本版本核心不支持脚本入口」 |
 | `minCoreAbi` | int | 是 | 最低 ABI；v1 规范与 `media` 能力要求 `>= 4`，取值 `[1, 4]` |
 | `capabilities` | int(位掩码) | 是 | 能力位集合（§6），不得含未定义位 |
 | `columns` / `rows` | int | 是 | 建议初始尺寸（格）：`columns ∈ [1,12]`，`rows ∈ [1,16]` |
 | `intervalMs` | int | 否 | 刷新间隔毫秒（`>= 0`） |
-| `memoryLimitMb` | int | 否 | v1.2 可选：脚本 runtime 内存上限 MB（`[4,256]`）；未声明时宿主取默认 16 MB |
-| `ui` | object | 否 | 声明式 UI（§4） |
+| `ui` | object | 是 | 声明式 UI（§4）；v2.0 起必填 |
 | `settings` | object | 否 | 设置表单 schema（§5），界面由宿主统一渲染 |
 | `zones` | object | 否 | 插件开放区槽位声明（§5.2） |
 
-> `isolation` 为历史兼容字段（v2 原生 DLL 沙箱），v3/v4 脚本统一在宿主 `--host` 进程内 QuickJS 运行，插件无需声明。
+> `isolation` 为历史兼容字段（v2 原生 DLL 沙箱）；v3/v4 曾有脚本宿主，v2.0 起脚本引擎与 `--host` 进程已从核心移除，组件一律由宿主进程内声明式引擎渲染（隔离档位 `declarative-host`）。`memoryLimitMb` 字段随脚本 runtime 一并移除。
 
 ## 4. `ui` —— 声明式 UI
 
 ```jsonc
 "ui": {
-  "title": "媒体控制",          // 默认标题；空则取 name
-  "icon": "media",             // 标题图标别名（可选）
-  "emptyText": "当前没有正在播放媒体的应用",  // 无内容占位文案
+  "title": "系统资源",            // 默认标题；空则取 name
+  "icon": "perf",               // 标题图标别名（可选）
+  "status": "单击查看详情 · 设置内可排序/开关", // 常态帧默认状态栏文案（v2.0，可选）
+  "emptyText": "系统指标暂不可用", // 无内容占位文案
   "primitives": [ /* 内容原语，按顺序铺入功能区网格，每项占一格 */ ]
 }
 ```
@@ -63,7 +62,7 @@ media-control.zip
 
 | `type` | 用途 | 必需/关键字段 | 数据来源与能力要求 |
 | --- | --- | --- | --- |
-| `items` | 条目网格（每格一个条目） | `source` | `fs`（作用域文件）需 `File`；`perf`（系统指标）需 `Performance`；`media`（媒体会话）需 `Media`；`static`（内联条目）需 `items[]` |
+| `items` | 条目网格（每格一个条目） | `source`（`fs` 可配 `hiddenField`，见 §11.5；`perf` 可配 `orderField` / `enabledField`，见 §4.4） | `fs`（作用域文件）需 `File`；`perf`（系统指标）需 `Performance`；`media`（媒体会话）需 `Media`；`static`（内联条目）需 `items[]` |
 | `media` | 当前媒体摘要（单块） | — | 需 `Media` |
 | `media-control` | 媒体控制复合布局（黑胶封面 + 歌曲信息 + 进度条，见 §4.3） | — | 需 `Media` |
 | `button` | 单按钮 | `command`（命令 id） | 点击回传 `command` |
@@ -71,7 +70,9 @@ media-control.zip
 | `progress` | 进度条 | `field`（perf 字段路径） | 需 `Performance`；`value` 可作静态 0..1 值 |
 | `text` | 纯文本 | `text` | 无 |
 
-通用可选字段：`icon`（图标别名）、`tooltip`、`text`、`unit`（数值/进度单位后缀）、`value`（静态 0..1 或数值）、`action`（仅 `items.fs`，v1 仅 `open`）、`items`（`items.static` 的内联条目）、`spanCols` / `spanRows` / `cellAnchor`（功能区标准单元格布局声明，见 §4.2）。
+通用可选字段：`icon`（图标别名）、`tooltip`、`text`、`unit`（数值/进度单位后缀）、`value`（静态 0..1 或数值）、`action`（仅 `items.fs`，v1 仅 `open`）、`hiddenField`（仅 `items.fs`，隐藏过滤开关键，v1.3）、`orderField` / `enabledField`（仅 `items.perf`，v2.0，见 §4.4）、`items`（`items.static` 的内联条目）、`spanCols` / `spanRows` / `cellAnchor`（功能区标准单元格布局声明，见 §4.2）。
+
+`ui` 另有可选字段：`titleCommand`（v1.3，点击标题回传宿主的命令，当前仅 `"openFolder"`，需 `Shell` 能力位）、`emptyTextHidden`（v1.3，条目全部被隐藏过滤跳过时的占位文案，为空回退 `emptyText`）、`status`（v2.0，常态帧状态栏默认文案，为空则状态栏留空）；有实例时标题优先取实例显示名（如文件夹名），否则回退 `ui.title` / `name` 与 `ui.icon`。
 
 ### 4.2 功能区标准单元格与布局声明
 
@@ -80,7 +81,7 @@ media-control.zip
 - **单元格尺寸与对齐**：单元格宽高严格等于桌面图标网格单元（`DesktopMetrics.CellWidth × CellHeight`），显示区原点与桌面图标网格原点对齐；桌面网格度量（图标尺寸/间距/DPI/分辨率）变化时宿主实时重算，插件不接触像素坐标。
 - **插件声明**：每个元素通过 `spanCols`（占列数，默认 `1`，范围 `[1,12]`）、`spanRows`（占行数，默认 `1`，范围 `[1,16]`）声明占用格子数量，通过 `cellAnchor` 声明内容框在其所占单元格区域内的九宫格锚点（默认 `topCenter`，取值 `topLeft/topCenter/topRight/centerLeft/center/centerRight/bottomLeft/bottomCenter/bottomRight`）。
 - **宿主落位与绘制**：宿主按声明顺序从左上起行优先寻找首个可容纳的连续空格，跨格元素按二维占位表避让不重叠；元素内容（图标 + 名称 + 可选副文本/进度条）先按所占单元格实际大小适配（必要时缩小图标或文本区），再按 `cellAnchor` 放入单元格，并在单元格矩形内裁剪，保证图标与文本不溢出、不被裁切、不压到相邻单元格或外延工具区。`1×1` + `topCenter` 为默认，与单格网格逐项一致。
-- **声明位置**：`ui.primitives[]` 上的布局字段作用于该原语产生的全部条目（`items.fs/perf/media`、`button`、`value`、`progress`、`text`）；`items.static` 的内联条目可在条目对象上单独声明 `spanCols` / `spanRows` / `cellAnchor` 覆盖原语级声明（未声明的字段继承原语级声明）。脚本插件直接在帧条目上返回同名字段。
+- **声明位置**：`ui.primitives[]` 上的布局字段作用于该原语产生的全部条目（`items.fs/perf/media`、`button`、`value`、`progress`、`text`）；`items.static` 的内联条目可在条目对象上单独声明 `spanCols` / `spanRows` / `cellAnchor` 覆盖原语级声明（未声明的字段继承原语级声明）。
 
 ```jsonc
 "primitives": [
@@ -108,16 +109,49 @@ media-control.zip
 
 宿主落位使用与 §4.2 相同的标准单元格 `Pack` 判定，保证封面、信息区与外延工具区不重叠、不溢出。
 
+### 4.4 `items.source=perf` —— 系统指标排序与显隐（v2.0）
+
+`items.source=perf` 由宿主 `PerfPresenter` 输出系统指标条目（CPU / 内存 / GPU / 各磁盘分区 / 网络 / 音量 / 电池 / 运行时间），每条带稳定且跨 tick 不变的指标 id（宿主内部写入条目的 `CommandId`：`cpu`、`mem`、`gpu`、`disk:<挂载点>`、`net`、`volume`、`battery`、`uptime`）。原语可声明两个实例存储键（均为可选，需 `Performance` 能力位）：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `orderField` | string | 实例存储中保存指标 id 顺序的 JSON 数组（如 `["cpu","mem","gpu"]`）。声明后渲染按该顺序排列，新增而未记录的指标按原顺序追加到末尾；设置页 `perfItems` 拖拽排序（命令 `reorder:<from>:<to>`）写回该键。 |
+| `enabledField` | string | 实例存储中保存 `{ "<指标 id>": true/false }` 的 JSON 对象。值为 `false` 的指标不显示；缺省视为显示。 |
+
+与 `settings.fields[].type="perfItems"`（§5.1）配合时：设置页把每个指标渲染成一行可点击、可拖拽的条目，单击切换 `enabledField` 对应布尔值，拖动调整并写回 `orderField`。常态帧点击任意指标条目则退出设置并在约 3 秒内以该指标的 tooltip 作为状态栏文案（覆盖 `ui.status`）。
+
+```jsonc
+"ui": {
+  "title": "系统资源",
+  "icon": "perf",
+  "status": "单击查看详情 · 设置内可排序/开关",
+  "emptyText": "系统指标暂不可用",
+  "primitives": [
+    { "type": "items", "source": "perf", "orderField": "order", "enabledField": "enabled" }
+  ]
+},
+"settings": {
+  "status": "单击切换显示/隐藏 · 拖动排序",
+  "fields": [
+    { "key": "perfItems", "type": "perfItems", "label": "监控项",
+      "orderField": "order", "enabledField": "enabled", "help": "单击切换显示/隐藏 · 拖动排序" }
+  ]
+}
+```
+
+> 存储格式为普通 JSON：顺序键为字符串数组、显隐键为布尔映射，直接兼容旧版脚本插件写入的 `{"order":[...],"enabled":{"uptime":false}}`，无需迁移。`orderField` / `enabledField` 仅允许出现在 `source=perf` 的原语上。
+
 ## 5. 设置与槽位
 
 ### 5.1 `settings.fields[]`
 
 ```jsonc
 "settings": {
+  "status": "单击切换显示/隐藏 · 拖动排序",  // 设置页状态栏文案（v2.0，可选；为空用宿主默认文案）
   "fields": [
     {
       "key": "visibleApps",          // 实例存储键（同一 manifest 内唯一），必填
-      "type": "multiSelect",         // toggle | select | multiSelect | number | text，必填
+      "type": "multiSelect",         // toggle | select | multiSelect | number | text | folder | perfItems，必填
       "label": "显示的应用",          // 必填
       "help": "说明文案",
       "default": "",
@@ -129,6 +163,8 @@ media-control.zip
 ```
 
 - 表单由宿主统一渲染（`BuildSettingsFrame`），插件不写 UI 代码。
+- `type: "folder"`（v1.3，需 `File` 能力位）：显示实例 `folderPath`（空则显示实例显示名或「未设置」），点击由宿主弹出更改路径对话框，选中后写回实例配置并重载；不读写实例存储键。
+- `type: "perfItems"`（v2.0，需 `Performance` 能力位）：必须同时声明 `orderField` 与 `enabledField`（语义及存储格式见 §4.4）。设置页为每个系统指标生成一行（`setting:perf-toggle:<id>` 切换显隐、`reorder:<from>:<to>` 拖拽排序），行副文本显示「已显示 / 已隐藏」，tooltip「单击隐藏/显示 · 拖动排序」。
 - `optionsSource: "media.apps"` 取当前存在媒体会话的全部应用（第三方音乐软件、浏览器网页媒体等），设置页多选；未选择时默认显示全部。
 - 选择结果保存在实例私有存储（`config/widgets/<widgetId>/<instanceId>.json`），键即 `key`。
 
@@ -151,7 +187,7 @@ media-control.zip
 ```
 
 - `icon` 必填且必须是图标别名；`commandId` 必填；`tooltip` 可选。
-- 点击槽位时宿主把 `commandId` 作为命令交给插件执行（脚本插件在 `onCommand` 中处理；声明式媒体命令由宿主直接执行 `media.toggle/next/prev`）。
+- 点击槽位时宿主把 `commandId` 作为命令交给声明式引擎执行（媒体类由宿主直接执行 `media.toggle/next/prev`，其余 `commandId` 回传为交互事件，由声明式组件按命令处理）。
 - **`top.buttons`（v1.1）**：上边区可改为声明**按钮组**（最多 5 个），每项含 `icon` / `commandId` / `tooltip`；按钮作为整体**水平居中固定在上外延带顶部中央**，不受内容变化影响。声明 `buttons` 后该区忽略单槽位的 `icon/commandId/tooltip`。`playpause` 在按钮组中按当前媒体源播放状态动态切换为 `pause` / `play`。
 
 ```jsonc
@@ -176,7 +212,7 @@ media-control.zip
 | 3 | 8 | `DesktopMetrics` | 桌面网格度量（图标尺寸/间距/DPI/原点） |
 | 4 | 16 | `LocalStorage` | 实例配置目录读写 |
 | 5 | 32 | `Theme` | 深/浅色主题信息 |
-| 6 | 64 | `Canvas` | 内容区位图画布的自绘能力（脚本扩展仍可使用） |
+| 6 | 64 | `Canvas` | 内容区位图画布的自绘能力（保留，当前核心未启用） |
 | 7 | 128 | `Network` | 默认不授予（保留） |
 | 8 | 256 | `System` | 只读系统指标 |
 | 9 | 512 | `Performance` | 系统性能快照（CPU/内存/磁盘/网络） |
@@ -240,20 +276,48 @@ media-control.zip
 }
 ```
 
-### 8.2 脚本插件（`entry` 存在）
+### 8.2 声明式文件夹托盘 `dp.folder-tray`（1.2.0）
 
-`publish/widget-v3/folder-tray`（manifest `dp.folder-tray` 1.1.0，`minCoreAbi: 4`，`entry = "widget.js"`）维持脚本路径；脚本可见能力仍由 `capabilities` 白名单逐项门控（含 `dp.store` / `dp.fs` / `dp.shell`）。文件夹托盘的每个条目在帧中显式声明 `spanCols/spanRows/cellAnchor`（`1×1` + `topCenter`），并利用 `dp.fsData.entries[].hidden` 与 `dp.store` 实现「显示/隐藏隐藏文件」设置；设置页的「更改文件夹路径…」通过 `dp.shell.pickFolder()` 由 Core 弹原生选择器、写回实例配置并重载实例。
+`publish/widget-v3/folder-tray`（`kind: "folder-tray"`，`entry: ""`，`minCoreAbi: 4`，`capabilities: 7223` = Render|Interact|Timer|LocalStorage|Theme|File|Shell|FileOps）已迁为纯声明式（r1，Spec v1.3）：`items.source=fs` 由宿主枚举实例 `folderPath` 一层内容，`settings.fields` 由宿主持久化与渲染。v1.1 脚本版（`widget.js`）已删除。
 
-> 迁移说明：系统资源示例脚本（原 `publish/widget-v3/widget.js`）已按路线图 D5 删除；`folder-tray` 计划在 `rebuild-r2` 迁为声明式（`items.source=fs` + `settings.fields`）。规范本身按 §1.4 “只增不改”维持，脚本扩展位保留。
+```json
+{
+  "ui": {
+    "title": "文件夹", "icon": "folder",
+    "emptyText": "此文件夹为空", "emptyTextHidden": "此文件夹仅包含隐藏项目",
+    "titleCommand": "openFolder",
+    "primitives": [{ "type": "items", "source": "fs", "action": "open", "hiddenField": "showHidden" }]
+  },
+  "settings": { "fields": [
+    { "key": "folderPath", "type": "folder", "label": "更改文件夹路径…", "help": "选择要显示的新文件夹路径（立即生效）" },
+    { "key": "showHidden", "type": "toggle", "label": "显示隐藏文件", "default": "false",
+      "help": "切换是否显示具有隐藏属性的文件和文件夹（立即生效并持久保存）" }
+  ] }
+}
+```
+
+- 条目 `target` = 枚举名（与旧脚本 `ref` 一致），图标/缩略图/双击打开/Shell 右键菜单/拖放沿用宿主作用域管线；`1×1` + `topCenter` 为默认布局。
+- `showHidden` 开关为关时跳过含 `Hidden` 属性的条目（现有实例存储 `showHidden` 布尔值可直接复用，无需迁移）；标题取实例显示名（文件夹名），点击标题回传 `openFolder`。
+- 「更改文件夹路径…」触发宿主更改路径对话框（`pickFolder` 效果），保存后写回实例配置并重载。
+
+### 8.3 声明式系统资源 `sample.system-resource`（1.4.0）
+
+`publish/widget-v3/system-resource`（`kind: "system-resource"`，`entry: ""`，`minCoreAbi: 4`，`capabilities: 831` = Render|Interact|Timer|LocalStorage|Theme|System|Performance）为纯声明式（v2.0）：单一 `items.source=perf` 原语 + `settings.fields[].type="perfItems"`，manifest 见 §4.4 示例。原 1.3.0 QuickJS 脚本版（`entry: "widget.js"`）已随脚本引擎一并移除，部署包 `widgets/system-resource.zip` 仅含本 `manifest.json`。
+
+- 指标显隐开关、拖拽排序：`enabled` / `order` 实例存储键（与旧脚本版存储兼容）。
+- 点击指标条目查看详情：退出设置并以指标 tooltip 作为状态栏文案约 3 秒。
+- 状态栏文案：常态 `ui.status`，设置页 `settings.status`。
+
+> 版本沿革：v1.x 曾支持 `entry` 指向的 `widget.js`（宿主 `--host` 进程内 QuickJS 运行）；v2.0 起 QuickJS 引擎、`ScriptHost*` 与 `--host` 子进程已从代码与构建中彻底移除，核心仅加载声明式插件（`--list-widgets` 隔离档位统一为 `declarative-host`）。现有旧脚本包（`entry` 非空）会被 `--lint` 与加载期拒绝并给出明确提示。
 
 ## 9. 校验规则（`--lint`）
 
 `WidgetSpecLinter.Validate` 当前规则：
 
 1. 基础：`id` 格式；`name` 非空；`version` 形如 `x.y.z`；`minCoreAbi ∈ [1, 4]`；`columns ∈ [1,12]`；`rows ∈ [1,16]`；`intervalMs >= 0`；`capabilities` 无未定义位。
-2. 入口：无 `ui` 时 `entry` 必填且以 `.js` 结尾；有 `ui` 时校验 `primitives` 非空。
-3. `ui`：`icon` 合法；原语 `type ∈ {items, media, media-control, button, value, progress, text}`（`media`/`media-control` 需 `Media` 位）；`items.source ∈ {fs, perf, media, static}`；`fs` 需 `File`、`perf` 需 `Performance`、`media` 需 `Media`；`static` 必须有 `items`；`button` 必须有 `command`；`value`/`progress` 必须有 `field` 且需 `Performance`；`text` 必须有 `text`；`action` 仅 `open`；布局字段 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值（或空串按默认 `topCenter`），原语及其 `items` 条目均校验。
-4. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text}`；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`；`optionsSource` 仅 `media.apps` 且需 `Media`。
+2. 入口（v2.0）：`entry` 必须为空，非空报「本版本核心不支持脚本入口（仅支持声明式插件，entry 必须为空）」；`ui` 必填，缺失报「声明式插件必须声明 ui.primitives」；`ui.primitives` 至少一项。
+3. `ui`：`icon` 合法；`titleCommand` ∈ {`openFolder`}（v1.3）；原语 `type ∈ {items, media, media-control, button, value, progress, text}`（`media`/`media-control` 需 `Media` 位）；`items.source ∈ {fs, perf, media, static}`；`fs` 需 `File`、`perf` 需 `Performance`、`media` 需 `Media`；`static` 必须有 `items`；`button` 必须有 `command`；`value`/`progress` 必须有 `field` 且需 `Performance`；`text` 必须有 `text`；`action` 仅 `open`；`hiddenField` 仅 `items.fs` 可声明，且必须引用 `settings.fields[]` 中 `type=toggle` 的键（v1.3）；`orderField` / `enabledField` 仅 `items.source=perf` 支持（v2.0）；布局字段 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值（或空串按默认 `topCenter`），原语及其 `items` 条目均校验。`ui.status` / `settings.status` 为自由文本。
+4. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text, folder, perfItems}`（`folder` 需 `File` 位，v1.3；`perfItems` 需 `Performance` 位且必须声明 `orderField` 与 `enabledField`，v2.0）；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`；`optionsSource` 仅 `media.apps` 且需 `Media`。
 5. `zones`：键 ∈ `{top, bottomRight, left}`；`icon` 合法；`commandId` 必填。声明 `buttons` 时：仅 `top` 区允许、最多 5 项、逐项校验 `icon`（合法别名）与 `commandId`（必填），且忽略单槽位字段。
 
 ## 10. JSON Schema
@@ -275,13 +339,9 @@ media-control.zip
 
 新原语只描述「数据 → 条目」，不得携带插件自带的绘制代码；画面、动作、数据三类输出各只保留一处宿主实现。
 
-### 11.2 `settings.fields` 对脚本生效
+### 11.2 `settings.fields` 对脚本生效（v2.0 起废止）
 
-`settings.fields[]` 不再限于纯声明式插件：脚本插件（`entry` 存在）也可声明，设置表单由宿主统一渲染（`DialogSpec → DisplayList`），脚本不再自行拼装设置帧。
-
-- 命令前缀 `setting:toggle:` / `setting:cycle:` / `setting:multi-all:` / `setting:multi:` 由宿主解释，读写统一走 `InstanceStore`（值一律 JSON 文本）；
-- `type` 取值与校验规则同 §5.1；`multiSelect` 的 `optionsSource` 仍仅 `media.apps` 且需 `Media`；
-- 落地阶段：`rebuild-r2`（T3.3）。v1.2 仅声明契约，当前脚本插件的 `settingsFrame()` 仍按 §8.2 工作。
+原计划让脚本插件也声明 `settings.fields`；v2.0 已移除脚本引擎，所有插件均为声明式，设置表单由宿主统一渲染（§5.1）。本条仅保留为历史记录。
 
 ### 11.3 `widget-data/` 缓存 API
 
@@ -294,3 +354,12 @@ media-control.zip
 ### 11.4 Canvas 通道
 
 `Canvas` 位（`1<<6`）保留为内容区自绘通道，未来经共享内存位图（预乘 BGRA + 热点）在宿主进程内交换；v1.2 仅记录通道位置与登记要求，不改变 §6 中「默认不授予」的状态，也不纳入 `WidgetCapabilityPolicy.Allowed`。宿主 WinUI 3 / MSIX 化后，该通道的完整性级别与 DirectComposition 截图限制须重新实测。
+
+### 11.5 v1.3 声明式增量（文件夹托盘声明化）
+
+v1.3 只增不改，旧 manifest 仍通过 `--lint`；四处同源登记（§11.1）：
+
+1. `ui.titleCommand`（枚举 `openFolder`）：声明式组件写入帧的 `TitleCommandId`，点击标题栏回传该命令；需 `Shell` 能力位（实例 `folderPath` 有效时打开文件夹）。
+2. `ui.emptyTextHidden`：条目全部被隐藏过滤跳过时的占位文案；为空回退 `ui.emptyText`。实例标题优先取实例显示名（如文件夹名），设置页标题/图标同源。
+3. `items.hiddenField`：仅 `items.source=fs`，引用 `settings.fields[]` 中 `type=toggle` 的键；开关为关/缺省时跳过 `FileAttributes.Hidden` 条目。实现位于 `DeclarativeWidgetComponent.AppendItemsSource`。
+4. `settings.fields[].type = "folder"`：设置表单显示实例 `folderPath`（空则实例显示名或「未设置」），命令 `setting:pick:<key>` 由宿主派发 `pickFolder` 效果弹出更改路径对话框；需 `File` 能力位。

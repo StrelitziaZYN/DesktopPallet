@@ -1,0 +1,41 @@
+{
+  "id": "sample.system-resource",
+  "name": "系统资源",
+  "description": "系统资源监视器：CPU / 内存 / GPU / 磁盘 / 网络 / 音量 / 电池 / 运行时间（纯声明式，宿主统一渲染）",
+  "author": "DesktopPallet",
+  "version": "1.4.0",
+  "kind": "system-resource",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 831,
+  "columns": 3,
+  "rows": 3,
+  "intervalMs": 2000,
+  "ui": {
+    "title": "系统资源",
+    "icon": "perf",
+    "status": "单击查看详情 · 设置内可排序/开关",
+    "emptyText": "系统指标暂不可用",
+    "primitives": [
+      {
+        "type": "items",
+        "source": "perf",
+        "orderField": "order",
+        "enabledField": "enabled"
+      }
+    ]
+  },
+  "settings": {
+    "status": "单击切换显示/隐藏 · 拖动排序",
+    "fields": [
+      {
+        "key": "perfItems",
+        "type": "perfItems",
+        "label": "监控项",
+        "orderField": "order",
+        "enabledField": "enabled",
+        "help": "单击切换显示/隐藏 · 拖动排序"
+      }
+    ]
+  }
+}

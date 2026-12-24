@@ -18,22 +18,26 @@ namespace DesktopPallet.Host.Rendering;
 /// </summary>
 internal static class LiquidGlass
 {
-    /// <summary>玻璃基底不透明度：90%（230/255）。</summary>
+    /// <summary>托盘玻璃基底不透明度：90%（230/255），透出桌面属材质设计。</summary>
     private const byte PanelAlpha = 230;
+
+    /// <summary>对话框玻璃基底不透明度：完全不透明（255），避免对话框透出桌面背景。</summary>
+    public const byte DialogPanelAlpha = 255;
 
     /// <summary>
     /// 在 rect 内绘制 Liquid Glass 面板（rect 为物理像素，radius/scale 为已缩放尺寸）。
+    /// alpha 为基底不透明度：托盘默认 <see cref="PanelAlpha"/>，对话框传 <see cref="DialogPanelAlpha"/>。
     /// noise / accent 参数为兼容既有调用点保留，基底为纯色，不再叠加噪点/柔光/内阴影等杂色层。
     /// </summary>
     public static void DrawPanel(ID2D1DeviceContext dc, ID2D1Bitmap1? noise, RectangleF rect, float radius, float scale,
-        bool light, byte accentR, byte accentG, byte accentB)
+        bool light, byte accentR, byte accentG, byte accentB, byte alpha = PanelAlpha)
     {
-        DrawGlassPanel(dc, rect, radius, scale, light, accentR, accentG, accentB);
+        DrawGlassPanel(dc, rect, radius, scale, light, accentR, accentG, accentB, alpha);
     }
 
     /// <summary>Liquid Glass 玻璃面板（ID2D1RenderTarget 版本，与 <see cref="DrawPanel"/> 完全一致）。</summary>
     public static void DrawGlassPanel(ID2D1RenderTarget rt, RectangleF rect, float radius, float scale,
-        bool light, byte accentR, byte accentG, byte accentB)
+        bool light, byte accentR, byte accentG, byte accentB, byte alpha = PanelAlpha)
     {
         float w = rect.Width, h = rect.Height;
         if (w <= 2f || h <= 2f) return;
@@ -41,8 +45,8 @@ internal static class LiquidGlass
         var rr = new RoundedRectangle(rect, r, r); // 唯一边缘路径：填充与描边共用
 
         using (var b = rt.CreateSolidColorBrush(light
-                   ? Fluent2.C(255, 255, 255, PanelAlpha)
-                   : Fluent2.C(36, 40, 54, PanelAlpha)))
+                   ? Fluent2.C(255, 255, 255, alpha)
+                   : Fluent2.C(36, 40, 54, alpha)))
         {
             rt.FillRoundedRectangle(rr, b);
         }

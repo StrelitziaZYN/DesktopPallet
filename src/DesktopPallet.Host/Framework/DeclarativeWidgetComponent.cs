@@ -29,6 +29,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     private bool _settingsMode;
     private bool _disposed;
     private long _sequence;
+    private int _hiddenSkipped;
+    // perf 指标条目：单击条目时把详情（tooltip）作为状态栏文案短暂展示（对齐旧系统资源脚本行为）。
+    private readonly Dictionary<string, string> _perfTooltips = new(StringComparer.Ordinal);
+    private string _statusOverride = "";
+    private long _statusOverrideAt;
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
 
     public event Action<WidgetEffect>? EffectRequested;
@@ -131,14 +136,24 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 
     private string DefaultIcon => !string.IsNullOrWhiteSpace(_manifest.Ui?.Icon) ? _manifest.Ui!.Icon : _manifest.Icon;
 
+    /// <summary>实例标题：优先实例显示名（如文件夹名），否则回退 manifest 声明标题/组件名。</summary>
+    private string InstanceTitle => _instance != null && !string.IsNullOrWhiteSpace(_instance.DisplayName)
+        ? _instance.DisplayName
+        : DefaultTitle;
+
     private WidgetFrame BuildFrame()
     {
         var ui = _manifest.Ui;
+        string status = ui?.Status ?? "";
+        if (_statusOverride.Length > 0 && Environment.TickCount64 - _statusOverrideAt <= 3000)
+            status = _statusOverride;
         var frame = new WidgetFrame
         {
-            Title = DefaultTitle,
+            Title = InstanceTitle,
             Icon = DefaultIcon,
             EmptyText = ui?.EmptyText ?? "",
+            Status = status,
+            TitleCommandId = string.IsNullOrWhiteSpace(ui?.TitleCommand) ? "" : ui!.TitleCommand.Trim(),
             Sequence = ++_sequence,
         };
         AppendZoneSlots(frame);
@@ -151,11 +166,16 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             : null;
         var perfRoot = perfDoc?.RootElement ?? default;
 
+        _hiddenSkipped = 0;
+        _perfTooltips.Clear();
         foreach (var p in ui.Primitives)
         {
             if (p == null) continue;
             AppendPrimitive(frame.Items, p, perfRoot);
         }
+        // 条目全部被隐藏过滤跳过时使用专用占位文案（如「此文件夹仅包含隐藏项目」）。
+        if (frame.Items.Count == 0 && _hiddenSkipped > 0 && !string.IsNullOrWhiteSpace(ui.EmptyTextHidden))
+            frame.EmptyText = ui.EmptyTextHidden;
         return frame;
     }
 
@@ -326,11 +346,27 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 if ((_descriptor.Capabilities & WidgetCapability.File) == 0) return;
                 string root = _instance?.FolderPath ?? "";
                 if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return;
+                // hiddenField 引用 settings.fields 的 toggle 键：为关/缺省时跳过具有 Hidden 属性的条目。
+                string hiddenKey = (p.HiddenField ?? "").Trim();
+                bool showHidden = false;
+                if (hiddenKey.Length > 0)
+                {
+                    var toggle = FindField(hiddenKey);
+                    showHidden = _store.GetBool(hiddenKey,
+                        toggle != null && string.Equals(toggle.Default, "true", StringComparison.OrdinalIgnoreCase));
+                }
                 var entries = FolderReader.Read(root);
-                int n = Math.Min(entries.Count, ScopeEntryLimit);
-                for (int i = 0; i < n; i++)
+                int added = 0;
+                for (int i = 0; i < entries.Count; i++)
                 {
                     var e = entries[i];
+                    if (hiddenKey.Length > 0 && !showHidden && (e.Attributes & (uint)FileAttributes.Hidden) != 0)
+                    {
+                        _hiddenSkipped++;
+                        continue;
+                    }
+                    if (added >= ScopeEntryLimit) break;
+                    added++;
                     items.Add(new WidgetFrameItem
                     {
                         Text = e.Name,
@@ -341,7 +377,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 }
                 break;
             case "perf":
-                PerfPresenter.BuildItems(items, perfRoot);
+                AppendPerfItems(items, p, perfRoot);
                 break;
             case "media":
                 AppendMediaItems(items);
@@ -363,6 +399,116 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 }
                 break;
         }
+    }
+
+    /// <summary>
+    /// items.source=perf：由 PerfPresenter 生成完整指标条目后，按 orderField（存储的 id 数组）
+    /// 合并排序（未知/新指标按默认顺序追加到末尾），并按 enabledField（存储的 { id: bool } 对象）
+    /// 跳过显式关闭的指标；默认全部显示。
+    /// </summary>
+    private void AppendPerfItems(List<WidgetFrameItem> output, WidgetPrimitiveDef p, JsonElement perfRoot)
+    {
+        var raw = new List<WidgetFrameItem>();
+        PerfPresenter.BuildItems(raw, perfRoot);
+        foreach (var it in raw)
+        {
+            if (!string.IsNullOrEmpty(it.CommandId)) _perfTooltips[it.CommandId] = it.Tooltip;
+        }
+        var ordered = OrderPerfItems(raw, p.OrderField ?? "");
+        Dictionary<string, bool>? enabled = string.IsNullOrWhiteSpace(p.EnabledField)
+            ? null
+            : ReadEnabledMap(p.EnabledField!);
+        foreach (var it in ordered)
+        {
+            if (enabled != null && enabled.TryGetValue(it.CommandId, out bool on) && !on) continue;
+            output.Add(it);
+        }
+    }
+
+    private List<WidgetFrameItem> OrderPerfItems(List<WidgetFrameItem> raw, string orderKey)
+    {
+        if (string.IsNullOrWhiteSpace(orderKey)) return raw;
+        var ids = MergePerfOrder(raw, orderKey);
+        var map = new Dictionary<string, WidgetFrameItem>(StringComparer.Ordinal);
+        foreach (var it in raw)
+            if (!string.IsNullOrEmpty(it.CommandId) && !map.ContainsKey(it.CommandId)) map[it.CommandId] = it;
+        var result = new List<WidgetFrameItem>(ids.Count);
+        foreach (var id in ids)
+            if (map.TryGetValue(id, out var it)) result.Add(it);
+        return result;
+    }
+
+    /// <summary>合并保存顺序与默认顺序：保留已保存的相对顺序（丢弃已不存在的指标），新指标按默认顺序追加。</summary>
+    private List<string> MergePerfOrder(List<WidgetFrameItem> raw, string orderKey)
+    {
+        var defaults = new List<string>(raw.Count);
+        foreach (var it in raw)
+            if (!string.IsNullOrEmpty(it.CommandId) && !defaults.Contains(it.CommandId)) defaults.Add(it.CommandId);
+        var merged = new List<string>();
+        if (!string.IsNullOrWhiteSpace(orderKey))
+        {
+            foreach (var id in _store.GetStringList(orderKey))
+                if (defaults.Contains(id) && !merged.Contains(id)) merged.Add(id);
+        }
+        foreach (var id in defaults)
+            if (!merged.Contains(id)) merged.Add(id);
+        return merged;
+    }
+
+    private Dictionary<string, bool> ReadEnabledMap(string key)
+    {
+        var map = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var raw = _store.GetRaw(key);
+        if (string.IsNullOrWhiteSpace(raw)) return map;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.True || prop.Value.ValueKind == JsonValueKind.False)
+                        map[prop.Name] = prop.Value.GetBoolean();
+                }
+            }
+        }
+        catch { }
+        return map;
+    }
+
+    private void WriteEnabledMap(string key, Dictionary<string, bool> map)
+    {
+        var sb = new StringBuilder(64);
+        sb.Append('{');
+        bool first = true;
+        foreach (var kv in map)
+        {
+            if (!first) sb.Append(',');
+            first = false;
+            JsonText.AppendString(sb, kv.Key);
+            sb.Append(':').Append(kv.Value ? "true" : "false");
+        }
+        sb.Append('}');
+        _store.SetRaw(key, sb.ToString());
+    }
+
+    private List<WidgetFrameItem> BuildPerfRawItems()
+    {
+        var raw = new List<WidgetFrameItem>();
+        if ((_descriptor.Capabilities & WidgetCapability.Performance) == 0) return raw;
+        using var perfDoc = JsonDocument.Parse(SystemPerformanceProbe.Shared.TryGetSnapshot(500));
+        PerfPresenter.BuildItems(raw, perfDoc.RootElement);
+        return raw;
+    }
+
+    private WidgetSettingField? FindPerfItemsField()
+    {
+        var fields = _manifest.Settings?.Fields;
+        if (fields == null) return null;
+        foreach (var f in fields)
+            if (f != null && string.Equals((f.Type ?? "").Trim(), "perfItems", StringComparison.OrdinalIgnoreCase))
+                return f;
+        return null;
     }
 
     private void AppendMediaItems(List<WidgetFrameItem> items)
@@ -523,15 +669,17 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 
     private WidgetFrame BuildSettingsFrame()
     {
+        var schema = _manifest.Settings;
         var frame = new WidgetFrame
         {
-            Title = _descriptor.DisplayName + " · 设置",
-            Icon = DefaultIcon,
-            Status = "设置：由插件 schema 声明，宿主统一渲染",
+            Title = InstanceTitle + " · 设置",
+            Icon = "settings",
+            Status = schema?.Status is { Length: > 0 } customStatus
+                ? customStatus
+                : "设置：由插件 schema 声明，宿主统一渲染",
             Sequence = ++_sequence,
         };
         frame.Slots.Add(new WidgetFrameSlot { Slot = "topLeft", Icon = "back", CommandId = "back", Tooltip = "返回" });
-        var schema = _manifest.Settings;
         if (schema?.Fields == null || schema.Fields.Count == 0)
         {
             frame.Items.Add(new WidgetFrameItem { Text = "此插件无可配置项", Tooltip = "该插件未声明 settings schema" });
@@ -626,6 +774,47 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                             });
                         }
                     }
+                    break;
+                }
+                case "perfItems":
+                {
+                    // 系统指标逐项显隐 + 拖拽排序（v2.0）：列表来自 PerfPresenter 与 orderField/enabledField 合并结果。
+                    var raw = BuildPerfRawItems();
+                    var ordered = OrderPerfItems(raw, f.OrderField ?? "");
+                    var enabledMap = string.IsNullOrWhiteSpace(f.EnabledField)
+                        ? new Dictionary<string, bool>(StringComparer.Ordinal)
+                        : ReadEnabledMap(f.EnabledField!);
+                    foreach (var it in ordered)
+                    {
+                        string id = it.CommandId;
+                        if (id.Length == 0) continue;
+                        bool on = !(enabledMap.TryGetValue(id, out bool v) && !v);
+                        frame.Items.Add(new WidgetFrameItem
+                        {
+                            Text = it.Text,
+                            SubText = on ? "已显示" : "已隐藏",
+                            Icon = it.Icon,
+                            CommandId = "setting:perf-toggle:" + id,
+                            Tooltip = (on ? "单击隐藏" : "单击显示") + " · 拖动排序",
+                        });
+                    }
+                    break;
+                }
+                case "folder":
+                {
+                    // 实例文件夹路径（v1.3）：显示当前 folderPath，点击由宿主弹出更改路径对话框。
+                    string folder = _instance?.FolderPath ?? "";
+                    string sub = folder.Length > 0
+                        ? folder
+                        : (!string.IsNullOrWhiteSpace(_instance?.DisplayName) ? _instance!.DisplayName : "未设置");
+                    frame.Items.Add(new WidgetFrameItem
+                    {
+                        Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
+                        SubText = sub,
+                        Icon = "folder",
+                        CommandId = "setting:pick:" + f.Key,
+                        Tooltip = string.IsNullOrWhiteSpace(f.Help) ? "选择要显示的文件夹路径" : f.Help,
+                    });
                     break;
                 }
                 default:
@@ -738,6 +927,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         if ((_descriptor.Capabilities & WidgetCapability.Interact) == 0) return new WidgetResult { Handled = false };
         lock (_gate)
         {
+            if (id.StartsWith("reorder:", StringComparison.Ordinal))
+            {
+                HandlePerfReorder(id);
+                return new WidgetResult { Handled = true };
+            }
             if (id == "settings")
             {
                 // 有媒体能力时始终弹出媒体源选择窗口：即使当前 0/1 个源，也让用户看到
@@ -767,6 +961,13 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 _settingsMode = false;
                 return new WidgetResult { Handled = true };
             }
+            if (id.StartsWith("setting:pick:", StringComparison.Ordinal))
+            {
+                // folder 类型设置项：交由宿主弹出更改路径对话框（选中后写回实例配置并重载）。
+                try { EffectRequested?.Invoke(new WidgetEffect { InstanceId = InstanceId, Type = "pickFolder" }); }
+                catch (Exception ex) { Log("pick-folder-fail: " + ex.Message); }
+                return new WidgetResult { Handled = true };
+            }
             if (id.StartsWith("setting:", StringComparison.Ordinal))
             {
                 HandleSettingCommand(id);
@@ -788,8 +989,34 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 catch (Exception ex) { Log("pick-folder-fail: " + ex.Message); }
                 return new WidgetResult { Handled = true };
             }
+            // 指标条目单击：退出设置并将该项详情作为状态栏文案短暂展示。
+            if (_perfTooltips.TryGetValue(id, out string? tip))
+            {
+                _settingsMode = false;
+                _statusOverride = tip;
+                _statusOverrideAt = Environment.TickCount64;
+                return new WidgetResult { Handled = true };
+            }
         }
         return new WidgetResult { Handled = true };
+    }
+
+    /// <summary>perfItems 设置页拖拽排序：reorder:&lt;from&gt;:&lt;to&gt; 作用于合并后的完整指标顺序并写回 orderField。</summary>
+    private void HandlePerfReorder(string id)
+    {
+        if (!_settingsMode) return;
+        var f = FindPerfItemsField();
+        if (f == null || string.IsNullOrWhiteSpace(f.OrderField)) return;
+        var parts = id.Split(':');
+        if (parts.Length != 3) return;
+        if (!int.TryParse(parts[1], out int from) || !int.TryParse(parts[2], out int to)) return;
+        var raw = BuildPerfRawItems();
+        var order = MergePerfOrder(raw, f.OrderField);
+        if (from < 0 || to < 0 || from >= order.Count || to >= order.Count || from == to) return;
+        string moved = order[from];
+        order.RemoveAt(from);
+        order.Insert(to, moved);
+        _store.SetStringList(f.OrderField, order);
     }
 
     private void HandleSettingCommand(string id)
@@ -813,6 +1040,17 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             int idx = f.Options.IndexOf(current);
             int next = (idx + 1) % f.Options.Count;
             _store.SetString(key, f.Options[next]);
+            return;
+        }
+        if (rest.StartsWith("perf-toggle:", StringComparison.Ordinal))
+        {
+            string metricId = rest.Substring("perf-toggle:".Length);
+            var pf = FindPerfItemsField();
+            if (pf == null || string.IsNullOrWhiteSpace(pf.EnabledField)) return;
+            var map = ReadEnabledMap(pf.EnabledField);
+            bool on = !(map.TryGetValue(metricId, out bool v) && !v);
+            map[metricId] = !on;
+            WriteEnabledMap(pf.EnabledField, map);
             return;
         }
         if (rest.StartsWith("multi-all:", StringComparison.Ordinal))

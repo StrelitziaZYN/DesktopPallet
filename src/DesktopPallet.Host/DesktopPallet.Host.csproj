@@ -40,13 +40,4 @@
     <None Include="NativeMethods.json" />
   </ItemGroup>
 
-  <!-- v3: QuickJS-ng 静态链接（NativeAOT 单文件） -->
-  <PropertyGroup>
-    <QuickJsLib>$(MSBuildThisFileDirectory)..\..\vendor\quickjs-ng\build\quickjs.lib</QuickJsLib>
-  </PropertyGroup>
-  <ItemGroup Condition="Exists('$(QuickJsLib)')">
-    <DirectPInvoke Include="quickjs" />
-    <LinkerArg Include="&quot;$(QuickJsLib)&quot;" />
-  </ItemGroup>
-
 </Project>

@@ -37,7 +37,7 @@ internal interface IWidgetComponent : IDisposable
     void StopWorker();
 
     // ---- 配置界面展示用的元数据 ----
-    /// <summary>隔离档位（脚本组件为 quickjs-vm；内置组件为 inproc）。</summary>
+    /// <summary>隔离档位（规范 v2.0 外部组件均为 declarative-host；内置组件为 inproc）。</summary>
     string IsolationTier { get; }
     string Version { get; }
     /// <summary>该实例当前占用的脚本 runtime 内存（字节）；内置/非脚本组件为 0。</summary>

@@ -1,6 +1,6 @@
 # DesktopPallet 组件架构设计（v3 · 极简三层）
 
-- 状态：**历史设计稿（V2.0 已实施）**——后续变更（官方插件规范 v1/声明式引擎、ABI v4、Media 能力、8 区开放区、Liquid Glass、路线图）以 `docs/plugin-spec-v1.md` 与 `docs/MIGRATION_ROADMAP.md` 为准；本文 §1–§13 描述 V2.0 脚本模型，§14 为 V0.3.0 增补。
+- 状态：**历史设计稿（V2.0 已实施）**——后续变更（官方插件规范 v1/v2、声明式引擎、ABI v4、Media 能力、8 区开放区、Liquid Glass、路线图）以 `docs/plugin-spec-v1.md` 与 `docs/MIGRATION_ROADMAP.md` 为准；本文 §1–§13 描述 V2.0 脚本模型，§14 为 V0.3.0 增补。**2026-12-24：QuickJS 脚本引擎与 `--host` 子进程已彻底移除，核心仅加载声明式插件（规范 v2.0）。**
 
 ## 1. 背景
 

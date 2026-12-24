@@ -5,9 +5,8 @@ using System.Text.RegularExpressions;
 namespace DesktopPallet.Core.Widgets;
 
 /// <summary>
-/// 官方插件规范 v1 —— 声明式 UI（manifest.ui）。
-/// 宿主按原语把 manifest 声明直接编译为 display-list 帧，插件无需脚本即可运行；
-/// 需要动态逻辑的复杂插件仍可保留入口脚本（脚本扩展）。
+/// 官方插件规范 v2 —— 纯声明式 UI（manifest.ui）。
+/// 宿主按原语把 manifest 声明直接编译为 display-list 帧；v2 起仅支持声明式插件（不再支持脚本入口）。
 /// </summary>
 public sealed class WidgetUiSpec
 {
@@ -17,6 +16,16 @@ public sealed class WidgetUiSpec
     public string Icon { get; set; } = "";
     /// <summary>无内容时的占位文案。</summary>
     public string EmptyText { get; set; } = "";
+    /// <summary>
+    /// 存在条目但全部被隐藏过滤跳过时的占位文案（v1.3，可选）；为空时回退 EmptyText。
+    /// </summary>
+    public string EmptyTextHidden { get; set; } = "";
+    /// <summary>
+    /// 点击标题栏回传给宿主的命令（v1.3，可选）；当前仅支持 "openFolder"（Shell 能力下打开实例文件夹）。
+    /// </summary>
+    public string TitleCommand { get; set; } = "";
+    /// <summary>常态帧的默认状态栏文案（v2.0，可选）。</summary>
+    public string Status { get; set; } = "";
     /// <summary>内容原语列表，按顺序铺入功能区网格（每项占一格）。</summary>
     public List<WidgetPrimitiveDef> Primitives { get; set; } = new();
 }
@@ -44,6 +53,21 @@ public sealed class WidgetPrimitiveDef
     public string Unit { get; set; } = "";
     /// <summary>items(fs) 的默认双击动作（v1 仅 open）。</summary>
     public string Action { get; set; } = "open";
+    /// <summary>
+    /// items(perf) 的排序存储键（v2.0，可选）：实例存储中保存指标 id 的 JSON 数组；
+    /// 声明后设置页拖拽排序（reorder:from:to）写回该键，渲染按保存顺序排列（新指标追加到末尾）。
+    /// </summary>
+    public string OrderField { get; set; } = "";
+    /// <summary>
+    /// items(perf) 的显隐存储键（v2.0，可选）：实例存储中保存 { 指标 id: bool } 对象；
+    /// 值为 false 的指标不显示。与 settings.fields[].type=perfItems 配合实现逐项开关。
+    /// </summary>
+    public string EnabledField { get; set; } = "";
+    /// <summary>
+    /// items(fs) 的隐藏过滤开关键（v1.3，可选）：引用 settings.fields[] 中 type=toggle 的 key；
+    /// 该开关为关或未设置时跳过具有 Hidden 属性的条目。
+    /// </summary>
+    public string HiddenField { get; set; } = "";
     /// <summary>静态进度/数值（progress 为 0..1）。</summary>
     public double Value { get; set; } = -1;
     /// <summary>items(static) 的内联条目。</summary>
@@ -76,6 +100,8 @@ public sealed class WidgetDeclarativeItem
 /// <summary>宿主统一渲染的设置表单 schema（manifest.settings）。</summary>
 public sealed class WidgetSettingsSchema
 {
+    /// <summary>设置页状态栏文案（v2.0，可选）；为空时由宿主使用默认文案。</summary>
+    public string Status { get; set; } = "";
     public List<WidgetSettingField> Fields { get; set; } = new();
 }
 
@@ -84,8 +110,12 @@ public sealed class WidgetSettingField
 {
     /// <summary>实例存储键名（同一 manifest 内唯一）。</summary>
     public string Key { get; set; } = "";
-    /// <summary>toggle | select | multiSelect | number | text。</summary>
+    /// <summary>toggle | select | multiSelect | number | text | folder | perfItems。</summary>
     public string Type { get; set; } = "toggle";
+    /// <summary>perfItems（v2.0）：对应 items(perf) 的排序存储键。</summary>
+    public string OrderField { get; set; } = "";
+    /// <summary>perfItems（v2.0）：对应 items(perf) 的显隐存储键。</summary>
+    public string EnabledField { get; set; } = "";
     public string Label { get; set; } = "";
     public string Help { get; set; } = "";
     /// <summary>默认值（按类型解释：bool 为 "true"/"false"；select 为选项值；text 为文本）。</summary>
@@ -129,7 +159,8 @@ public static class WidgetSpecLinter
     private static readonly Regex VersionPattern = new(@"^\d+\.\d+(\.\d+)?([-+][0-9A-Za-z.-]+)?$", RegexOptions.Compiled);
     private static readonly string[] PrimitiveTypes = { "items", "media", "media-control", "button", "value", "progress", "text" };
     private static readonly string[] ItemSources = { "fs", "perf", "media", "static" };
-    private static readonly string[] SettingTypes = { "toggle", "select", "multiSelect", "number", "text" };
+    private static readonly string[] SettingTypes = { "toggle", "select", "multiSelect", "number", "text", "folder", "perfItems" };
+    private static readonly string[] TitleCommands = { "openFolder" };
     private static readonly string[] ZoneKeys = { "top", "bottomRight", "left" };
 
     /// <summary>校验一个解析后的 manifest，返回错误列表（空 = 通过）。</summary>
@@ -155,16 +186,13 @@ public static class WidgetSpecLinter
         if (((int)m.Capabilities & ~knownBits) != 0)
             errors.Add($"capabilities: 含未定义能力位 0x{(int)m.Capabilities & ~knownBits:X}");
 
-        bool hasUi = m.Ui != null;
-        if (!hasUi)
-        {
-            if (string.IsNullOrWhiteSpace(m.Entry) || !m.Entry.EndsWith(".js", StringComparison.OrdinalIgnoreCase))
-                errors.Add("entry: 无 ui 声明时必须提供 .js 入口脚本");
-        }
+        // 规范 v2.0：仅支持声明式插件；保留 entry 仅为识别并拒绝旧脚本包。
+        if (!string.IsNullOrWhiteSpace(m.Entry))
+            errors.Add("entry: 本版本核心不支持脚本入口（仅支持声明式插件，entry 必须为空）");
+        if (m.Ui == null)
+            errors.Add("ui: 声明式插件必须声明 ui.primitives");
         else
-        {
             ValidateUi(m, errors);
-        }
 
         if (m.Settings != null) ValidateSettings(m, errors);
         if (m.Zones != null && m.Zones.Count > 0) ValidateZones(m, errors);
@@ -176,6 +204,9 @@ public static class WidgetSpecLinter
         var ui = m.Ui!;
         if (!string.IsNullOrWhiteSpace(ui.Icon) && !WidgetLayoutSpec.IsAllowedIcon(ui.Icon))
             errors.Add($"ui.icon: 未知图标别名 '{ui.Icon}'");
+        if (!string.IsNullOrWhiteSpace(ui.TitleCommand)
+            && Array.IndexOf(TitleCommands, ui.TitleCommand.Trim()) < 0)
+            errors.Add($"ui.titleCommand: 未知标题命令 '{ui.TitleCommand}'（允许：{string.Join("/", TitleCommands)}）");
         if (ui.Primitives == null || ui.Primitives.Count == 0)
         {
             errors.Add("ui.primitives: 至少声明一个内容原语");
@@ -225,6 +256,34 @@ public static class WidgetSpecLinter
                     if (src == "fs" && !string.IsNullOrWhiteSpace(p.Action)
                         && !string.Equals(p.Action, "open", StringComparison.OrdinalIgnoreCase))
                         errors.Add($"{at}.action: v1 仅支持 open");
+                    if ((!string.IsNullOrWhiteSpace(p.OrderField) || !string.IsNullOrWhiteSpace(p.EnabledField)) && src != "perf")
+                        errors.Add($"{at}: orderField / enabledField 仅 items.source=perf 支持");
+                    if (!string.IsNullOrWhiteSpace(p.HiddenField))
+                    {
+                        if (src != "fs")
+                        {
+                            errors.Add($"{at}.hiddenField: 仅 items.source=fs 支持");
+                        }
+                        else
+                        {
+                            WidgetSettingField? toggle = null;
+                            if (m.Settings?.Fields != null)
+                            {
+                                foreach (var f in m.Settings.Fields)
+                                {
+                                    if (f != null && string.Equals(f.Key, p.HiddenField.Trim(), StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        toggle = f;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (toggle == null)
+                                errors.Add($"{at}.hiddenField: settings.fields 中不存在键 '{p.HiddenField}'");
+                            else if (!string.Equals((toggle.Type ?? "").Trim(), "toggle", StringComparison.OrdinalIgnoreCase))
+                                errors.Add($"{at}.hiddenField: 引用的设置项 '{p.HiddenField}' 必须为 toggle 类型");
+                        }
+                    }
                     break;
                 }
                 case "media":
@@ -278,6 +337,17 @@ public static class WidgetSpecLinter
             if (Array.IndexOf(SettingTypes, type) < 0)
                 errors.Add($"{at}.type: 未知类型 '{f.Type}'（允许：{string.Join("/", SettingTypes)}）");
             if (string.IsNullOrWhiteSpace(f.Label)) errors.Add($"{at}.label: 必填");
+            if (type == "folder" && (m.Capabilities & WidgetCapability.File) == 0)
+                errors.Add($"{at}: folder 类型设置项需要声明 File 能力位");
+            if (type == "perfItems")
+            {
+                if ((m.Capabilities & WidgetCapability.Performance) == 0)
+                    errors.Add($"{at}: perfItems 类型设置项需要声明 Performance 能力位");
+                if (string.IsNullOrWhiteSpace(f.OrderField))
+                    errors.Add($"{at}.orderField: perfItems 必须声明排序存储键");
+                if (string.IsNullOrWhiteSpace(f.EnabledField))
+                    errors.Add($"{at}.enabledField: perfItems 必须声明显隐存储键");
+            }
             if (type == "select" && (f.Options == null || f.Options.Count == 0))
                 errors.Add($"{at}.options: select 必须提供 options");
             if (type == "multiSelect")

@@ -1,0 +1,42 @@
+{
+  "id": "dp.folder-tray",
+  "name": "文件夹托盘",
+  "description": "把指定文件夹的内容按桌面标准单元格网格显示在桌面托盘；设置页可更改文件夹路径与显示/隐藏隐藏文件。",
+  "author": "DesktopPallet",
+  "version": "1.2.0",
+  "kind": "folder-tray",
+  "icon": "folder",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 7223,
+  "columns": 4,
+  "rows": 4,
+  "intervalMs": 0,
+  "ui": {
+    "title": "文件夹",
+    "icon": "folder",
+    "emptyText": "此文件夹为空",
+    "emptyTextHidden": "此文件夹仅包含隐藏项目",
+    "titleCommand": "openFolder",
+    "primitives": [
+      { "type": "items", "source": "fs", "action": "open", "hiddenField": "showHidden" }
+    ]
+  },
+  "settings": {
+    "fields": [
+      {
+        "key": "folderPath",
+        "type": "folder",
+        "label": "更改文件夹路径…",
+        "help": "选择要显示的新文件夹路径（立即生效）"
+      },
+      {
+        "key": "showHidden",
+        "type": "toggle",
+        "label": "显示隐藏文件",
+        "default": "false",
+        "help": "切换是否显示具有隐藏属性的文件和文件夹（立即生效并持久保存）"
+      }
+    ]
+  }
+}

@@ -11,7 +11,7 @@ internal sealed class WidgetManagerItem
     public string Name { get; init; } = "";
     public string Kind { get; init; } = "";
     public string Version { get; init; } = "";
-    public string IsolationTier { get; init; } = "quickjs-vm";
+    public string IsolationTier { get; init; } = "declarative-host";
     public bool Enabled { get; init; }
     public int Columns { get; init; } = 3;
     public int Rows { get; init; } = 2;
@@ -50,7 +50,7 @@ internal sealed class WidgetManagerContext
     public required Func<string, bool> CloseInstance { get; init; }
     /// <summary>重新启动已关闭的实例。</summary>
     public required Func<string, bool> StartInstance { get; init; }
-    /// <summary>共享脚本宿主的总体资源摘要（如「脚本宿主 18.4 MB」）。</summary>
+    /// <summary>共享宿主运行时资源摘要（v2.0 起无脚本宿主，通常为空）。</summary>
     public Func<string> RuntimeSummary { get; init; } = () => "";
     public Func<int> RejectedCount { get; init; } = () => 0;
 }
@@ -68,10 +68,11 @@ internal readonly record struct WidgetManagerLayout(
 
 internal static class WidgetManagerLayoutCalc
 {
-    /// <summary>窗口尺寸由 8 区外延模型给出：7×2 格功能区 + 四边 2/5 格外延 = 874×412 @96dpi。</summary>
+    /// <summary>窗口尺寸由 8 区外延模型给出：7×3 格功能区 + 四边 2/5 格外延 = 874×559 @96dpi；
+    /// 左栏「已检测到的组件」占 3 行×3 列，右栏「实例管理」占 3 行×4 列。</summary>
     public static int LogicalWidth(DesktopMetrics metrics) => ExtWindowLayout.FrameWidth(metrics, 7);
-    public static int LogicalHeight(DesktopMetrics metrics) => ExtWindowLayout.FrameHeight(metrics, 2);
-    public const float LogicalRowHeight = 72f; // 行 62 + 10 间隙
+    public static int LogicalHeight(DesktopMetrics metrics) => ExtWindowLayout.FrameHeight(metrics, 3);
+    public const int VisibleRows = 3;
 
     // 行内控件区（左侧组件行右侧的开关 / 增加托盘按钮）与右侧实例行的状态标签 / 操作按钮
     private const float ControlRightPad = 10f;
@@ -83,8 +84,9 @@ internal static class WidgetManagerLayoutCalc
     private const float SwitchGroupW = SwitchW + 6f + AddW; // 104：开关 36 + 间隔 6 + 增加托盘 62
 
     /// <summary>
-    /// 8 区外延布局：功能区 = 整数格，左栏占列 0–2（336）、右栏占列 3–6（448），
-    /// 栏间分隔线落在列 3 界 x=381；行高 72 可见 3 行。内容全部落在功能区内部。
+    /// 8 区外延布局：功能区 = 3 行×7 列，左栏占列 0–2（3×3 格）、右栏占列 3–6（3×4 格），
+    /// 栏间分隔线落在列 3 界 x=381；3 行均匀铺满标题与状态栏之间的可用高度。
+    /// 内容全部落在功能区内部。
     /// </summary>
     public static WidgetManagerLayout Compute(int width, int height, float chromeScale, DesktopMetrics metrics, float topOffset = 0f)
     {
@@ -95,18 +97,19 @@ internal static class WidgetManagerLayoutCalc
         float leftW = 3f * colW - 16f * s;
         float rightX = fn.X + 3f * colW + 8f * s;
         float rightW = 4f * colW - 16f * s;
-        float rowH = LogicalRowHeight * s;
-        int visible = Math.Max(1, (int)Math.Floor((fn.Height - 36f * s - 32f * s) / rowH));
-        float listY = fn.Y + 36f * s;
-        float listH = rowH * visible;
-        var componentBox = new RectangleF(leftX, listY, Math.Max(1f, leftW), Math.Max(1f, listH));
-        var instanceBox = new RectangleF(rightX, listY, Math.Max(1f, rightW), Math.Max(1f, listH));
-        var footer = new RectangleF(fn.X + 16f * s, fn.Bottom - 32f * s, Math.Max(1f, fn.Width - 32f * s), 18f * s);
-        var rejected = new RectangleF(footer.X, footer.Bottom + 1f * s, footer.Width, 16f * s);
-        return new WidgetManagerLayout(componentBox, instanceBox, footer, rejected, rowH, visible, visible, 0f);
+        float headerH = 36f * s;
+        float footerH = 40f * s;
+        float listY = fn.Y + headerH;
+        float listH = Math.Max(1f, fn.Height - headerH - footerH);
+        float rowH = listH / VisibleRows;
+        var componentBox = new RectangleF(leftX, listY, Math.Max(1f, leftW), listH);
+        var instanceBox = new RectangleF(rightX, listY, Math.Max(1f, rightW), listH);
+        var footer = new RectangleF(fn.X + 16f * s, fn.Bottom - 36f * s, Math.Max(1f, fn.Width - 32f * s), 18f * s);
+        var rejected = new RectangleF(footer.X, footer.Bottom + 2f * s, footer.Width, 16f * s);
+        return new WidgetManagerLayout(componentBox, instanceBox, footer, rejected, rowH, VisibleRows, VisibleRows, 0f);
     }
 
-    /// <summary>列表行矩形（行高 72、框高 62，落在列边界内）。</summary>
+    /// <summary>列表行矩形：3 行均匀分布，行框高 = 行高 − 10×scale。</summary>
     public static RectangleF RowRect(RectangleF box, in WidgetManagerLayout layout, int visibleRow, float scale)
     {
         float s = Math.Max(0.5f, scale);

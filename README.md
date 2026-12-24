@@ -19,8 +19,8 @@
 - **原生 Win32 对话框与 Shell 菜单**：系统文件夹选择器；条目右键为完整 Windows 资源管理器菜单，空白处为文件夹背景菜单。
 - **主题与开机启动**：深色 / 浅色 / 跟随系统；通知区托盘菜单一键开关开机启动。
 - **轻量单文件**：NativeAOT 编译（约 10 MB exe），不依赖 .NET / WinUI 运行时。
-- **组件框架（Core / Host / Widget）**：`widgets/` 下的 `.zip` 组件包（`manifest.json` + 可选 `widget.js`）或开发目录放入即生效（V0.3.0 起不做签名/信任校验，`widgets/` 目录即授权）；宿主 `--host` 内 QuickJS 脚本，能力逐项门控。当前官方插件：文件夹托盘 `dp.folder-tray` 1.1.0（脚本，将按路线图迁声明式）与声明式媒体插件 `dp.media-control` 2.0.0。
-- **官方插件规范 v1（声明式为主 + 脚本扩展）**：manifest 支持 `ui` 内容原语（items / media / button / value / progress / text）、`settings` 宿主统一渲染的表单 schema、`zones` 插件开放区槽位；`--lint` 静态校验、`--pack` 打包。[规范文档](docs/plugin-spec-v1.md) · [JSON Schema](docs/schema/widget-manifest.schema.json)
+- **组件框架（Core / Host / Widget，仅声明式）**：`widgets/` 下的 `.zip` 组件包（仅含 `manifest.json`）或开发目录（含 `manifest.json`）放入即生效（V0.3.0 起不做签名/信任校验，`widgets/` 目录即授权）；宿主进程内声明式引擎把 `ui` 原语编译为帧并渲染，能力逐项门控。v2.0 已彻底移除 QuickJS 脚本引擎与 `--host` 子进程，不再加载 `entry` 非空的旧脚本包。当前官方插件（均为纯声明式）：文件夹托盘 `dp.folder-tray` 1.2.0、媒体控制 `dp.media-control` 2.0.0、系统资源 `sample.system-resource` 1.4.0。
+- **官方插件规范 v2.0（纯声明式）**：manifest 必须声明 `ui` 内容原语（items / media / media-control / button / value / progress / text）、`settings` 宿主统一渲染的表单 schema（含 `perfItems` 指标排序/显隐）、`zones` 插件开放区槽位；`--lint` 静态校验、`--pack` 打包。[规范文档](docs/plugin-spec-v1.md) · [JSON Schema](docs/schema/widget-manifest.schema.json)
 - **媒体控制（ABI v4 / Media 能力位）**：经系统媒体会话（GSMTC）枚举全部正在播放媒体的应用（第三方音乐软件、浏览器网页等），设置中多选要显示的应用；上边播放/暂停（按播放态切换图标）、右下下一首、左边上一首。
 - **自绘 Liquid Glass 材质**：Direct2D 自绘（基底渐变 + 强调色/冷色光晕 + 指针跟随高光 + 噪点 + 底部内阴影 + 棱镜描边），令牌集中在 `Fluent2`；不再接入系统 Mica/Acrylic。
 - **创建托盘**：在 **组件管理…** 中为组件点 **增加托盘**（文件夹托盘先选文件夹），自动按桌面网格选空位并写入配置热重载。（原 `NewTrayDialog` 三步向导已移除，`--new-tray` 不再存在。）
@@ -55,7 +55,7 @@
     config.json                      托盘实例、几何、主题、开机启动
     widgets\<widgetId>\<instanceId>.json   组件实例私有存储（dp.store）
   widgets\
-    *.zip                            组件包（manifest.json + 可选 widget.js + 可选 assets/）
+    *.zip                            组件包（仅 manifest.json）
 ```
 
 - 旧版 `<exeDir>\config.json`、`<exeDir>\widgets\config\...` 与 `%LOCALAPPDATA%\DesktopPallet\config.json` 首次启动自动迁移并改名留底。
@@ -83,7 +83,7 @@
 
 ## 构建
 
-需要 Windows 10/11 x64、.NET 8 SDK、Visual Studio 2022 Build Tools（MSVC + Windows SDK）。QuickJS-ng 静态库先按 `widgets/README.md` 编译一次到 `vendor/quickjs-ng/build/quickjs.lib`。
+需要 Windows 10/11 x64、.NET 8 SDK、Visual Studio 2022 Build Tools（MSVC + Windows SDK）。无需任何第三方原生静态库（QuickJS 已移除）。
 
 ```powershell
 dotnet publish src/DesktopPallet.Host/DesktopPallet.Host.csproj -c Release -r win-x64 -p:PublishAot=true -p:IlcUseEnvironmentalTools=true -o dist
@@ -95,7 +95,7 @@ dotnet publish src/DesktopPallet.Host/DesktopPallet.Host.csproj -c Release -r wi
 | --- | --- |
 | （无参数） / `--resident` | 常驻宿主（托盘图标 + 所有托盘窗口） |
 | `--change-path <id>`（或 `--create-tray`） | 打开“更改路径”/“创建托盘”对话框 |
-| `--lint <manifest.json \| 插件目录 \| .zip>` | 按官方插件规范 v1 校验组件包 |
+| `--lint <manifest.json \| 插件目录 \| .zip>` | 按官方插件规范 v2.0 校验组件包 |
 | `--pack --dir <dir> --out <x.zip> […]` | 打包组件为 `.zip`（读取 `--dir/manifest.json` 并先 lint） |
 | `--list-widgets` / `--purge-widget <id>` | 列出已加载组件 / 清理组件实例配置 |
 | `--probe` / `--probe-grid` / `--probe-media` | 诊断：桌面探针 / 网格核查（尺寸与对齐） / 媒体会话 |
@@ -111,9 +111,8 @@ dotnet publish src/DesktopPallet.Host/DesktopPallet.Host.csproj -c Release -r wi
 src/DesktopPallet.Core/      配置模型、布局几何、组件契约（ABI/能力/DTO）
 src/DesktopPallet.Host/      NativeAOT 宿主：Framework / Interop / Native / Rendering / Widgets / Probe
 widgets/                     组件包目录（见 widgets/README.md）
-publish/widget-v3/           folder-tray 脚本与 media-control 声明式插件源码（系统资源示例已于 D5 删除）
-vendor/quickjs-ng/           QuickJS-ng 源码
-docs/                        架构、框架、官方插件规范 v1（plugin-spec-v1.md）、JSON Schema（schema/）、迁移路线图（MIGRATION_ROADMAP.md）
+publish/widget-v3/           三个官方声明式插件源码：folder-tray / media-control / system-resource（各含 manifest.json）
+docs/                        架构、框架、官方插件规范（plugin-spec-v1.md，v2.0）、JSON Schema（schema/）、迁移路线图（MIGRATION_ROADMAP.md）
 ```
 
 ## 版本命名规则

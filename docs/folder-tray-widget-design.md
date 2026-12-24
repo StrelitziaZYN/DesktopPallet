@@ -4,7 +4,7 @@
 - 日期：2026-12-20
 - 关联：[widget-architecture-v3.md](widget-architecture-v3.md)、[widget-framework.md](widget-framework.md)
 - 范围：① 修复重启后系统资源图标显隐/排序丢失；② Core/Host 与 Widget 配置文件迁到程序/组件目录并首次自动生成；③ 文件夹托盘拆成独立 Widget（Core 提供能力，Widget 提供脚本与资源）
-- **过时说明（2026-12-23）**：本文为 V2.0/V0.3.0 的设计与验收记录；系统资源示例脚本已移除，文件夹托盘计划在 `rebuild-r2` 迁为声明式，现行规则看 `docs/plugin-spec-v1.md` 与 `docs/MIGRATION_ROADMAP.md`。
+- **过时说明（2026-12-24）**：本文为 V2.0/V0.3.0 的设计与验收记录；系统资源示例脚本已移除，文件夹托盘已迁为纯声明式（`dp.folder-tray` 1.2.0），QuickJS 脚本引擎与 `widget.js` 已从核心移除（规范 v2.0），现行规则看 `docs/plugin-spec-v1.md` 与 `docs/MIGRATION_ROADMAP.md`。
 
 ---
 

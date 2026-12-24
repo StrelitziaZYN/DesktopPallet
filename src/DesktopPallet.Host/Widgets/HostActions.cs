@@ -7,7 +7,7 @@ namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
 /// 宿主动作唯一门面：CLI / 托盘 / 组件管理 / 媒体源 / 导入器共用同一组操作。
-/// 组件管理所需的 8 个操作、对话框保存后的重载、脚本效果（pickFolder / selectMediaSource）、
+/// 组件管理所需的 8 个操作、对话框保存后的重载、声明式效果（pickFolder / selectMediaSource）、
 /// 以及 CLI 的组件诊断列表都只在这里实现一次；<see cref="WidgetManagerContext"/> 是其视图。
 /// 本门面不持有 UI 状态，只把注册表、配置与日志能力通过委托注入，避免窗口与数据层互相直读。
 /// </summary>
@@ -74,7 +74,7 @@ internal sealed class HostActions
         }
     }
 
-    /// <summary>脚本/声明式组件通过 dp.shell 排队的动作统一入口。</summary>
+    /// <summary>声明式组件排队的宿主动作统一入口（pickFolder / selectMediaSource）。</summary>
     public void DispatchEffect(WidgetEffect effect)
     {
         if (string.Equals(effect.Type, "pickFolder", StringComparison.OrdinalIgnoreCase))
@@ -122,9 +122,8 @@ internal sealed class HostActions
     /// 避免 CLI 分支自己再写一遍「找组件 → 打印帧」的逻辑。
     /// </summary>
     public static void ListWidgets(Action<string> write, Func<WidgetRegistry> createRegistry,
-        Action<string> log, string exePath)
+        Action<string> log)
     {
-        using var probeHost = ScriptHostClient.Initialize(exePath, log);
         using var probeRegistry = createRegistry();
         int count = probeRegistry.DiscoverAndLoad();
         write($"widgets root: {probeRegistry.WidgetsRoot}");
