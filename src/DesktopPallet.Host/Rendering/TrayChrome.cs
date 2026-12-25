@@ -89,11 +89,18 @@ internal static class TrayChrome
     public const float IconGapFactor = 6f;
     public const float TitlePadFactor = 7f;
 
+    /// <param name="centerX/centerY">外延 chrome 居中基准（画布内物理像素）：标题/上按钮组/左区的参照中心。
+    /// 拖左/上时由宿主传入锚定框架中心，使这些居中元素屏幕位置恒定；&lt;0 表示按 (w/2, h/2) 常规居中。</param>
+    /// <param name="originX/originY">元素在画布内的原点（FrameLeft/FrameTop）。元素化后画布 = 全屏固定窗口，
+    /// 托盘矩形只是画布内一个元素；chrome 各矩形一律输出为画布坐标（= 元素内坐标 + 原点）。</param>
     public static ChromeLayout Compute(float w, float h, float scale, float extX, float extY, float gridHeight,
-        float titleTextWidth = 0f, int topButtonCount = 0)
+        float titleTextWidth = 0f, int topButtonCount = 0, float centerX = -1f, float centerY = -1f,
+        float originX = 0f, float originY = 0f)
     {
         float s = Math.Max(0.5f, scale);
         float btn = 32f * s;
+        float cx = centerX >= 0f ? centerX : w / 2f;
+        float cy = centerY >= 0f ? centerY : h / 2f;
 
         // 区 3（右上角）关闭按钮：右边缘与区 7（左下）设置按钮严格对齐（同一右内边距）
         float topPad = Math.Max(2f * s, (extY - btn) / 2f);
@@ -121,7 +128,7 @@ internal static class TrayChrome
             ? iconBox + gap + titleTextWidth
             : iconBox + gap;
         float titleW = Math.Clamp(contentW + padX * 2f, 0f, maxTitleW);
-        var titleRect = new RectangleF((w - titleW) / 2f, bottomY, titleW, btn);
+        var titleRect = new RectangleF(cx - titleW / 2f, bottomY, titleW, btn);
 
         // 区 4（右边）滚动条：位于显示区右侧外延带内，纵向与显示区高度对齐并上下内缩
         float scrollW = 4f * s;
@@ -140,7 +147,7 @@ internal static class TrayChrome
         {
             float groupGap = 2f * s;
             float groupW = topButtonCount * btn + (topButtonCount - 1) * groupGap;
-            float groupX = (w - groupW) / 2f;
+            float groupX = cx - groupW / 2f;
             if (topMaxX - groupW >= topMinX)
             {
                 groupX = Math.Clamp(groupX, topMinX, topMaxX - groupW);
@@ -153,7 +160,7 @@ internal static class TrayChrome
         }
         else
         {
-            float topX = (w - btn) / 2f;
+            float topX = cx - btn / 2f;
             topRect = topMaxX >= topMinX
                 ? new RectangleF(Math.Clamp(topX, topMinX, topMaxX), topBandY, btn, btn)
                 : RectangleF.Empty;
@@ -165,14 +172,18 @@ internal static class TrayChrome
         // 区 8（左边）：左外延带垂直居中，夹在左上返回(1)与左下设置(7)之间；过窄时收起
         float leftMinY = topPad + btn + 2f * s;
         float leftMaxY = bottomY - 2f * s - btn;
-        float leftY = (h - btn) / 2f;
+        float leftY = cy - btn / 2f;
         RectangleF leftRect;
         if (leftMaxY >= leftMinY) leftRect = new RectangleF(4f * s, Math.Clamp(leftY, leftMinY, leftMaxY), btn, btn);
         else leftRect = RectangleF.Empty;
 
-        return new ChromeLayout(titleRect, closeRect, pathRect, scrollRect, topLeftRect, topRect, bottomRightRect, leftRect)
+        // 元素化：全部矩形加上元素在画布内的原点，统一输出为画布坐标。
+        RectangleF ToCanvas(RectangleF r) => r.IsEmpty ? r : new RectangleF(r.X + originX, r.Y + originY, r.Width, r.Height);
+
+        return new ChromeLayout(ToCanvas(titleRect), ToCanvas(closeRect), ToCanvas(pathRect), ToCanvas(scrollRect),
+            ToCanvas(topLeftRect), ToCanvas(topRect), ToCanvas(bottomRightRect), ToCanvas(leftRect))
         {
-            TopButtonRects = topButtonRects,
+            TopButtonRects = Array.ConvertAll(topButtonRects, ToCanvas),
         };
     }
 

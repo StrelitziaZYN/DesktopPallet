@@ -111,8 +111,41 @@ internal sealed class WidgetScene
     public int ExtX { get; set; }
     public int ExtY { get; set; }
 
-    /// <summary>显示区网格矩形（物理像素）：从 (ExtX, ExtY) 起，尺寸 = 列×格宽 × 行×格高。</summary>
-    public RectangleF DisplayRect => new(ExtX, ExtY, GridWidth, GridHeight);
+    /// <summary>
+    /// 元素在画布内的原点（物理像素，元素化后的一等坐标基准）：
+    /// 画布 = 全屏固定窗口（永不移动），元素 = 画布内的托盘矩形；本值 = 元素屏坐标 − 画布原点。
+    /// 渲染器以它作为整个托盘（面板 / 外延 chrome / 内容网格）的根，全部相对它绘制。
+    /// -1 哨兵表示回退到 ExtX/ExtY 的旧布局。
+    /// </summary>
+    public float FrameLeft { get; set; } = -1f;
+    public float FrameTop { get; set; } = -1f;
+
+    /// <summary>整托盘（含外延）在画布内的左上角：帧根 origen；-1 哨兵回退 0。</summary>
+    public float ElementLeft => FrameLeft >= 0f ? FrameLeft : 0f;
+    public float ElementTop => FrameTop >= 0f ? FrameTop : 0f;
+
+    /// <summary>
+    /// 铺格原点（画布内物理像素）：WidgetGridLayout.RectOf 的唯一 extX/extY 实参来源。
+    /// 静止期 = 显示区左上；拖左/上时按「锚定边反向贴齐固定格数网格」，使已有元素屏幕位置恒定、
+    /// 新长出的空列/空行落在被拖的左/上侧（四角网格模型）。-1 哨兵表示 = DisplayLeft/DisplayTop。
+    /// </summary>
+    public float PackLeft { get; set; } = -1f;
+    public float PackTop { get; set; } = -1f;
+
+    /// <summary>外延 chrome 居中基准（画布内物理像素）：标题、上按钮组、左区等居中元素的参照中心。
+    /// 拖动期取锚定框架中心，使这些元素屏幕位置恒定；-1 表示用 (Width/2, Height/2) 常规居中。</summary>
+    public float ChromeCenterX { get; set; } = -1f;
+    public float ChromeCenterY { get; set; } = -1f;
+
+    public float DisplayLeft => ElementLeft + ExtX;
+    public float DisplayTop => ElementTop + ExtY;
+    public float DisplayRight => DisplayLeft + GridWidth;
+    public float DisplayBottom => DisplayTop + GridHeight;
+    public float GridPackLeft => PackLeft >= 0f ? PackLeft : DisplayLeft;
+    public float GridPackTop => PackTop >= 0f ? PackTop : DisplayTop;
+
+    /// <summary>显示区网格矩形（物理像素）：从帧基准原点起，尺寸为连续的 GridWidth×GridHeight。</summary>
+    public RectangleF DisplayRect => new(DisplayLeft, DisplayTop, GridWidth, GridHeight);
 
     public int GridWidth { get; set; }
     public int GridHeight { get; set; }

@@ -31,8 +31,9 @@ internal abstract class ShellWindow
     /// <summary>是否接管 NC 消息；托盘窗口依赖系统边框调整大小，返回 false。</summary>
     protected virtual bool UsesShellChrome => true;
 
-    /// <summary>外延 chrome 唯一命中入口（TrayChrome.HitButton），子类可过滤无效槽位。</summary>
-    protected int HitChromeButton(int x, int y) => FilterChromeButton(TrayChrome.HitButton(CurrentChrome, x, y));
+    /// <summary>外延 chrome 唯一命中入口（TrayChrome.HitButton），子类可过滤无效槽位。
+    /// virtual：元素化后托盘窗口的 chrome 是画布坐标，命中坐标需换算后再查表。</summary>
+    protected virtual int HitChromeButton(int x, int y) => FilterChromeButton(TrayChrome.HitButton(CurrentChrome, x, y));
 
     /// <summary>子类按插件槽位声明过滤命中结果。</summary>
     protected virtual int FilterChromeButton(int button) => button;
