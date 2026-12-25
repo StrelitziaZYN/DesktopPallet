@@ -382,6 +382,12 @@ internal static unsafe class Win32
     public static extern bool UpdateWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    public static extern bool SetWindowRgn(IntPtr hWnd, IntPtr hRgn, bool redraw);
+
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateRectRgn(int nLeft, int nTop, int nRight, int nBottom);
+
+    [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT pt);
 
     [DllImport("user32.dll")]
@@ -603,6 +609,8 @@ internal static unsafe class Win32
     public const int HTCLIENT = 1;
     public const int HTCAPTION = 2;
     public const int HTCLOSE = 20;
+    /// <summary>WM_NCHITTEST 返回值：该点属于下层窗口（让其穿透），用于全屏透明画布的非元素区域。</summary>
+    public const int HTTRANSPARENT = -1;
 
     [DllImport("user32.dll")]
     public static extern int SetWindowCompositionAttribute(IntPtr hwnd, ref WINDOWCOMPOSITIONATTRIBDATA data);

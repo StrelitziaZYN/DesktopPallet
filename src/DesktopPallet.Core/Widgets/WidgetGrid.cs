@@ -154,12 +154,30 @@ public sealed class WidgetGridLayout
         return new WidgetGridLayout(cols, totalRows, ps, cells);
     }
 
-    /// <summary>取某元素在场景中的单元格矩形（相对窗口原点，物理像素；已含滚动偏移）。</summary>
+    /// <summary>取某元素在场景中的单元格矩形（相对铺格原点，物理像素；已含滚动偏移）。
+    /// extX/extY 由宿主的帧基准（WidgetScene.GridPackLeft/Top）给出，不再固定为窗口外延。</summary>
     public static (float X, float Y, float W, float H) RectOf(
         WidgetGridPlacement p, float cellW, float cellH, float extX, float extY, float scrollOffset)
     {
         return (extX + p.Col * cellW, extY + p.Row * cellH - scrollOffset,
             p.SpanCols * cellW, p.SpanRows * cellH);
+    }
+
+    /// <summary>
+    /// 被拖侧对齐的铺格原点（方案 B）：把「固定格数的标准格网格」贴到显示区的锚定边，
+    /// 使拖动左/上边缘时已有元素屏幕位置恒定、新长出的空格落在被拖的左/上侧。
+    /// displayLeft/Top/Right/Bottom 为连续显示区四边（画布内物理像素）；
+    /// anchorCols/Rows 为按下时锚定的格数（拖动期不随窗口尺寸重算）。
+    /// anchorRight/anchorBottom 表示锚定边在右/下（即拖左/上）；否则左上对齐（拖右/下或静止）。
+    /// </summary>
+    public static (float X, float Y) AnchoredPackOrigin(
+        float displayLeft, float displayTop, float displayRight, float displayBottom,
+        int anchorCols, int anchorRows, float cellW, float cellH,
+        bool anchorRight, bool anchorBottom)
+    {
+        float x = anchorRight ? displayRight - Math.Max(1, anchorCols) * cellW : displayLeft;
+        float y = anchorBottom ? displayBottom - Math.Max(1, anchorRows) * cellH : displayTop;
+        return (x, y);
     }
 
     /// <summary>

@@ -469,8 +469,12 @@ internal sealed class WidgetRenderer : IDisposable
         RenderFrame.Begin(_surface, _display);
 
         float w = s.Width, h = s.Height;
+        // 元素化：画布 = 全屏固定窗口；元素（整托盘）在画布内的原点 = FrameLeft/FrameTop。
+        // 面板、外延 chrome、内容网格、tooltip 全部相对该原点绘制（坐标系整体平移，尺寸口径不变）。
+        float ox = s.ElementLeft;
+        float oy = s.ElementTop;
         float radius = Fluent2.CornerPanel * scale;
-        var panelRect = new System.Drawing.RectangleF(0.5f * scale, 0.5f * scale,
+        var panelRect = new System.Drawing.RectangleF(ox + 0.5f * scale, oy + 0.5f * scale,
             Math.Max(1f, w - 1f * scale), Math.Max(1f, h - 1f * scale));
 
         // 自绘 Liquid Glass 面板：纯色 90% 基底 + 同一路径的灰色 1px 细边框（静态、不随光标）。
@@ -483,7 +487,6 @@ internal sealed class WidgetRenderer : IDisposable
 
         float cellW = s.CellW;
         float cellH = s.CellH;
-        int cols = Math.Max(1, s.Columns);
         int total = s.Items.Count;
         float iconSize = s.IconSize;
         float labelFontPx = 12f * scale;
@@ -491,6 +494,12 @@ internal sealed class WidgetRenderer : IDisposable
 
         float extX = s.ExtX;
         float extY = s.ExtY;
+        // 帧基准（一等坐标基准）：显示区原点与铺格原点分离。
+        // dLeft/dTop = 显示区四边（连续，裁剪/位图/tooltip 用）；pLeft/pTop = 网格铺格原点（按锚定侧贴齐，元素用）。
+        float dLeft = s.DisplayLeft;
+        float dTop = s.DisplayTop;
+        float pLeft = s.GridPackLeft;
+        float pTop = s.GridPackTop;
         float gridW = s.GridWidth;
         float gridH = s.GridHeight;
         float titleTextW = MeasureTitleWidth(s.Title, scale);
@@ -499,7 +508,7 @@ internal sealed class WidgetRenderer : IDisposable
         if (gridW > 1f && gridH > 1f && s.CanvasMode)
         {
             // 内容区自绘：只裁剪到精确显示区矩形，贴 widget 写入共享内存的预乘 BGRA 位图
-            dc.PushAxisAlignedClip(new Vortice.RawRectF(extX, extY, extX + gridW, extY + gridH), AntialiasMode.Aliased);
+            dc.PushAxisAlignedClip(new Vortice.RawRectF(dLeft, dTop, dLeft + gridW, dTop + gridH), AntialiasMode.Aliased);
             bool drawn = false;
             if (s.CanvasPixels != null && s.CanvasPixelWidth > 0 && s.CanvasPixelHeight > 0
                 && s.CanvasPixels.Length >= s.CanvasPixelWidth * s.CanvasPixelHeight * 4)
@@ -525,7 +534,7 @@ internal sealed class WidgetRenderer : IDisposable
                         _canvasBmpW = s.CanvasPixelWidth;
                         _canvasBmpH = s.CanvasPixelHeight;
                     }
-                    dc.DrawBitmap(_canvasBitmap, new Rect(extX, extY, gridW, gridH), 1f, BmpInterp.Linear,
+                    dc.DrawBitmap(_canvasBitmap, new Rect(dLeft, dTop, gridW, gridH), 1f, BmpInterp.Linear,
                         new Rect(0, 0, _canvasBmpW, _canvasBmpH));
                     drawn = true;
                 }
@@ -538,7 +547,7 @@ internal sealed class WidgetRenderer : IDisposable
             {
                 using var loadingBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0x5B, 0x5B, 0x5B, 200) : Fluent2.C(0xB0, 0xB0, 0xB0, 200));
                 dc.DrawText(string.IsNullOrEmpty(s.Status) ? "正在加载组件…" : s.Status, _hintFormat,
-                    new Rect(extX + 8f * scale, extY, Math.Max(1f, gridW - 16f * scale), gridH), loadingBrush);
+                    new Rect(dLeft + 8f * scale, dTop, Math.Max(1f, gridW - 16f * scale), gridH), loadingBrush);
             }
             dc.PopAxisAlignedClip();
         }
@@ -546,9 +555,10 @@ internal sealed class WidgetRenderer : IDisposable
         {
             // 功能区标准单元格网格：托盘只显示整数行列的标准单元格（严格对齐桌面网格，随桌面网格度量实时重算），
             // 每个元素只在其所占单元格矩形内定位与裁剪（九宫格锚点 + 尺寸适配 + 逐格裁剪），图标与文本不再探出或裁切。
-            float clipW = Math.Min(gridW, cols * cellW);
-            float clipH = Math.Min(gridH, Math.Max(1, s.Rows) * cellH);
-            dc.PushAxisAlignedClip(new Vortice.RawRectF(extX, extY, extX + clipW, extY + clipH), AntialiasMode.Aliased);
+            // 显示区裁剪覆盖连续显示区（不裁切画布）：格数固定、格子尺寸 = 桌面标准格，
+            // 新长出的空白区落在被拖的左/上侧，已有元素由铺格原点锚定。
+            float clipW = gridW, clipH = gridH;
+            dc.PushAxisAlignedClip(new Vortice.RawRectF(dLeft, dTop, dLeft + clipW, dTop + clipH), AntialiasMode.Aliased);
 
             if (total > 0)
             {
@@ -579,7 +589,7 @@ internal sealed class WidgetRenderer : IDisposable
                         int dcl = cellInfo.Col - cellInfo.OriginCol;
                         var (gx, gy, gw, gh) = WidgetGridLayout.RectOf(
                             new WidgetGridPlacement(0, cellInfo.Col, cellInfo.Row, 1, 1),
-                            cellW, cellH, extX, extY, s.ScrollOffset);
+                            cellW, cellH, pLeft, pTop, s.ScrollOffset);
                         var cell = new System.Drawing.RectangleF(gx, gy, gw, gh);
                         var lens = _display.HoverState($"cell:{outline}:{dr}:{dcl}", cell, scale, dragging, lens: true);
                         lenses.Add((lens.Rect, lens.Alpha * (dragging ? 1.25f : 1f)));
@@ -724,9 +734,9 @@ internal sealed class WidgetRenderer : IDisposable
                     foreach (var el in elements)
                     {
                         var ep = WidgetGridLayout.ElementPlacement(
-                            placement, el, cellW, cellH, extX, extY, s.ScrollOffset, scale);
-                        if (ep.Y + ep.H <= extY + 0.5f || ep.Y >= extY + clipH - 0.5f) continue;
-                        if (ep.X + ep.W <= extX + 0.5f || ep.X >= extX + clipW - 0.5f) continue;
+                            placement, el, cellW, cellH, pLeft, pTop, s.ScrollOffset, scale);
+                        if (ep.Y + ep.H <= dTop + 0.5f || ep.Y >= dTop + clipH - 0.5f) continue;
+                        if (ep.X + ep.W <= dLeft + 0.5f || ep.X >= dLeft + clipW - 0.5f) continue;
                         DrawElement(item, ep.X, ep.Y, ep.W, ep.H);
                     }
                 }
@@ -744,14 +754,16 @@ internal sealed class WidgetRenderer : IDisposable
             else if (_hintFormat != null)
             {
                 using var emptyBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0x5B, 0x5B, 0x5B, 200) : Fluent2.C(0xB0, 0xB0, 0xB0, 200));
-                dc.DrawText(s.EmptyText, _hintFormat, new Rect(extX + 8f * scale, extY, Math.Max(1f, gridW - 16f * scale), gridH), emptyBrush);
+                dc.DrawText(s.EmptyText, _hintFormat, new Rect(dLeft + 8f * scale, dTop, Math.Max(1f, gridW - 16f * scale), gridH), emptyBrush);
             }
 
             dc.PopAxisAlignedClip();
         }
 
-        // 存下与本帧绘制完全一致的布局（含标题实测宽度），输入命中检测必须以此为准
-        var chrome = _chrome = RenderFrame.Chrome(w, h, scale, extX, extY, gridH, titleTextW, s.TopButtons.Count);
+        // 存下与本帧绘制完全一致的布局（含标题实测宽度），输入命中检测必须以此为准。
+        // 元素化：chrome 输出画布坐标（= 元素内坐标 + 元素原点 ox/oy）。
+        var chrome = _chrome = RenderFrame.Chrome(w, h, scale, extX, extY, gridH, titleTextW, s.TopButtons.Count,
+            s.ChromeCenterX, s.ChromeCenterY, ox, oy);
 
         // ---- 右侧滚动条（内容溢出时，仅此一条自绘滚动条）----
         if (s.MaxScroll > 0.5f && chrome.ScrollTrack.Height > 1f)
@@ -862,7 +874,7 @@ internal sealed class WidgetRenderer : IDisposable
             using var dropFill = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 40 : 30)));
             using var dropBorder = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 210 : 170)));
             float inset = 1.5f * scale;
-            var dropRect = new System.Drawing.RectangleF(inset, inset, Math.Max(1f, w - inset * 2f), Math.Max(1f, h - inset * 2f));
+            var dropRect = new System.Drawing.RectangleF(ox + inset, oy + inset, Math.Max(1f, w - inset * 2f), Math.Max(1f, h - inset * 2f));
             dc.FillRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropFill);
             // 恒定 1 物理像素轮廓，避免随 DPI 放大后圆弧粗细不一
             dc.DrawRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropBorder, 1f);
@@ -879,7 +891,7 @@ internal sealed class WidgetRenderer : IDisposable
                 if (s.HoverIndex < tipGrid.Placements.Count)
                 {
                     var tp = tipGrid.Placements[s.HoverIndex];
-                    var (tx, ty, tw, th) = WidgetGridLayout.RectOf(tp, cellW, cellH, extX, extY, s.ScrollOffset);
+                    var (tx, ty, tw, th) = WidgetGridLayout.RectOf(tp, cellW, cellH, pLeft, pTop, s.ScrollOffset);
                     tipCx = tx + tw / 2f;
                     tipTop = ty;
                     tipBottom = ty + th;
@@ -923,6 +935,8 @@ internal sealed class WidgetRenderer : IDisposable
             }
             if (tip.Length > 0 && _tooltipFormat != null && _popLabelFormat != null)
             {
+                // 元素化：tooltip 为画布坐标（元素原点 ox/oy + 元素内位置）；元素边界按 ox..ox+w / oy..oy+h 夹取，
+                // 画布 = 全屏，tooltip 在元素外（相邻空白区）也能画出来。
                 float padX = 8f * scale, padY = 5f * scale;
                 float avail = Math.Max(40f * scale, w - 12f * scale - padX * 2f);
                 float measured = MeasureTextWidth(tip, _popLabelFormat);
@@ -932,25 +946,26 @@ internal sealed class WidgetRenderer : IDisposable
                 float boxW = Math.Min(w - 8f * scale, textW + padX * 2f);
                 float boxH = textH + padY * 2f;
                 float boxX, boxY;
+                float elemL = ox + 4f * scale, elemR = ox + w - 4f * scale;
+                float elemT = oy + 4f * scale, elemB = oy + h - 4f * scale;
                 if (s.PointerX >= 0 && s.PointerY >= 0)
                 {
-                    // 遵循系统 UI 规范：提示框位于光标右下方并保留系统标准间距，水平不越过窗口边界；
-                    // 下方空间不足时翻到光标上方。取消旧版“光标正上方 10×缩放”自定规则。
+                    // s.PointerX/Y 是画布坐标（宿主经 ClientXY 换算到元素内后加回元素原点）
                     float gapX = 12f * scale, gapY = 16f * scale;
-                    boxX = s.PointerX + gapX + boxW > w - 4f * scale
+                    boxX = s.PointerX + gapX + boxW > elemR
                         ? s.PointerX - gapX - boxW
                         : s.PointerX + gapX;
-                    boxX = Math.Clamp(boxX, 4f * scale, Math.Max(4f * scale, w - boxW - 4f * scale));
+                    boxX = Math.Clamp(boxX, elemL, Math.Max(elemL, elemR - boxW));
                     boxY = s.PointerY + gapY;
-                    if (boxY + boxH > h - 4f * scale) boxY = s.PointerY - gapY - boxH;
-                    boxY = Math.Clamp(boxY, 4f * scale, Math.Max(4f * scale, h - boxH - 4f * scale));
+                    if (boxY + boxH > elemB) boxY = s.PointerY - gapY - boxH;
+                    boxY = Math.Clamp(boxY, elemT, Math.Max(elemT, elemB - boxH));
                 }
                 else
                 {
-                    boxX = Math.Clamp(tipCx - boxW / 2f, 4f * scale, Math.Max(4f * scale, w - boxW - 4f * scale));
+                    boxX = Math.Clamp(tipCx - boxW / 2f, elemL, Math.Max(elemL, elemR - boxW));
                     boxY = tipBottom + 4f * scale;
-                    if (boxY + boxH > h - 4f * scale) boxY = tipTop - boxH - 4f * scale;
-                    boxY = Math.Clamp(boxY, 4f * scale, Math.Max(4f * scale, h - boxH - 4f * scale));
+                    if (boxY + boxH > elemB) boxY = tipTop - boxH - 4f * scale;
+                    boxY = Math.Clamp(boxY, elemT, Math.Max(elemT, elemB - boxH));
                 }
                 using var tipShadow = dc.CreateSolidColorBrush(Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 46 : 80)));
                 FillRound(dc, new System.Drawing.RectangleF(boxX - 1f * scale, boxY + 2f * scale, boxW + 2f * scale, boxH + 1f * scale), 7f * scale, tipShadow);

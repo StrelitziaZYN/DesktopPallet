@@ -42,6 +42,7 @@ internal static class RenderFrame
 
     /// <summary>外延 chrome 几何的唯一计算入口（与命中测试共用同一份）。</summary>
     public static ChromeLayout Chrome(float w, float h, float scale, float extX, float extY,
-        float gridHeight, float titleWidth, int topButtons)
-        => TrayChrome.Compute(w, h, scale, extX, extY, gridHeight, titleWidth, topButtons);
+        float gridHeight, float titleWidth, int topButtons, float centerX = -1f, float centerY = -1f,
+        float originX = 0f, float originY = 0f)
+        => TrayChrome.Compute(w, h, scale, extX, extY, gridHeight, titleWidth, topButtons, centerX, centerY, originX, originY);
 }
