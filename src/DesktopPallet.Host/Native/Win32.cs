@@ -504,7 +504,7 @@ internal static unsafe class Win32
     public static extern bool AttachConsole(uint processId);
 
     [DllImport("user32.dll")]
-    public static extern bool SetCapture(IntPtr hWnd);
+    public static extern IntPtr SetCapture(IntPtr hWnd);
 
     [DllImport("user32.dll")]
     public static extern bool ReleaseCapture();

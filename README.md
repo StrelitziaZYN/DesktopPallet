@@ -135,6 +135,8 @@ docs/                        架构、框架、官方插件规范（plugin-spec-
 - **修复多托盘缩放时的虚假占位/拖不动**：几何互斥（`GetOtherTargetRects`）改为读各托盘当前实际几何，不再读缩放吸附路径不更新的旧动画目标（过期占位挡路，导致拖动被驳回、像假死）；同时在启动整格吸附时同步动画目标，避免两套目标不一致。新建托盘落位与拖动移动的避让一并受益。
 - **修复托盘拖动移动不跟手**：元素化后拖动移动（`PressMode.MoveTray`）只改 `_curX/_curY` 却未重绘（原 `SetWindowGeometry` 已改为空实现），画面停在原处；改为每次移动后 `ApplyAnimatedGeometry()` + `RenderNow("move-drag")`，与缩放/动画路径一致，托盘与鼠标同步跟手。
 - **调慢媒体控制跑马灯**：相位步进 1/120 → 1/240（约 4 秒一圈 → 约 8 秒一圈）。
+- **修复条目命中坐标错位（托盘点不动）**：`HitTestItem` 入参是元素内坐标、却与画布坐标（`DisplayLeft/Top`、`GridPackLeft/Top`）比较，元素不在画布原点时命中恒失败；统一为画布坐标语义（新增 `ElemToCanvas` 换算），并修正 `WM_SETCURSOR` 光标的坐标换算。
+- **修复鼠标捕获泄漏导致的“拖动/改大小无响应”**：左键异步判定松开时走 `FinalizePress(skipReleaseCapture: true)` 未释放捕获，且下一次 `WM_LBUTTONUP` 因 `_pressMode == None` 提前返回也不释放 → 捕获残留、`SetCapture` 重复触发 `WM_CAPTURECHANGED(lParam=自己)` → 有效按压被误判取消；改为放开时释放捕获、`FinalizePress` 兜底释放、`WM_CAPTURECHANGED` 仅在 `lParam != _hwnd`（真被抢走）时取消按压。
 
 ### V0.3.2（2026-12-25）
 

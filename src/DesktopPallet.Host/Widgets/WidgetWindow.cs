@@ -1732,7 +1732,12 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             case Win32.WM_CAPTURECHANGED:
                 if (_pressMode != PressMode.None)
                 {
-                    FinalizePress(skipReleaseCapture: true);
+                    // lParam = 新的捕获窗口。若仍是本窗口（自消息：重复 SetCapture 触发），
+                    // 说明捕获并没有被别的窗口抢走，按压应当继续，不能取消。
+                    if (lParam != _hwnd)
+                    {
+                        FinalizePress(skipReleaseCapture: true);
+                    }
                 }
                 return IntPtr.Zero;
             case Win32.WM_SETCURSOR:
@@ -1742,7 +1747,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 {
                     Win32.GetCursorPos(out var pt);
                     Win32.ScreenToClient(_hwnd, ref pt);
-                    Win32.SetCursor(CursorForClient(pt.X, pt.Y));
+                    // ScreenToClient 得到的是画布坐标；CursorForClient 按元素内坐标判定，需换算。
+                    var (cex, cey) = CanvasToElem(pt.X, pt.Y);
+                    Win32.SetCursor(CursorForClient(cex, cey));
                     return new IntPtr(1);
                 }
                 return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
@@ -1819,6 +1826,13 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     /// <summary>客户区坐标（= 画布像素坐标）→ 元素内坐标（减去元素在画布内的原点）。</summary>
     private (int x, int y) CanvasToElem(int cx, int cy) => (cx - (int)Math.Round(_scene.ElementLeft), cy - (int)Math.Round(_scene.ElementTop));
 
+    /// <summary>元素内坐标 → 画布坐标（加回元素在画布内的原点）。</summary>
+    private (int x, int y) ElemToCanvas(int x, int y) => (x + (int)Math.Round(_scene.ElementLeft), y + (int)Math.Round(_scene.ElementTop));
+
+    /// <summary>
+    /// 条目命中：入参必须是「画布坐标」（与渲染同源：显示区 DisplayLeft/Top、铺格原点 GridPackLeft/Top
+    /// 都是画布坐标）。元素内坐标的调用方须先经 ElemToCanvas 换算。
+    /// </summary>
     private int HitTestItem(int x, int y)
     {
         if (x < _scene.DisplayLeft || y < _scene.DisplayTop
@@ -2059,6 +2073,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _resizeAnchorCols = _args.Columns;
         _resizeAnchorRows = _args.Rows;
         Win32.SetCursor(CursorForEdges(_resizeEdges));
+        // 注意：SetCapture 返回的是「此前持有捕获的窗口句柄」而非成功标志（NULL 表示此前无人持有）。
         Win32.SetCapture(_hwnd);
         Log($"resize-start: edges={edges} cols={_resizeStartCols} rows={_resizeStartRows}");
     }
@@ -2117,7 +2132,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             // 热点之外：继续走下方「空白区拖动托盘」路径
         }
 
-        int index = HitTestItem(x, y);
+        var (hx, hy) = ElemToCanvas(x, y);
+        int index = HitTestItem(hx, hy);
         if (index >= 0)
         {
             if (_external != null)
@@ -2191,7 +2207,11 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             // 左键已松开（例如丢失 WM_LBUTTONUP）：结束本次按压
             if ((Win32.GetAsyncKeyState(0x01) & 0x8000) == 0)
             {
-                FinalizePress(skipReleaseCapture: true);
+                // 左键已松开（例如丢失 WM_LBUTTONUP）：结束本次按压。
+                // 此时捕获仍在本窗口（是我们自己 SetCapture 得到的），必须主动释放；
+                // 若传 skipReleaseCapture: true 会泄漏捕获 → 下次按下 SetCapture 重复触发
+                // WM_CAPTURECHANGED(lParam=自己) → 把有效按压误判为“被抢走”而取消（无响应）。
+                FinalizePress(skipReleaseCapture: false);
                 return;
             }
 
@@ -2265,7 +2285,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                     }
                     if (_dragMoved)
                     {
-                        int to = HitTestItem(x, y);
+                        var (tx, ty) = ElemToCanvas(x, y);
+                        int to = HitTestItem(tx, ty);
                         if (to != _widgetDragToIndex)
                         {
                             _widgetDragToIndex = to;
@@ -2284,7 +2305,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
         // 普通悬停
         int hb = HitChromeButton(x, y);
-        int hi = _canvasMode ? -1 : HitTestItem(x, y);
+        var (hvx, hvy) = ElemToCanvas(x, y);
+        int hi = _canvasMode ? -1 : HitTestItem(hvx, hvy);
         bool hoverChanged = hb != _scene.HoverButton || hi != _scene.HoverIndex;
         bool pointerMoved = _scene.PointerX != cx || _scene.PointerY != cy;
         if (hoverChanged)
@@ -2580,7 +2602,14 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private void FinalizePress(bool skipReleaseCapture)
     {
         var mode = _pressMode;
-        if (mode == PressMode.None) return;
+        if (mode == PressMode.None)
+        {
+            // 已无按压状态，但捕获可能仍在本窗口（例如上一次 skipReleaseCapture: true 漏了释放）。
+            // 不释放会让捕获泄漏 → 下次按下 SetCapture 重复触发 WM_CAPTURECHANGED(lParam=自己)
+            // → 有效按压被误判为“被抢走”而取消（按键无响应）。这里兜底释放，保证捕获不残留。
+            if (!skipReleaseCapture && Win32.GetCapture() == _hwnd) Win32.ReleaseCapture();
+            return;
+        }
         _pressMode = PressMode.None;
 
         Win32.GetCursorPos(out var cur);
@@ -2656,7 +2685,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 else
                 {
                     int widx = _pressedIndex;
-                    if (widx >= 0 && widx < _scene.Items.Count && HitTestItem(px, py) == widx)
+                    var (wpx, wpy) = ElemToCanvas(px, py);
+                    if (widx >= 0 && widx < _scene.Items.Count && HitTestItem(wpx, wpy) == widx)
                     {
                         InvokeWidgetItem(widx);
                     }
