@@ -90,14 +90,16 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private static readonly IntPtr CursorSizeNESW = Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_SIZENESW));
     private static readonly IntPtr CursorHand = Win32.LoadCursorW(IntPtr.Zero, new IntPtr(Win32.IDC_HAND));
 
-    /// <summary>其它托盘的目标外框（供几何互斥/边界约束使用，排除当前窗口）。</summary>
+    /// <summary>其它托盘的当前外框（供几何互斥/边界约束使用，排除当前窗口）。
+    /// 元素化：读当前实际几何 _cur*（拖动/吸附/移动都实时更新），不再读 _animTarget*——
+    /// 后者在缩放吸附路径不更新，会让其它托盘读到过期占位（虚假占位挡路、拖不动）。</summary>
     internal static List<TrayRect> GetOtherTargetRects(IntPtr excludeHwnd)
     {
         var list = new List<TrayRect>(Math.Max(0, Instances.Count - 1));
         foreach (var w in Instances.Values)
         {
             if (w._disposed || w._hwnd == excludeHwnd) continue;
-            list.Add(new TrayRect(w._animTargetX, w._animTargetY, w._animTargetW, w._animTargetH));
+            list.Add(new TrayRect(w._curX, w._curY, w._curW, w._curH));
         }
         return list;
     }
@@ -1721,8 +1723,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 {
                     // 黑胶缓慢旋转：约 18°/s（20 秒一圈），暂停时由 SyncSpinTimer 停表
                     _scene.SpinAngle = (_scene.SpinAngle + 0.6f) % 360f;
-                    // 跑马灯：相位每拍前进 1/120（约 4 秒走完一个循环 = 文本宽+间隔），无缝循环
-                    _scene.MarqueePhase = (_scene.MarqueePhase + 1f / 120f) % 1f;
+                    // 跑马灯：相位每拍前进 1/240（约 8 秒走完一个循环 = 文本宽+间隔），无缝循环
+                    _scene.MarqueePhase = (_scene.MarqueePhase + 1f / 240f) % 1f;
                     RenderNow("spin-tick");
                 }
                 return IntPtr.Zero;
@@ -2220,7 +2222,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                             _curY = my;
                             _animTargetX = mx; _animTargetY = my;
                             _animTargetW = _pressStartRect.Width; _animTargetH = _pressStartRect.Height;
-                            SetWindowGeometry(mx, my, _pressStartRect.Width, _pressStartRect.Height);
+                            // 元素化：窗口全屏固定，移动 = 改画布内元素原点并重绘同一张画布（跟手）。
+                            ApplyAnimatedGeometry();
+                            RenderNow("move-drag");
                         }
                         Win32.SetCursor(CursorArrow);
                     }
@@ -2427,6 +2431,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _snapAnimTargetT = y;
         _snapAnimTargetR = x + width;
         _snapAnimTargetB = y + height;
+        // 同步普通动画目标，避免 _animTarget* 停留在旧的缩放前几何（过期占位）。
+        _animTargetX = x; _animTargetY = y; _animTargetW = width; _animTargetH = height;
         if (_curX == x && _curY == y && _curW == width && _curH == height)
         {
             // 已在目标矩形：先停吸附动画再刷新几何，使帧基准回落到静止布局（常规居中/左上铺格）。
