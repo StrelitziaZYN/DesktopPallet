@@ -1,12 +1,12 @@
-<p align="center">
-  <img src="preview/desktop-pallet-icon.png" width="120" alt="Desktop Pallet" />
+<p align="center">  
+  <img src="preview/desktop-pallet-icon.png" width="120" alt="Desktop Pallet" />  
 </p>
 
 <h1 align="center">Desktop Pallet</h1>
 
 <p align="center">把桌面文件夹平铺成对齐桌面网格的半透明托盘 —— 不用打开文件管理器，就能像在桌面上一样快速访问指定文件夹。</p>
 
-<p align="center"><b>当前版本：V0.3.3</b></p>
+<p align="center">**当前版本：V0.3.4**</p>
 
 ---
 
@@ -91,15 +91,15 @@ dotnet publish src/DesktopPallet.Host/DesktopPallet.Host.csproj -c Release -r wi
 
 ## 命令行
 
-| 参数 | 说明 |
-| --- | --- |
-| （无参数） / `--resident` | 常驻宿主（托盘图标 + 所有托盘窗口） |
-| `--change-path <id>`（或 `--create-tray`） | 打开“更改路径”/“创建托盘”对话框 |
-| `--lint <manifest.json \| 插件目录 \| .zip>` | 按官方插件规范 v2.1 校验组件包（含 `dialogs[]` 格越界） |
-| `--pack --dir <dir> --out <x.zip> […]` | 打包组件为 `.zip`（读取 `--dir/manifest.json` 并先 lint） |
-| `--list-widgets` / `--purge-widget <id>` | 列出已加载组件 / 清理组件实例配置 |
-| `--probe` / `--probe-grid` / `--probe-media` | 诊断：桌面探针 / 网格核查（尺寸与对齐） / 媒体会话 |
-| `--screenshot <bmp>` / `--desktop-toggle` | 截屏 / 切换显示桌面（开发验证 Win+D 常驻） |
+| 参数                                           | 说明                                             |
+| -------------------------------------------- | ---------------------------------------------- |
+| （无参数） / `--resident`                         | 常驻宿主（托盘图标 + 所有托盘窗口）                            |
+| `--change-path <id>`（或 `--create-tray`）      | 打开“更改路径”/“创建托盘”对话框                             |
+| `--lint <manifest.json \| 插件目录 \| .zip>`     | 按官方插件规范 v2.1 校验组件包（含 `dialogs[]` 格越界）          |
+| `--pack --dir <dir> --out <x.zip> […]`       | 打包组件为 `.zip`（读取 `--dir/manifest.json` 并先 lint） |
+| `--list-widgets` / `--purge-widget <id>`     | 列出已加载组件 / 清理组件实例配置                             |
+| `--probe` / `--probe-grid` / `--probe-media` | 诊断：桌面探针 / 网格核查（尺寸与对齐） / 媒体会话                   |
+| `--screenshot <bmp>` / `--desktop-toggle`    | 截屏 / 切换显示桌面（开发验证 Win+D 常驻）                     |
 
 ## 显示桌面常驻（Win+D）
 
@@ -119,16 +119,25 @@ docs/                        架构、框架、官方插件规范（plugin-spec-
 
 版本号采用 `V x.y.z`（SemVer 三段，与 git tag 一致）：
 
-| 位 | 含义 | 触发场景 |
-| -- | ---- | -------- |
-| `x` | 大版本号 | 产品逻辑变动 |
-| `y` | 小版本号 | 架构更新、接口和能力更新 |
-| `z` | patch | UI 小改动、修复问题 |
+| 位   | 含义    | 触发场景         |
+| --- | ----- | ------------ |
+| `x` | 大版本号  | 产品逻辑变动       |
+| `y` | 小版本号  | 架构更新、接口和能力更新 |
+| `z` | patch | UI 小改动、修复问题  |
 
 - 标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前 main 为 `V0.3.3`；由 `V0.3.2` 递增 z（修复多托盘虚假占位/拖动跟手、调慢跑马灯）。
+- 当前 main 为 `V0.3.4`；由 `V0.3.3` 递增 z（DisplayList 全量接管绘制与命中、对话框标题修复、插件文案与图标自声明）。
 
 ## 更新日志
+
+### V0.3.4（2026-12-26）
+
+- **修复对话框标题不显示**：`DialogRenderer.BuildExtChrome` 生成标题绘制命令时漏传 `Text: s.Title`，导致创建/更改路径、组件管理、媒体源选择三类对话框标题缺失；已补回，标题恢复。
+- **DisplayList 全量接管绘制与命中**：新增帧命令表（`DisplayPaint` / `DisplayLayer` / `DisplayPainter.DrawFrame`），四类窗口（托盘、组件管理、更改路径、媒体源）的可交互条目与外延按钮、滚动条命中统一由 `DisplayList` 登记与命中；拆分 `ClearEntries()` 与 `ClearPaints()`，避免重建命中表误清绘制命令（修复媒体源设置对话框图标丢失）。
+- **插件文案自声明**：manifest 新增 `texts` 表与 `{var}` 占位替换，系统资源指标、媒体状态/别名/降级、媒体源弹窗、设置页状态词及文件夹托盘壳（标题、主按钮、提示、标签、占位、错误与空态）全部由插件声明，核心仅保留中性英文兜底；核心非注释中文仅余宿主自身菜单、组件管理与开发诊断。  
+  |  |  |  |  
+  | --- | --- | --- |
+- **插件身份与图标去核心硬编码**：新增 `WidgetFolderScope` 契约（manifest 声明 `kind: "folder-tray"` 且具 `File|Shell|FileOps` 能力即接管文件夹托盘），核心不再绑定 `dp.folder-tray` 插件 ID；支持 `iconAlias: "glyph:XXXX"` 自声明 Segoe MDL2 码点，无需扩充核心图标别名表；清理 `WidgetJson.cs` 等死代码。规范 §12.6 与 JSON Schema 同步。
 
 ### V0.3.3（2026-12-25）
 
@@ -169,6 +178,7 @@ docs/                        架构、框架、官方插件规范（plugin-spec-
 - tooltip 取消「光标正上方 10×缩放」自定规则，改为遵循系统 UI 规范的右下锚定与边界夹取。
 - 仓库清理：删除 v2 AppContainer 沙箱 6 个文件、C ABI 示例项目 `DesktopPallet.Widget.Sample` 及相应文档段落。
 - 版本命名规则改为 `V x.y.z`（x 产品 / y 架构接口 / z UI 修复）。
+
 
 ### V0.2（2026-12-20）
 
