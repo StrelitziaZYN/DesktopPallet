@@ -33,18 +33,45 @@ internal sealed class WidgetSceneItem
     public string CoverPath { get; init; } = "";
     /// <summary>纯文本元素：未声明图标/封面且无 target 映射，不预留图标盒、不绘制灰色占位方块。</summary>
     public bool Iconless { get; init; }
-    /// <summary>黑胶唱片样式：圆形裁剪 + 纹路 + 中心孔。</summary>
-    public bool Vinyl { get; init; }
-    /// <summary>播放中缓慢旋转（Vinyl 为真时生效）。</summary>
-    public bool Spin { get; init; }
-    /// <summary>标题过长时横向滚动（跑马灯）：内容（名称/副文本）超出可用宽度时由渲染端循环平移。</summary>
-    public bool Marquee { get; init; }
+    /// <summary>条目声明的动画类型（rotate / marquee / pulse …，为空表示无动画）；由组件声明，宿主只按此取相位。</summary>
+    public string Anim { get; init; } = "";
+    /// <summary>该条目的动画序号（对应 WidgetScene.Animations 下标）；无动画时为 -1。</summary>
+    public int AnimId { get; init; } = -1;
     /// <summary>
     /// Elements 层（规范 v2.1）：相对所占格合并矩形的逻辑像素元素列表。
     /// null / 空表示退化为「1 格 1 元素」（占满合并矩形），与 v2.0 逐项绘制完全等价。
     /// 宿主内部场景结构，不进 WidgetFrame ABI。
     /// </summary>
-    public List<WidgetGridElement>? Elements { get; init; }
+    public List<WidgetSceneElement>? Elements { get; init; }
+}
+
+/// <summary>
+/// 场景元素：由一个条目派生出的一个视觉元素（文本/图标/数值/动画可独立于所在条目）。
+/// 落位矩形来自元素声明的逻辑像素，渲染器按矩形裁剪并对元素自身内容绘制。
+/// </summary>
+internal sealed class WidgetSceneElement
+{
+    public float X { get; init; }
+    public float Y { get; init; }
+    public float W { get; init; }
+    public float H { get; init; }
+    /// <summary>true = 坐标是合并矩形的分数（0..1）；false = 逻辑像素。</summary>
+    public bool Fractional { get; init; }
+    /// <summary>元素占用的单元格（相对条目合并矩形）：Col/Row 为偏移，SpanCols/SpanRows 为跨度；
+    /// 均为 0 表示占满整个合并矩形。</summary>
+    public int Col { get; init; }
+    public int Row { get; init; }
+    public int SpanCols { get; init; }
+    public int SpanRows { get; init; }
+    /// <summary>元素自身内容（空串/-1/空图标表示沿用所在条目的默认内容）。</summary>
+    public string Text { get; init; } = "";
+    public string SubText { get; init; } = "";
+    public string Icon { get; init; } = "";
+    public double Value { get; init; } = -1;
+    public string Anim { get; init; } = "";
+    public int AnimId { get; init; } = -1;
+    /// <summary>元素级交互声明：非空表示该元素可交互（命中回传此命令 id、悬停高光只落在它上面）。</summary>
+    public string CommandId { get; init; } = "";
 }
 
 /// <summary>插件开放区槽位（8 区模型 2/5/8）：由 widget 通过 frame.Slots 声明，宿主绘制并回传命令。</summary>
@@ -82,20 +109,9 @@ internal sealed class WidgetScene
     public Dictionary<int, WidgetSceneSlot> PluginSlots { get; } = new();
     /// <summary>上外延区按钮组（播放控制）：按列表顺序水平居中固定在上外延带顶部中央。</summary>
     public List<WidgetSceneSlot> TopButtons { get; } = new();
-    /// <summary>黑胶封面旋转角度（度），由宿主窗口定时器按播放状态推进。</summary>
-    public float SpinAngle { get; set; }
-    /// <summary>跑马灯滚动相位（0..1，每 33ms 前进一个步进；仅在存在 Marquee 条目时驱动）。</summary>
-    public float MarqueePhase { get; set; }
     /// <summary>外部组件状态摘要（可选）；文件夹托盘为空。</summary>
     public string Status { get; set; } = "";
 
-    // ---- 内容区自绘（ABI 2，WidgetCapability.Canvas）----
-    /// <summary>true 时内容区只绘制 CanvasPixels（拉伸到当前显示区矩形），忽略 Items。</summary>
-    public bool CanvasMode { get; set; }
-    /// <summary>预乘 BGRA 像素（CanvasPixelWidth × CanvasPixelHeight × 4）；null 表示首帧未就绪。</summary>
-    public byte[]? CanvasPixels { get; set; }
-    public int CanvasPixelWidth { get; set; }
-    public int CanvasPixelHeight { get; set; }
     public DesktopMetrics Metrics { get; set; } = new(48, 112, 147, "default");
     public int Columns { get; set; } = 3;
     public int Rows { get; set; } = 4;
@@ -176,7 +192,22 @@ internal sealed class WidgetScene
     public bool IsEmpty { get; set; }
     public string EmptyText { get; set; } = "";
 
+    /// <summary>是否存在仍在运行的动画（决定宿主是否需要开启动画定时器）。</summary>
+    public bool HasActiveAnimations => AnimClock.AnyRunning(Animations);
+
     public List<WidgetSceneItem> Items { get; set; } = new();
+
+    /// <summary>插件声明的图标内嵌角标（键为图标别名，字形与文字均已解析）。</summary>
+    public Dictionary<string, WidgetIconBadgeSpec> IconBadges { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>本帧全部活动动画（由条目/原语声明映射而来）；由 AnimClock 按拍推进相位。</summary>
+    public List<AnimState> Animations { get; set; } = new();
+    /// <summary>按条目动画序号取当前相位；无动画返回 0。</summary>
+    public float AnimPhase(int animId) => animId >= 0 && animId < Animations.Count ? Animations[animId].Phase : 0f;
+
+    /// <summary>按条目取相位（条目未声明该动画类型时返回 0）。</summary>
+    public float AnimPhaseOf(WidgetSceneItem item, string type)
+        => item.Anim == type ? AnimPhase(item.AnimId) : 0f;
 
     /// <summary>
     /// 功能区标准单元格网格布局（宿主按 Items 的 spanCols/spanRows 从左上起行优先落位）。

@@ -868,6 +868,8 @@ internal sealed class ResidentHost : IDisposable
 
     private static void WriteLog(string message)
     {
+        // 发布版默认不写 host.log；需排查时设 DESKTOPPALLET_LOG=1。
+        if (!ConfigPaths.HostLogEnabled) return;
         try
         {
             Directory.CreateDirectory(ConfigPaths.RootDirectory);

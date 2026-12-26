@@ -16,6 +16,9 @@
     "icon": "perf",
     "status": "单击查看详情 · 设置内可排序/开关",
     "emptyText": "系统指标暂不可用",
+    "iconBadges": {
+      "gpu": { "glyph": "E950", "textKey": "perf.gpu.label" }
+    },
     "primitives": [
       {
         "type": "items",

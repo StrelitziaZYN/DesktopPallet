@@ -8,8 +8,8 @@
     <ApplicationIcon>app.ico</ApplicationIcon>
     <Product>Desktop Pallet</Product>
     <AssemblyTitle>Desktop Pallet</AssemblyTitle>
-    <Version>0.3.4</Version>
-    <InformationalVersion>V0.3.4</InformationalVersion>
+    <Version>0.4.0</Version>
+    <InformationalVersion>V0.4.0</InformationalVersion>
     <Description>Desktop Pallet - 桌面文件夹平铺托盘</Description>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <Platforms>x64</Platforms>

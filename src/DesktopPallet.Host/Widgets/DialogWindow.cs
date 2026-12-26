@@ -1893,13 +1893,16 @@ internal static class DialogApp
         }
         catch (Exception ex)
         {
-            try
+            if (ConfigPaths.HostLogEnabled)
             {
-                Directory.CreateDirectory(ConfigPaths.RootDirectory);
-                File.AppendAllText(Path.Combine(ConfigPaths.RootDirectory, "host.log"),
-                    $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} dialog-init-fail: {ex}\n");
+                try
+                {
+                    Directory.CreateDirectory(ConfigPaths.RootDirectory);
+                    File.AppendAllText(ConfigPaths.HostLogFile,
+                        $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} dialog-init-fail: {ex}\n");
+                }
+                catch { }
             }
-            catch { }
             return 3;
         }
 

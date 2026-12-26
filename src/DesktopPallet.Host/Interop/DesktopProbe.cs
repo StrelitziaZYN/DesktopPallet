@@ -306,6 +306,7 @@ internal static class DesktopProbe
     /// <summary>把桌面层嵌入结果写入 host.log，便于现场排查 Win+D 常驻失效原因。</summary>
     private static void LogEmbed(string mode, string detail)
     {
+        if (!DesktopPallet.Core.ConfigPaths.HostLogEnabled) return;
         try
         {
             Directory.CreateDirectory(DesktopPallet.Core.ConfigPaths.RootDirectory);

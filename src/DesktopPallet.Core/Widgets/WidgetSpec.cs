@@ -28,6 +28,22 @@ public sealed class WidgetUiSpec
     public string Status { get; set; } = "";
     /// <summary>内容原语列表，按顺序铺入功能区网格（每项占一格）。</summary>
     public List<WidgetPrimitiveDef> Primitives { get; set; } = new();
+    /// <summary>
+    /// 图标内嵌角标（v2.2，可选）：键为图标别名，值为字形与文字/文字键；
+    /// 宿主按表渲染，不内置任何插件专属图标绘制逻辑。
+    /// </summary>
+    public Dictionary<string, WidgetIconBadgeSpec>? IconBadges { get; set; }
+}
+
+/// <summary>图标内嵌角标声明：字形码点 + 文字（或 texts 键）。</summary>
+public sealed class WidgetIconBadgeSpec
+{
+    /// <summary>Segoe MDL2 十六进制码点（如 "E950" 或 "glyph:E950"）；为空时沿用图标别名解析。</summary>
+    public string Glyph { get; set; } = "";
+    /// <summary>角标文字在 manifest.texts 中的键（优先于 Text）。</summary>
+    public string TextKey { get; set; } = "";
+    /// <summary>角标直接文本（TextKey 为空时使用）。</summary>
+    public string Text { get; set; } = "";
 }
 
 /// <summary>
@@ -78,6 +94,19 @@ public sealed class WidgetPrimitiveDef
     public int SpanRows { get; set; } = 1;
     /// <summary>元素内容在所占单元格内的九宫格锚点（默认 topCenter）。</summary>
     public string CellAnchor { get; set; } = WidgetLayoutSpec.DefaultCellAnchor;
+    /// <summary>原语产出的全部条目统一声明的动画（v2.3，可选）；如 rotate/marquee/pulse。</summary>
+    public WidgetAnimSpec? Anim { get; set; }
+}
+
+/// <summary>原语级动画声明：宿主只按 type 套用通用变换，不识别插件语义。</summary>
+public sealed class WidgetAnimSpec
+{
+    /// <summary>动画类型：rotate（绕中心旋转，speed 为度/拍）、marquee（横向循环，speed 为相位/拍）、pulse（呼吸）。</summary>
+    public string Type { get; set; } = "";
+    /// <summary>每拍推进量。省略时取宿主默认（rotate 0.6、marquee 1/240）。</summary>
+    public double? Speed { get; set; }
+    /// <summary>是否运行；false 时相位冻结。省略时恒为 true。</summary>
+    public bool? Running { get; set; }
 }
 
 /// <summary>声明式静态条目。</summary>
@@ -95,6 +124,8 @@ public sealed class WidgetDeclarativeItem
     public int? SpanRows { get; set; }
     /// <summary>元素内容在所占单元格内的九宫格锚点；未声明/为空时继承原语级声明（默认 topCenter）。</summary>
     public string? CellAnchor { get; set; }
+    /// <summary>条目级动画声明（v2.3，可选）：覆盖原语级 anim。</summary>
+    public WidgetAnimSpec? Anim { get; set; }
 }
 
 /// <summary>宿主统一渲染的设置表单 schema（manifest.settings）。</summary>
@@ -230,7 +261,7 @@ public static class WidgetSpecLinter
         if (m.IntervalMs < 0) errors.Add("intervalMs: 不能为负");
 
         int knownBits = 0;
-        foreach (WidgetCapability c in Enum.GetValues(typeof(WidgetCapability)))
+        foreach (WidgetCapability c in Enum.GetValues<WidgetCapability>())
             knownBits |= (int)c;
         if (((int)m.Capabilities & ~knownBits) != 0)
             errors.Add($"capabilities: 含未定义能力位 0x{(int)m.Capabilities & ~knownBits:X}");

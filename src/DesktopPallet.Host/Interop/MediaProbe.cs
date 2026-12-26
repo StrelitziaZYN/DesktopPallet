@@ -42,6 +42,8 @@ internal static class MediaProbe
 
     private static readonly object Gate = new();
     private static readonly List<Session> Cache = new();
+    /// <summary>启动阶段的封面清理：首次会话刷新完成后再执行一次（启动瞬间会话快照可能为空）。</summary>
+    private static int _coverCleanupPending;
     private static System.Threading.Timer? _timer;
     private static int _started;
     private static string _lastError = "";
@@ -55,6 +57,60 @@ internal static class MediaProbe
     public static event Action<string>? Log;
     /// <summary>会话集合内容变化（新增/移除/切歌/播放状态变化）时在后台线程触发；订阅方自行切回 UI 线程。</summary>
     public static event Action? SnapshotChanged;
+
+    /// <summary>
+    /// 启动时清理封面缓存目录：删除没有被「当前会话」引用的旧封面文件。
+    /// 封面文件名是内容哈希，换歌/换应用后会留下大量历史文件；启动时清一次，只保留本次
+    /// 仍被会话引用的封面。返回删除的文件数。
+    /// </summary>
+    public static int CleanupCoverCache()
+    {
+        int removed = 0;
+        try
+        {
+            string dir = Path.Combine(ConfigPaths.ConfigDirectory, "media-covers");
+            if (!Directory.Exists(dir)) return 0;
+            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            int sessionCount = 0;
+            lock (Gate)
+            {
+                sessionCount = Cache.Count;
+                foreach (var s in Cache)
+                {
+                    if (string.IsNullOrEmpty(s.CoverPath)) continue;
+                    string n;
+                    try { n = Path.GetFileName(s.CoverPath); } catch { n = ""; }
+                    if (!string.IsNullOrEmpty(n)) keep.Add(n);
+                }
+            }
+            // 会话快照还没就绪（首次刷新异步）时不清理：否则会误删刚缓存的封面；
+            // 标记待办，等首次刷新完成（ApplyCompleted）后再清理一次。
+            if (sessionCount == 0)
+            {
+                Interlocked.Exchange(ref _coverCleanupPending, 1);
+                return 0;
+            }
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                string name = Path.GetFileName(file);
+                if (keep.Contains(name)) continue;
+                try
+                {
+                    File.Delete(file);
+                    removed++;
+                }
+                catch
+                {
+                    // 单个文件被占用/删除失败不影响其余
+                }
+            }
+        }
+        catch
+        {
+            // 清理失败不影响启动
+        }
+        return removed;
+    }
 
     /// <summary>启动后台刷新计时器（幂等）。</summary>
     public static void EnsureStarted()
@@ -360,6 +416,12 @@ internal static class MediaProbe
             {
                 try { SnapshotChanged?.Invoke(); }
                 catch (Exception ex) { Log?.Invoke("[media] snapshot-handler-fail: " + ex.Message); }
+            }
+            // 启动阶段的封面清理：首次成功刷新后执行一次（清理未被会话引用的历史封面）。
+            if (Interlocked.Exchange(ref _coverCleanupPending, 0) == 1)
+            {
+                try { CleanupCoverCache(); }
+                catch { }
             }
         }
         catch (Exception ex)

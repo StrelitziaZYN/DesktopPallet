@@ -79,8 +79,11 @@ public sealed class WidgetFrame
     /// <summary>非空时点击标题栏向 widget 回传该命令（例如文件夹托盘用 "openFolder"）。</summary>
     public string TitleCommandId { get; set; } = "";
 
-    /// <summary>空列表文案（可选）；为空时外部组件显示「组件暂无内容」。</summary>
+    /// <summary>空列表文案（可选）；为空时外部组件显示中性英文兜底。</summary>
     public string EmptyText { get; set; } = "";
+
+    /// <summary>已解析的图标内嵌角标（键为图标别名），由 plugin manifest.ui.iconBadges 声明。</summary>
+    public Dictionary<string, WidgetIconBadgeSpec> IconBadges { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>帧序号，core 可用于去重/节流。</summary>
     public long Sequence { get; set; }
@@ -141,22 +144,15 @@ public sealed class WidgetFrameItem
     public int SpanRows { get; set; } = 1;
 
     /// <summary>
-    /// 音视频封面缓存文件路径（可选）：非空时宿主用统一图标管线加载该图片作为条目图标；
-    /// 与 Vinyl 配合呈现黑胶唱片式圆形封面。
+    /// 音视频封面缓存文件路径（可选）：非空时宿主用统一图标管线加载该图片作为条目图标。
     /// </summary>
     public string CoverPath { get; set; } = "";
 
-    /// <summary>黑胶唱片样式：圆形裁剪 + 同心纹路 + 中心孔，播放时缓慢旋转（由 Spin 决定）。</summary>
-    public bool Vinyl { get; set; }
-
-    /// <summary>是否旋转（播放中为 true，暂停时为 false）；仅在 Vinyl 为真时生效。</summary>
-    public bool Spin { get; set; }
-
     /// <summary>
-    /// 跑马灯：标题/副文本超出可用宽度时横向循环滚动（可选，默认 false 静态截断）。
-    /// 由宿主按 30fps 驱动滚动相位；文本宽度未超宽时仍静态绘制。
+    /// 声明式动画（可选）：由组件声明「这个条目怎么动」，宿主只维护相位并做通用几何变换；
+    /// 为空表示无动画。type 取值见 AnimType（rotate / marquee / pulse），由宿主渲染原语解释。
     /// </summary>
-    public bool Marquee { get; set; }
+    public WidgetAnimDef? Anim { get; set; }
 
     /// <summary>
     /// 元素内容在其所占单元格区域内的位置（九宫格锚点）：
@@ -164,6 +160,64 @@ public sealed class WidgetFrameItem
     /// 默认 topCenter（水平居中、贴单元格顶部，对应桌面条目“图标在上、名称在下”）。未知值回退默认。
     /// </summary>
     public string CellAnchor { get; set; } = WidgetLayoutSpec.DefaultCellAnchor;
+
+    /// <summary>
+    /// 元素层（v2.3，可选）：一个条目可声明多个视觉元素，各自在所占格合并矩形内的相对位置
+    /// （逻辑像素 x/y/w/h，w/h ≤ 0 表示占满剩余宽/高）。为空时退化为「1 格 1 元素」占满整个合并矩形。
+    /// 使「封面 + 信息」「图标 + 文字分栏」等复合布局由数据自身声明，宿主只做通用落位。
+    /// </summary>
+    public List<WidgetFrameElement>? Elements { get; set; }
+}
+
+/// <summary>帧条目内的元素层声明（相对合并矩形的逻辑像素；w/h ≤ 0 表示占满剩余宽/高）。</summary>
+public sealed class WidgetFrameElement
+{
+    /// <summary>元素文本（覆盖条目的 Text）；空时沿用条目内容。</summary>
+    public string Text { get; set; } = "";
+    /// <summary>元素副文本（覆盖条目的 SubText）。</summary>
+    public string SubText { get; set; } = "";
+    /// <summary>元素图标别名（覆盖条目的 Icon）；空时沿用条目图标。</summary>
+    public string Icon { get; set; } = "";
+    /// <summary>元素数值（0..1）；-1 表示不显示进度条。</summary>
+    public double Value { get; set; } = -1;
+    /// <summary>元素声明式动画（覆盖条目的 Anim）；为空沿用条目。</summary>
+    public WidgetAnimDef? Anim { get; set; }
+    /// <summary>
+    /// 元素占据的单元格区域（v2.4）：相对于条目所占合并矩形的单元格偏移与跨度。
+    /// 声明后该元素落在「这些单元格」的合并矩形内绘制与响应悬停（省略 0/1 时退化为整个合并矩形）。
+    /// </summary>
+    public int Col { get; set; }
+    public int Row { get; set; }
+    public int SpanCols { get; set; }
+    public int SpanRows { get; set; }
+    /// <summary>
+    /// 元素级交互声明（v2.4）：非空表示该元素可交互——命中它时回传此命令 id，
+    /// 且悬停高光只在「声明了交互」的元素上出现。空表示纯展示元素（不参与命中、不画高光）。
+    /// </summary>
+    public string CommandId { get; set; } = "";
+    /// <summary>
+    /// 坐标单位：空/ "px" = 逻辑像素（随 scale 缩放）；"cell" = 以合并矩形为 1 的分数（0..1）。
+    /// "cell" 下 x/y/w/h 是相对合并矩形的比例，w/h ≤ 0 仍表示占满剩余。
+    /// </summary>
+    public string Units { get; set; } = "";
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float W { get; set; }
+    public float H { get; set; }
+}
+
+/// <summary>
+/// 组件声明的动画：类型 + 速率 + 是否运行。
+/// 宿主不认识任何插件语义，只按 type 套用通用变换（rotate 绕中心旋转、marquee 横向循环、pulse 明暗/缩放呼吸）。
+/// </summary>
+public sealed class WidgetAnimDef
+{
+    /// <summary>动画类型（rotate / marquee / pulse …）。</summary>
+    public string Type { get; set; } = "";
+    /// <summary>每拍推进量：rotate 为度，其余为相位（0..1）。</summary>
+    public double Speed { get; set; }
+    /// <summary>当前是否运行（由组件按自身状态给出，如播放中为 true）；false 时相位冻结。</summary>
+    public bool Running { get; set; } = true;
 }
 
 /// <summary>
@@ -295,42 +349,6 @@ public sealed class WidgetResult
 }
 
 /// <summary>
-/// 内容区自绘请求（dpw_canvas_draw 入参）。
-/// 画布尺寸与主题由 core 下发；坐标原点为内容区左上角，单位为物理像素。
-/// 共享内存段由 core 创建，名称为 MapName，布局为 width*height 个预乘 BGRA 像素（每像素 4 字节）。
-/// </summary>
-public sealed class WidgetCanvasRequest
-{
-    public int Width { get; set; }
-    public int Height { get; set; }
-    public double DpiScale { get; set; } = 1.0;
-    public string Theme { get; set; } = "system";
-    public string MapName { get; set; } = "";
-    public long Sequence { get; set; }
-}
-
-/// <summary>自绘画布上的可点击区域（画布物理像素坐标）；列表中靠后的优先级更高。</summary>
-public sealed class WidgetCanvasHotspot
-{
-    public int X { get; set; }
-    public int Y { get; set; }
-    public int W { get; set; }
-    public int H { get; set; }
-    public string Cmd { get; set; } = "";
-}
-
-/// <summary>内容区自绘回复（dpw_canvas_draw 出参）。</summary>
-public sealed class WidgetCanvasReply
-{
-    public bool Ok { get; set; } = true;
-    public long Sequence { get; set; }
-    /// <summary>画面与上次相同：core 复用上一帧位图，跳过共享内存拷贝。</summary>
-    public bool Unchanged { get; set; }
-    public List<WidgetCanvasHotspot> Hotspots { get; set; } = new();
-    public string Message { get; set; } = "";
-}
-
-/// <summary>
 /// AOT 友好的 JSON 源生成上下文：所有跨 ABI 的 JSON 都在此登记，
 /// 保证 NativeAOT 下无反射序列化。
 /// </summary>
@@ -345,9 +363,6 @@ public sealed class WidgetCanvasReply
 [JsonSerializable(typeof(WidgetCommand))]
 [JsonSerializable(typeof(WidgetResult))]
 [JsonSerializable(typeof(WidgetHostContext))]
-[JsonSerializable(typeof(WidgetCanvasRequest))]
-[JsonSerializable(typeof(WidgetCanvasHotspot))]
-[JsonSerializable(typeof(WidgetCanvasReply))]
 public partial class WidgetJsonContext : JsonSerializerContext
 {
 }

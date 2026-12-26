@@ -387,6 +387,16 @@ internal static unsafe class Win32
     [DllImport("gdi32.dll")]
     public static extern IntPtr CreateRectRgn(int nLeft, int nTop, int nRight, int nBottom);
 
+    [DllImport("gdi32.dll")]
+    public static extern IntPtr CreateRoundRectRgn(int nLeft, int nTop, int nRight, int nBottom,
+        int nWidthEllipse, int nHeightEllipse);
+
+    [DllImport("user32.dll")]
+    public static extern int GetWindowRgn(IntPtr hWnd, IntPtr hRgn);
+
+    [DllImport("gdi32.dll")]
+    public static extern int GetRgnBox(IntPtr hRgn, ref RECT lprc);
+
     [DllImport("user32.dll")]
     public static extern bool GetCursorPos(out POINT pt);
 

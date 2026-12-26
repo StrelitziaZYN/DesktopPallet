@@ -6,7 +6,7 @@
 
 <p align="center">将桌面文件夹平铺成对齐系统网格的半透明托盘，不打开文件管理器即可直接访问。</p>
 
-<p align="center"><b>V0.3.4</b> · <a href="docs/CHANGELOG.md">更新日志</a></p>
+<p align="center"><b>V0.4.0</b> · <a href="docs/CHANGELOG.md">更新日志</a></p>
 
 ---
 
@@ -38,7 +38,7 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 | ---- | ---- |
 | [配置与运行](docs/CONFIGURATION.md) | 目录、`config.json`、命令行、Win+D |
 | [构建指南](docs/BUILDING.md) | 构建、AOT 链接、打包、项目结构 |
-| [更新日志与版本规则](docs/CHANGELOG.md) | V0.1–V0.3.4、`V x.y.z` |
+| [更新日志与版本规则](docs/CHANGELOG.md) | V0.1–V0.4.0、`V x.y.z` |
 | [官方插件规范 v2.1](docs/plugin-spec-v1.md) · [JSON Schema](docs/schema/widget-manifest.schema.json) · [迁移路线图](docs/MIGRATION_ROADMAP.md) | 规范、校验、演进 |
 
 ## 许可

@@ -99,7 +99,15 @@ media-control.zip
 
 `items.media` 由宿主从系统媒体会话（GSMTC）读取，每格一个应用：主文本为应用短名（Edge / Chrome / 媒体播放器 / 原始名），副文本为正在播放的标题；`playpause` 图标按播放状态动态切换（播放中显示暂停 `pause`，否则显示播放 `play`）。
 
-### 4.3 `media-control` —— 媒体控制复合布局（v1.1）
+### 4.3 `media-control` —— 媒体控制复合布局（v1.1，v2.4 起占格由组件声明）
+
+> **v2.4**：封面/信息条的占用单元格不再由宿主矩阵推导，改由组件以**元素占位**声明
+> （`elements[].col/row/spanCols/spanRows`，相对条目合并矩形；`w/h ≤ 0` 仍表示占满剩余）。
+> **元素级交互**：`elements[].commandId` 非空表示该元素可交互——命中它回传该命令，
+> 且**悬停高光只落在声明了交互的元素上**（纯展示元素不画高光）。宿主只做通用落位与
+> 悬停透镜（透镜按「指针所在的可交互元素矩形」计算，跨格条目只描那一个元素）。
+> **v0.4.0**：媒体控制的封面与信息条为**纯展示元素**（不声明 `commandId`），功能区不响应
+> 点击与悬停高光；播放控制只通过顶部 `zones.top.buttons`（上一首 / 播放暂停 / 下一首）进行。
 
 单个原语即生成完整媒体控制界面，宿主按实例实际 `columns × rows` 决定布局，无需脚本：
 
@@ -431,4 +439,6 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 - **应用别名**：`media.app.<小写匹配片段>` 由 `WidgetRegistry` 加载 manifest 时注入 `MediaProbe`（最长片段优先）；`media.short.edge` / `media.short.chrome` 覆盖短名；`media.app.unknown` 覆盖未知应用名。
 - **文件夹作用域契约**：manifest 声明 `"kind": "folder-tray"` 且具备 `File | Shell | FileOps` 能力位即接管文件夹托盘；核心不绑定具体插件 id。创建托盘实例的默认列/行数也取自该 manifest。
 - **自声明字形**：`icon` 字段除规范别名外，支持 `"glyph:E8B7"`（4–6 位十六进制 Segoe MDL2 码点），插件无需扩充核心别名表。
-- 三个官方插件已在 `publish/widget-v3/*/manifest.json` 中声明各自 `texts`，实现「插件文案归插件、核心零插件文案」。
+- **自声明图标角标**：`ui.iconBadges` 以图标别名为键声明 `{ "glyph": "E950", "textKey": "perf.gpu.label" }`（或 `"text": "GPU"`），宿主按表在图标中央叠加字形与角标文字；核心不内置任何插件专属图标绘制分支。`textKey` 优先于 `text`，字形省略时沿用图标别名解析。
+- **自声明动画（v2.3）**：原语/条目级 `anim` 声明 `{ "type": "rotate" | "marquee" | "pulse", "speed": <每拍推进量>, "running": <bool> }`；宿主 `AnimClock` 统一维护相位并按 `type` 套用通用几何变换（rotate 绕中心、marquee 横向循环、pulse 呼吸），**不识别任何插件语义**。`rotate` 默认 `0.6` 度/拍，`marquee`/`pulse` 默认 `1/240` 相位/拍。原 `ui.animations` 的专属速率键已废除。
+- 三个官方插件已在 `publish/widget-v3/*/manifest.json` 中声明各自 `texts` 与视觉参数，实现「插件内容归插件、核心零插件专属内容」。

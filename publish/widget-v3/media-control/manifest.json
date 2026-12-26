@@ -17,7 +17,9 @@
     "icon": "media",
     "emptyText": "当前没有正在播放媒体的应用",
     "primitives": [
-      { "type": "media-control" }
+      {
+        "type": "media-control"
+      }
     ]
   },
   "settings": {
@@ -33,9 +35,21 @@
   "zones": {
     "top": {
       "buttons": [
-        { "icon": "prev", "commandId": "media.prev", "tooltip": "上一首" },
-        { "icon": "playpause", "commandId": "media.toggle", "tooltip": "播放 / 暂停" },
-        { "icon": "next", "commandId": "media.next", "tooltip": "下一首" }
+        {
+          "icon": "prev",
+          "commandId": "media.prev",
+          "tooltip": "上一首"
+        },
+        {
+          "icon": "playpause",
+          "commandId": "media.toggle",
+          "tooltip": "播放 / 暂停"
+        },
+        {
+          "icon": "next",
+          "commandId": "media.next",
+          "tooltip": "下一首"
+        }
       ]
     }
   },
@@ -47,8 +61,23 @@
       "columns": 4,
       "rows": 2,
       "elements": [
-        { "type": "text", "col": 0, "row": 0, "spanCols": 4, "spanRows": 1, "text": "选择要在媒体控制插件中显示的媒体源：" },
-        { "type": "list", "col": 0, "row": 1, "spanCols": 4, "spanRows": 1, "bind": "media.sessions", "key": "selectedApp" }
+        {
+          "type": "text",
+          "col": 0,
+          "row": 0,
+          "spanCols": 4,
+          "spanRows": 1,
+          "text": "选择要在媒体控制插件中显示的媒体源："
+        },
+        {
+          "type": "list",
+          "col": 0,
+          "row": 1,
+          "spanCols": 4,
+          "spanRows": 1,
+          "bind": "media.sessions",
+          "key": "selectedApp"
+        }
       ]
     }
   ],

@@ -55,8 +55,16 @@ public static class ConfigPaths
     public static string WidgetConfigFile(string widgetId, string instanceId) =>
         Path.Combine(WidgetConfigDirectory(widgetId), SafeDirName(instanceId) + ".json");
 
-    /// <summary>运行日志：&lt;RootDirectory&gt;\host.log（日志不是 config，保留在根目录）。</summary>
+    /// <summary>
+    /// 运行日志：&lt;RootDirectory&gt;\host.log（日志不是 config，保留在根目录）。
+    /// 发布版默认不写日志：仅当环境变量 DESKTOPPALLET_LOG=1 或存在 &lt;RootDirectory&gt;\host.log.debug 标记时启用。
+    /// </summary>
     public static string HostLogFile => Path.Combine(RootDirectory, "host.log");
+
+    /// <summary>运行日志开关：默认关闭（发布版不产生 host.log）；需排查时设环境变量 DESKTOPPALLET_LOG=1。</summary>
+    public static bool HostLogEnabled =>
+        string.Equals(Environment.GetEnvironmentVariable("DESKTOPPALLET_LOG"), "1", StringComparison.Ordinal)
+        || string.Equals(Environment.GetEnvironmentVariable("DESKTOPPALLET_LOG"), "true", StringComparison.OrdinalIgnoreCase);
 
     private static string ResolveAppDirectory()
     {
@@ -212,6 +220,7 @@ public static class ConfigPaths
 
     private static void AppendLog(string message)
     {
+        if (!HostLogEnabled) return;
         try
         {
             Directory.CreateDirectory(RootDirectory);

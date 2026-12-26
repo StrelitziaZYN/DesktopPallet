@@ -164,23 +164,12 @@ internal sealed class HostActions
         foreach (var kv in probeRegistry.Components)
         {
             var d = kv.Value.Descriptor;
-            write($"  - {d.Id} [{d.Kind}] caps={d.Capabilities} abi={d.AbiVersion} isolation={kv.Value.IsolationTier} canvas={kv.Value.SupportsCanvas}");
-            // 顺带做一次取帧，验证组件数据面（含沙箱 IPC 往返）可用。
+            write($"  - {d.Id} [{d.Kind}] caps={d.Capabilities} abi={d.AbiVersion} isolation={kv.Value.IsolationTier}");
+            // 顺带做一次取帧，验证组件数据面可用。
             try
             {
-                if (kv.Value.SupportsCanvas)
-                {
-                    var canvas = kv.Value.RenderCanvas(320, 200, Win32.GetDpiForSystem() / 96.0, "dark", 1);
-                    write($"    canvas: ok={canvas?.Reply.Ok} unchanged={canvas?.Reply.Unchanged} pixels={canvas?.Pixels?.Length ?? 0} hotspots={canvas?.Reply.Hotspots.Count} msg=\"{canvas?.Reply.Message}\"");
-                    // 内容键未变化时第二次请求应回复 unchanged=true 且不带像素（core 复用上一帧）。
-                    var again = kv.Value.RenderCanvas(320, 200, Win32.GetDpiForSystem() / 96.0, "dark", 2);
-                    write($"    canvas(2nd): ok={again?.Reply.Ok} unchanged={again?.Reply.Unchanged} pixels={again?.Pixels?.Length ?? 0} hotspots={again?.Reply.Hotspots.Count} msg=\"{again?.Reply.Message}\"");
-                }
-                else
-                {
-                    var frame = kv.Value.GetFrame();
-                    write($"    frame: title=\"{frame.Title}\" items={frame.Items.Count} seq={frame.Sequence}");
-                }
+                var frame = kv.Value.GetFrame();
+                write($"    frame: title=\"{frame.Title}\" items={frame.Items.Count} seq={frame.Sequence}");
             }
             catch (Exception ex)
             {

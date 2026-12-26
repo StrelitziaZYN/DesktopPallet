@@ -97,8 +97,4 @@ internal abstract class ShellWindow
 
     // ---- 差异化钩子（子类按需重写）----
     protected virtual void OnPointerLeave() { }
-    protected virtual void OnClick(int x, int y) { }
-    protected virtual void OnHover(int x, int y) { }
-    protected virtual void OnKey(uint key) { }
-    protected virtual void OnCommand(string id) { }
 }

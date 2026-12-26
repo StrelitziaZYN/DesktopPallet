@@ -77,8 +77,15 @@ internal static class Program
                 var p = Process.Start(info)!;
                 Thread.Sleep(1500);
                 bool exited = p.HasExited;
-                File.AppendAllText(Path.Combine(ConfigPaths.RootDirectory, "host.log"),
-                    $"{DateTime.Now:HH:mm:ss.fff} launch-diag: pid={p.Id}; exited={exited}; code={(exited ? p.ExitCode : 0)}{Environment.NewLine}");
+                if (ConfigPaths.HostLogEnabled)
+                {
+                    try
+                    {
+                        File.AppendAllText(ConfigPaths.HostLogFile,
+                            $"{DateTime.Now:HH:mm:ss.fff} launch-diag: pid={p.Id}; exited={exited}; code={(exited ? p.ExitCode : 0)}{Environment.NewLine}");
+                    }
+                    catch { }
+                }
                 if (!exited) p.Kill();
                 return 0;
             }
@@ -100,13 +107,16 @@ internal static class Program
                 }
                 catch (Exception ex)
                 {
-                    try
+                    if (ConfigPaths.HostLogEnabled)
                     {
-                        Directory.CreateDirectory(ConfigPaths.RootDirectory);
-                        File.AppendAllText(Path.Combine(ConfigPaths.RootDirectory, "host.log"),
-                            $"{DateTime.Now:HH:mm:ss.fff} open-fail: {ex.Message}{Environment.NewLine}");
+                        try
+                        {
+                            Directory.CreateDirectory(ConfigPaths.RootDirectory);
+                            File.AppendAllText(ConfigPaths.HostLogFile,
+                                $"{DateTime.Now:HH:mm:ss.fff} open-fail: {ex.Message}{Environment.NewLine}");
+                        }
+                        catch { }
                     }
-                    catch { }
                     return 3;
                 }
             }
@@ -376,6 +386,15 @@ internal static class Program
         using var registry = CreateRegistry();
         registry.DiscoverAndLoad();
 
+        // 启动时清理媒体封面缓存：删除未被当前会话引用的历史封面（换歌/换应用留下的旧文件）。
+        // 先让媒体探针启动并刷新一次，避免把刚缓存的封面误删；清理失败不影响启动。
+        try
+        {
+            MediaProbe.EnsureStarted();
+            MediaProbe.CleanupCoverCache();
+        }
+        catch { }
+
         var host = new ResidentHost(ProcessWatch, registry);
         while (Win32.GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
         {
@@ -388,10 +407,11 @@ internal static class Program
 
     private static void AppendHostLog(string msg)
     {
+        if (!ConfigPaths.HostLogEnabled) return;
         try
         {
             Directory.CreateDirectory(ConfigPaths.RootDirectory);
-            File.AppendAllText(Path.Combine(ConfigPaths.RootDirectory, "host.log"),
+            File.AppendAllText(ConfigPaths.HostLogFile,
                 $"{DateTime.Now:HH:mm:ss.fff} {msg}{Environment.NewLine}");
         }
         catch { }

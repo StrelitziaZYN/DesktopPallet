@@ -26,6 +26,9 @@ namespace DesktopPallet.Host.Rendering;
 /// </summary>
 internal sealed class WidgetRenderer : IDisposable
 {
+    /// <summary>跑马灯首尾停顿占整个循环周期的比例（每端 1 秒 / 默认 ~8 秒循环 ≈ 1/8）。</summary>
+    private const float MarqueePauseFraction = 0.125f;
+
     private readonly IntPtr _hwnd;
     // 与对话框共用的单一绘制引擎：进程级设备池 + D2D DeviceContext + DComp 合成交换链。
     private readonly GlassSurface _surface;
@@ -43,7 +46,7 @@ internal sealed class WidgetRenderer : IDisposable
     private IDWriteTextFormat? _btnGlyphFormat;
     private IDWriteTextFormat? _btnGlyphSmallFormat;
     private IDWriteTextFormat? _popLabelFormat;
-    private IDWriteTextFormat? _gpuLabelFormat;
+    private IDWriteTextFormat? _iconBadgeFormat;
     private IDWriteTextFormat? _tooltipFormat;
     private float _formatScale = -1f;
     private float _formatIconSize = -1f;
@@ -60,8 +63,6 @@ internal sealed class WidgetRenderer : IDisposable
     public ChromeLayout Chrome => _chrome;
 
     private readonly Dictionary<string, ID2D1Bitmap1> _bitmaps = new(StringComparer.OrdinalIgnoreCase);
-    private ID2D1Bitmap1? _canvasBitmap;
-    private int _canvasBmpW, _canvasBmpH;
 
     // 统一悬浮高光动画：功能区块与可交互按钮共用同一套「大范围收敛到目标」聚焦过渡。
     /// <summary>本帧内容层条目表（命中/悬停状态与悬浮动画的唯一来源）。</summary>
@@ -233,11 +234,11 @@ internal sealed class WidgetRenderer : IDisposable
         _popLabelFormat.TextAlignment = TextAlignment.Leading;
         _popLabelFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
-        // GPU 图标内嵌 "GPU" 字样：字号跟随图标尺寸，粗体居中
-        _gpuLabelFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, Math.Max(5.5f, iconSizePx * 0.18f));
-        _gpuLabelFormat.WordWrapping = WordWrapping.NoWrap;
-        _gpuLabelFormat.TextAlignment = TextAlignment.Center;
-        _gpuLabelFormat.ParagraphAlignment = ParagraphAlignment.Center;
+        // 插件声明的图标内嵌角标文字：字号跟随图标尺寸，粗体居中
+        _iconBadgeFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Bold, FontStyle.Normal, FontStretch.Normal, Math.Max(5.5f, iconSizePx * 0.18f));
+        _iconBadgeFormat.WordWrapping = WordWrapping.NoWrap;
+        _iconBadgeFormat.TextAlignment = TextAlignment.Center;
+        _iconBadgeFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
         // 悬浮提示（tooltip）：左对齐、自动换行
         _tooltipFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11f * scale);
@@ -263,19 +264,22 @@ internal sealed class WidgetRenderer : IDisposable
         _btnGlyphFormat?.Dispose(); _btnGlyphFormat = null;
         _btnGlyphSmallFormat?.Dispose(); _btnGlyphSmallFormat = null;
         _popLabelFormat?.Dispose(); _popLabelFormat = null;
-        _gpuLabelFormat?.Dispose(); _gpuLabelFormat = null;
+        _iconBadgeFormat?.Dispose(); _iconBadgeFormat = null;
         _tooltipFormat?.Dispose(); _tooltipFormat = null;
     }
 
     /// <summary>
-    /// 条目文本绘制：Marquee 条目且文本宽度超出可用宽度时，按 s.MarqueePhase 横向循环滚动（跑马灯），
+    /// 条目文本绘制：声明了 marquee 动画且文本宽度超出可用宽度时，按该动画相位横向循环滚动，
     /// 否则按静态单行绘制（对齐方式沿用格式）。裁剪由调用方负责。
     /// </summary>
-    private unsafe void DrawItemText(ID2D1DeviceContext dc, WidgetSceneItem item, string text,
+    private unsafe void DrawItemText(ID2D1DeviceContext dc, WidgetSceneItem item, WidgetSceneElement el, string text,
         IDWriteTextFormat format, float x, float y, float w, float h, ID2D1Brush brush, WidgetScene s, float scale)
     {
         if (string.IsNullOrEmpty(text)) return;
-        if (!item.Marquee)
+        string anim = el.AnimId >= 0 ? el.Anim : item.Anim;
+        int animId = el.AnimId >= 0 ? el.AnimId : item.AnimId;
+        float marqueePhase = anim != AnimType.Marquee ? -1f : s.AnimPhase(animId);
+        if (marqueePhase < 0f)
         {
             dc.DrawText(text, format, new Rect(x, y, w, h), brush);
             return;
@@ -287,10 +291,17 @@ internal sealed class WidgetRenderer : IDisposable
             dc.DrawText(text, format, new Rect(x, y, w, h), brush);
             return;
         }
-        // 循环周期 = 文本宽度 + 间隔；用文本布局 + 水平偏移绘制两段实现无缝滚动。
+        // 循环周期由三段组成：开始停顿(PAUSE) → 滚动(SCROLL) → 结束停顿(PAUSE)。
+        // 相位 0..1 覆盖整个周期；停顿段内偏移为 0，表现为文本停住不动。
         float gap = 24f * scale;
         float total = textW + gap;
-        float offset = (s.MarqueePhase % 1f) * total;
+        float scrollFrac = 1f / (1f + 2f * MarqueePauseFraction);
+        float p = marqueePhase % 1f;
+        float scrollPhase;
+        if (p < MarqueePauseFraction) scrollPhase = 0f;                       // 开始停顿
+        else if (p > 1f - MarqueePauseFraction) scrollPhase = 0f;             // 结束停顿
+        else scrollPhase = (p - MarqueePauseFraction) / scrollFrac;           // 滚动段
+        float offset = scrollPhase * total;
         using var layout = _pool.DWriteFactory.CreateTextLayout(text, fmt, 8192f, h);
         // 第一段（从 x-offset 起）、第二段（x-offset+total 补齐右端）
         dc.DrawTextLayout(new Vector2(x - offset, y), layout, brush);
@@ -387,26 +398,47 @@ internal sealed class WidgetRenderer : IDisposable
     }
 
     /// <summary>
-    /// GPU 专用图标：直接沿用 CPU 芯片字形（\uE950，芯片轮廓 + 四边引脚，内部留白），
-    /// 在芯片正中央叠加粗体 "GPU" 字样。不使用显示器或自绘显卡轮廓。
+    /// 在条目内按指针坐标挑选「悬停高光的目标元素矩形」：只认组件声明的元素占位矩形，
+    /// 指针不落在任何元素矩形内（例如跨格条目的留白）时返回空矩形（不画高光）。
+    /// 元素按声明顺序取最后一个命中的（后声明者在视觉上靠上，与绘制顺序一致）。
     /// </summary>
-    private void DrawGpuIcon(ID2D1DeviceContext dc, System.Drawing.RectangleF box, ID2D1Brush brush)
+    private static System.Drawing.RectangleF PickElementRect(
+        Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive)>> elRectsByPlacement, int index,
+        float pointerX, float pointerY,
+        WidgetGridPlacement placement, float cellW, float cellH, float pLeft, float pTop, float scroll,
+        out int elIndex)
     {
-        if (box.Width <= 0f || box.Height <= 0f || _glyphFormat == null) return;
-        var glyphRect = new Rect(box.X, box.Y, box.Width, box.Height);
-        dc.DrawText("\uE950", _glyphFormat, glyphRect, brush);
-        if (_gpuLabelFormat != null)
+        elIndex = -1;
+        if (pointerX < 0f || pointerY < 0f) return System.Drawing.RectangleF.Empty;
+        // 指针不在该条目的合并矩形内时，不认为命中该条目（跨格条目留白区不算交互区）。
+        var (rx, ry, rw, rh) = WidgetGridLayout.RectOf(placement, cellW, cellH, pLeft, pTop, scroll);
+        var box = new System.Drawing.RectangleF(rx, ry, rw, rh);
+        if (!box.Contains(pointerX, pointerY)) return System.Drawing.RectangleF.Empty;
+        if (!elRectsByPlacement.TryGetValue(index, out var rects) || rects.Count == 0)
         {
-            // 芯片内部留白区域较小，字号按图标尺寸比例；居中与芯片中心对齐
-            dc.DrawText("GPU", _gpuLabelFormat, glyphRect, brush);
+            // 未声明元素（1 格 1 元素退化）：整个合并矩形就是唯一元素。
+            return box;
         }
+        // 只认「声明为交互」的元素：指针落在纯展示元素上不画高光。
+        for (int i = rects.Count - 1; i >= 0; i--)
+        {
+            var (r, interactive) = rects[i];
+            if (!interactive || r.Width <= 0.5f || r.Height <= 0.5f) continue;
+            if (r.Contains(pointerX, pointerY))
+            {
+                elIndex = i;
+                return r;
+            }
+        }
+        return System.Drawing.RectangleF.Empty;
     }
 
     /// <summary>
-    /// 黑胶唱片式封面：圆形裁剪 + 音频封面位图（播放时按场景 SpinAngle 缓慢旋转）+ 同心纹路 + 中心标签孔。
-    /// 旋转只作用于圆盘内容，圆形遮罩固定，保证不越出条目图标框；暂停时 Spin 为 false，角度不再推进。
+    /// 圆形封面元素：圆形遮罩 + 封面位图（可选按条目声明的 rotate 动画相位绕中心旋转）+ 同心纹路 + 中心标签孔。
+    /// 旋转只作用于圆盘内容，圆形遮罩固定；动画声明由组件给出，旋转换算纯几何，渲染器不识别任何插件语义。
     /// </summary>
-    private void DrawVinyl(ID2D1DeviceContext dc, WidgetScene s, WidgetSceneItem item,
+    private void DrawDisc(ID2D1DeviceContext dc, WidgetScene s, WidgetSceneItem item,
+        string anim, int animId, string iconKey,
         float iconLeft, float contentY, float iconDraw, ID2D1Brush textBrush, float scale)
     {
         float r = iconDraw / 2f;
@@ -428,19 +460,25 @@ internal sealed class WidgetRenderer : IDisposable
         {
             using var disc = dc.CreateSolidColorBrush(Fluent2.C(0x14, 0x14, 0x18, 255));
             dc.FillEllipse(ellipse, disc);
-            float angle = item.Spin ? s.SpinAngle * (MathF.PI / 180f) : 0f;
+            float angle = anim == AnimType.Rotate ? s.AnimPhase(animId) * (MathF.PI / 180f) : 0f;
             if (angle != 0f) dc.Transform = Matrix3x2.CreateRotation(angle, center);
             try
             {
                 if (_bitmaps.TryGetValue(item.Path, out var bmp))
                 {
+                    // 等比填充（cover）：按位图长宽比放大到「铺满」圆盘正方形，居中裁剪，
+                    // 不再把任意比例的封面硬拉伸成正方形（拉伸会让封面比例失真）。
                     float bw = bmp.Size.Width, bh = bmp.Size.Height;
-                    dc.DrawBitmap(bmp, new Rect(iconLeft, contentY, iconDraw, iconDraw), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
+                    float scaleFit = Math.Max(iconDraw / Math.Max(1f, bw), iconDraw / Math.Max(1f, bh));
+                    float drawW = bw * scaleFit, drawH = bh * scaleFit;
+                    float drawX = iconLeft + (iconDraw - drawW) / 2f;
+                    float drawY = contentY + (iconDraw - drawH) / 2f;
+                    dc.DrawBitmap(bmp, new Rect(drawX, drawY, drawW, drawH), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
                 }
-                else
+                else if (!string.IsNullOrEmpty(iconKey) && _glyphFormat != null)
                 {
-                    // 封面尚未就绪：以唱片字形占位，仍保持旋转语义
-                    dc.DrawText(GlyphForIcon("media"), _glyphFormat!,
+                    // 封面尚未就绪：用条目自身声明的图标占位（不写死任何插件图标别名）
+                    dc.DrawText(GlyphForIcon(iconKey), _glyphFormat,
                         new Rect(iconLeft, contentY, iconDraw, iconDraw), textBrush);
                 }
                 using var groove = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, 30));
@@ -520,53 +558,7 @@ internal sealed class WidgetRenderer : IDisposable
         float titleTextW = MeasureTitleWidth(s.Title, scale);
 
         // ---- 显示区（文件夹内容，裁剪在整数倍网格矩形内）----
-        if (gridW > 1f && gridH > 1f && s.CanvasMode)
-        {
-            // 内容区自绘：只裁剪到精确显示区矩形，贴 widget 写入共享内存的预乘 BGRA 位图
-            dc.PushAxisAlignedClip(new Vortice.RawRectF(dLeft, dTop, dLeft + gridW, dTop + gridH), AntialiasMode.Aliased);
-            bool drawn = false;
-            if (s.CanvasPixels != null && s.CanvasPixelWidth > 0 && s.CanvasPixelHeight > 0
-                && s.CanvasPixels.Length >= s.CanvasPixelWidth * s.CanvasPixelHeight * 4)
-            {
-                try
-                {
-                    if (_canvasBitmap == null || _canvasBmpW != s.CanvasPixelWidth || _canvasBmpH != s.CanvasPixelHeight)
-                    {
-                        _canvasBitmap?.Dispose();
-                        _canvasBitmap = null;
-                        var canvasProps = new BitmapProperties1(
-                            new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied),
-                            96f, 96f,
-                            BitmapOptions.None);
-                        unsafe
-                        {
-                            fixed (byte* p = s.CanvasPixels)
-                            {
-                                _canvasBitmap = _dc.CreateBitmap(new SizeI(s.CanvasPixelWidth, s.CanvasPixelHeight),
-                                    (IntPtr)p, (uint)(s.CanvasPixelWidth * 4), canvasProps);
-                            }
-                        }
-                        _canvasBmpW = s.CanvasPixelWidth;
-                        _canvasBmpH = s.CanvasPixelHeight;
-                    }
-                    dc.DrawBitmap(_canvasBitmap, new Rect(dLeft, dTop, gridW, gridH), 1f, BmpInterp.Linear,
-                        new Rect(0, 0, _canvasBmpW, _canvasBmpH));
-                    drawn = true;
-                }
-                catch
-                {
-                    drawn = false;
-                }
-            }
-            if (!drawn && _hintFormat != null)
-            {
-                using var loadingBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0x5B, 0x5B, 0x5B, 200) : Fluent2.C(0xB0, 0xB0, 0xB0, 200));
-                dc.DrawText(string.IsNullOrEmpty(s.Status) ? "正在加载组件…" : s.Status, _hintFormat,
-                    new Rect(dLeft + 8f * scale, dTop, Math.Max(1f, gridW - 16f * scale), gridH), loadingBrush);
-            }
-            dc.PopAxisAlignedClip();
-        }
-        else if (gridW > 1f && gridH > 1f)
+        if (gridW > 1f && gridH > 1f)
         {
             // 功能区标准单元格网格：托盘只显示整数行列的标准单元格（严格对齐桌面网格，随桌面网格度量实时重算），
             // 每个元素只在其所占单元格矩形内定位与裁剪（九宫格锚点 + 尺寸适配 + 逐格裁剪），图标与文本不再探出或裁切。
@@ -586,52 +578,41 @@ internal sealed class WidgetRenderer : IDisposable
                 float padX = 2f * scale;
                 float padY = 1.5f * scale;
 
-                // 悬浮 / 拖动落点：先向共享动画状态机取一次 lens 状态（跨格逐格）。
-                // 白光层（内容之下）与 clear glass lens 描边（内容之上）共用同一组状态，
-                // 保证两者矩形、圆角与渐入渐出完全同步，且不重复驱动动画。
+                // 悬浮 / 拖动落点：白光层（内容之下）与 clear glass lens 描边（内容之上）共用
+                // 同一组透镜状态（按元素矩形计算，见下方循环），保证两者矩形、圆角与渐入渐出完全同步。
                 bool dragging = s.DragFromIndex >= 0;
                 int outline = dragging ? s.DragToIndex : s.HoverIndex;
                 float cellRadius = 8f * scale;
                 var lenses = new List<(System.Drawing.RectangleF Rect, float Strength)>();
-                if (outline >= 0 && outline < total && outline < grid.Placements.Count
-                    && (!dragging || outline != s.DragFromIndex))
-                {
-                    // 格级透镜：直接遍历 Cells 层（物理/动画单位）。跨格元素仍逐格取状态，透镜动画不丢。
-                    foreach (var cellInfo in grid.Cells)
-                    {
-                        if (cellInfo.Index != outline) continue;
-                        int dr = cellInfo.Row - cellInfo.OriginRow;
-                        int dcl = cellInfo.Col - cellInfo.OriginCol;
-                        var (gx, gy, gw, gh) = WidgetGridLayout.RectOf(
-                            new WidgetGridPlacement(0, cellInfo.Col, cellInfo.Row, 1, 1),
-                            cellW, cellH, pLeft, pTop, s.ScrollOffset);
-                        var cell = new System.Drawing.RectangleF(gx, gy, gw, gh);
-                        var lens = _display.HoverState($"cell:{outline}:{dr}:{dcl}", cell, scale, dragging, lens: true);
-                        lenses.Add((lens.Rect, lens.Alpha * (dragging ? 1.25f : 1f)));
-                    }
-                }
-
-                // 悬浮框内白色高光：均匀半透明白层，铺满悬浮单元格圆角矩形，
-                // z-order 位于图标/文字之下，只随悬浮出现/消失渐入渐出，不影响内容展示与 rimlight。
-                foreach (var (rect, strength) in lenses)
-                    GlassLight.DrawSheen(dc, rect, cellRadius, s.IsLight, strength);
+                // 悬停/拖动落点目标元素矩形：由内容循环按「元素占位」填充后统一取透镜状态。
+                var lensTargets = new Dictionary<int, System.Drawing.RectangleF>();
+                // 每个条目内各元素矩形（按声明顺序）+ 是否交互，用于把指针映射到「声明为交互的元素」上。
+                var elRectsByPlacement = new Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive)>>();
 
                 // 规范 v2.1：元素层绘制的唯一实现。1 格 1 元素时传入的矩形 == 合并矩形，视觉零回归。
-                void DrawElement(WidgetSceneItem item, float itemX, float itemY, float itemW, float itemH)
+                // 元素可自带内容（文本/副文本/图标/数值/动画），未声明的维度沿用所在条目。
+                void DrawElement(WidgetSceneItem item, WidgetSceneElement el, float itemX, float itemY, float itemW, float itemH)
                 {
-                    bool hasSub = item.SubText.Length > 0;
-                    bool hasValue = item.Value >= 0;
-                    // 黑胶封面条目（Vinyl）：纯封面（无标题/副文本/进度）时按单元格内最大正方形居中绘制，
-                    // 不预留文字高度；若有进度条（信息区不可同排时的降级布局），封面占上部、进度条在下。
-                    bool vinylOnly = item.Vinyl && !hasSub && !hasValue && string.IsNullOrEmpty(item.Name);
-                    if (vinylOnly)
+                    // 元素是有自己内容的视觉单元：封面元素只画封面，信息元素只画自己的文本/进度条。
+                    // 二者互不继承对方内容（信息区不再把条目封面再画一遍；封面也不带标题/作者）。
+                    string elAnim = el.AnimId >= 0 ? el.Anim : item.Anim;
+                    int elAnimId = el.AnimId >= 0 ? el.AnimId : item.AnimId;
+                    bool isCover = elAnim == AnimType.Rotate;
+                    string elName = isCover ? "" : (el.Text.Length > 0 ? el.Text : item.Name);
+                    string elSub = isCover ? "" : (el.SubText.Length > 0 ? el.SubText : item.SubText);
+                    string elIcon = isCover ? el.Icon : (el.Icon.Length > 0 ? el.Icon : item.IconKey);
+                    double elValue = isCover ? -1 : (el.Value >= 0 ? el.Value : item.Value);
+                    bool hasSub = elSub.Length > 0;
+                    bool hasValue = elValue >= 0;
+                    if (isCover)
                     {
+                        // 封面元素：按所在区域内的最大正方形居中绘制，不带任何标题/副文本/进度条。
                         float side = Math.Min(itemW, itemH) * 0.9f;
                         float vx = itemX + (itemW - side) / 2f;
                         float vy = itemY + (itemH - side) / 2f;
                         dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
-                        if (item.Vinyl && side > 0.5f)
-                            DrawVinyl(dc, s, item, vx, vy, side, textBrush, scale);
+                        if (side > 0.5f)
+                            DrawDisc(dc, s, item, elAnim, elAnimId, elIcon, vx, vy, side, textBrush, scale);
                         dc.PopAxisAlignedClip();
                         return;
                     }
@@ -639,10 +620,19 @@ internal sealed class WidgetRenderer : IDisposable
                     float innerH = Math.Max(1f, itemH - padY * 2f);
                     // 项目内容 = 图标 + 名称 + 可选副文本/进度条：按所占单元格实际大小适配（必要时缩小图标），
                     // 内容框再按插件声明的 cellAnchor 九宫格锚点放入单元格，保证不越出单元格。
-                    float measuredTextH = MeasureLabelHeight(item.Name, Math.Max(1f, innerW - padX * 2f));
-                    // 黑胶封面以所占单元格矩形为准（随桌面格尺寸/跨格数变化），普通条目仍用桌面图标尺寸。
-                    float preferredIcon = item.Vinyl ? Math.Min(itemW, itemH) * 0.9f : iconSize;
-                    bool hasIcon = !item.Iconless;
+                    float measuredTextH = MeasureLabelHeight(elName, Math.Max(1f, innerW - padX * 2f));
+                    // 圆形封面以所占单元格矩形为准（随桌面格尺寸/跨格数变化），普通条目仍用桌面图标尺寸。
+                    float preferredIcon = elAnim == AnimType.Rotate ? Math.Min(itemW, itemH) * 0.9f : iconSize;
+                    // 元素是否有图标：显式声明了图标 / 条目自带图标资源（Shell 图标位图、真实 target、
+                    // 图标别名）/ 圆形封面，都预留图标盒；纯文本元素（如媒体控制信息区）不占图标盒、
+                    // 也不画灰色占位块。
+                    // 注意：文件夹类条目的图标来自 Shell 图标位图（_bitmaps[item.Path]）——位图异步加载，
+                    // 首帧往往还没到位；条目本身也不声明 Icon/IconKey。所以这里以「条目有 target」
+                    // 作为「有图标」的稳定依据（不含位图），避免首帧无图标占位、位图到位后才跳变。
+                    bool hasIcon = isCover
+                        || !string.IsNullOrEmpty(el.Icon)
+                        || (!string.IsNullOrEmpty(item.IconKey) && !item.Iconless)
+                        || item.HasTarget;
                     var fit = WidgetGridLayout.FitCellContent(
                         innerW, innerH, preferredIcon, scale, measuredTextH, hasSub, hasValue, padX, hasIcon);
                     // 内容框宽度：多行/含副文本/进度条时占满可用宽度；单行短文本收紧到内容实际宽度，
@@ -650,13 +640,26 @@ internal sealed class WidgetRenderer : IDisposable
                     float boxW = Math.Max(1f, fit.BoxWidth);
                     if (!hasSub && !hasValue && measuredTextH <= lineH * 1.25f && _labelFormat != null)
                     {
-                        float naturalTextW = MeasureTextWidth(item.Name, _labelFormat);
+                        float naturalTextW = MeasureTextWidth(elName, _labelFormat);
                         float iconReserve = hasIcon ? Math.Min(iconSize, boxW) : 0f;
                         float desiredW = Math.Max(iconReserve, naturalTextW + 4f * scale);
                         boxW = Math.Clamp(desiredW, Math.Min(boxW, iconReserve), boxW);
                     }
+                    // 元素在自身矩形内一律垂直居中；水平方向沿用条目声明的九宫格锚点。
+                    // 信息元素是多行文本块，垂直居中后与同排封面中点对齐。
+                    string elAnchor = (item.CellAnchor ?? WidgetLayoutSpec.DefaultCellAnchor).ToLowerInvariant();
+                    elAnchor = elAnchor switch
+                    {
+                        "topleft" => "centerLeft",
+                        "topcenter" => "center",
+                        "topright" => "centerRight",
+                        "bottomleft" => "centerLeft",
+                        "bottomcenter" => "center",
+                        "bottomright" => "centerRight",
+                        _ => elAnchor,
+                    };
                     var (contentX, contentY) = WidgetGridLayout.PlaceContent(
-                        itemX, itemY, itemW, itemH, boxW, fit.ContentHeight, item.CellAnchor, padX, padY);
+                        itemX, itemY, itemW, itemH, boxW, fit.ContentHeight, elAnchor, padX, padY);
                     float iconDraw = hasIcon ? fit.IconSize : 0f;
                     // 无图标元素：直接从内容框顶部起排文字/进度条（媒体控制信息区上移）。
                     float labelTop = contentY + iconDraw + (hasIcon ? fit.GapY : 0f);
@@ -666,28 +669,40 @@ internal sealed class WidgetRenderer : IDisposable
                     dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
 
                     float iconLeft = contentX + (boxW - iconDraw) / 2f;
-                    if (item.Vinyl && iconDraw > 0.5f)
+                    if (elAnim == AnimType.Rotate && iconDraw > 0.5f)
                     {
-                        DrawVinyl(dc, s, item, iconLeft, contentY, iconDraw, textBrush, scale);
+                        DrawDisc(dc, s, item, elAnim, elAnimId, elIcon, iconLeft, contentY, iconDraw, textBrush, scale);
                     }
                     else if (iconDraw > 0.5f)
                     {
-                        if (_bitmaps.TryGetValue(item.Path, out var bmp))
+                        // 条目位图（_bitmaps[item.Path]）供「有自己图标资源」的条目使用：
+                        //   ① 文件夹/文件的 Shell 图标（条目 Iconless=false 且无 IconKey）；
+                        //   ② 封面（只属于带 rotate 动画的封面元素，避免信息元素继承 CoverPath 再画一遍）。
+                        // 普通元素若把封面位图再画一遍会重复，所以封面位图只给封面元素；
+                        // 而普通图标位图（Shell 图标）只给非封面元素——两者互斥。
+                        bool isCoverElement = elAnim == AnimType.Rotate;
+                        bool useCoverBitmap = isCoverElement;
+                        bool useShellIconBitmap = !isCoverElement && item.Path.Length > 0 && !item.Iconless
+                            && string.IsNullOrEmpty(elIcon);
+                        if ((useCoverBitmap || useShellIconBitmap)
+                            && item.Path.Length > 0 && _bitmaps.TryGetValue(item.Path, out var bmp))
                         {
                             float bw = bmp.Size.Width, bh = bmp.Size.Height;
                             dc.DrawBitmap(bmp, new Rect(iconLeft, contentY, iconDraw, iconDraw), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
                         }
-                        else if (!string.IsNullOrEmpty(item.IconKey))
+                        else if (!string.IsNullOrEmpty(elIcon))
                         {
-                            if (string.Equals(item.IconKey, "gpu", StringComparison.OrdinalIgnoreCase))
+                            // 外部组件图标别名：字形与内嵌角标均来自插件 manifest.ui.iconBadges，核心无插件专属分支
+                            var iconRect = new Rect(iconLeft, contentY, iconDraw, iconDraw);
+                            if (s.IconBadges.TryGetValue(elIcon, out var badge) && !string.IsNullOrEmpty(badge.Text))
                             {
-                                // GPU 专用图标：CPU 芯片字形 + 居中 GPU 字样
-                                DrawGpuIcon(dc, new System.Drawing.RectangleF(iconLeft, contentY, iconDraw, iconDraw), textBrush);
+                                dc.DrawText(!string.IsNullOrEmpty(badge.Glyph) ? badge.Glyph : GlyphForIcon(elIcon),
+                                    _glyphFormat!, iconRect, textBrush);
+                                if (_iconBadgeFormat != null) dc.DrawText(badge.Text, _iconBadgeFormat, iconRect, textBrush);
                             }
                             else
                             {
-                                // 外部组件图标别名：用系统字形绘制，不依赖 Shell 图标或文件系统
-                                dc.DrawText(GlyphForIcon(item.IconKey), _glyphFormat!, new Rect(iconLeft, contentY, iconDraw, iconDraw), textBrush);
+                                dc.DrawText(GlyphForIcon(elIcon), _glyphFormat!, iconRect, textBrush);
                             }
                         }
                         else
@@ -705,7 +720,7 @@ internal sealed class WidgetRenderer : IDisposable
                         float nameH = extraH > 0f ? Math.Min(labelH, lineH * 1.32f) : labelH;
                         // 文本布局框均裁剪在自身行框内，长文件名不会压到副文本/进度条
                         dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, labelTop, contentX + boxW, labelTop + Math.Max(1f, nameH)), AntialiasMode.Aliased);
-                        DrawItemText(dc, item, item.Name, _labelFormat!, contentX, labelTop, boxW, Math.Max(1f, nameH), textBrush, s, scale);
+                        DrawItemText(dc, item, el, elName, _labelFormat!, contentX, labelTop, boxW, Math.Max(1f, nameH), textBrush, s, scale);
                         dc.PopAxisAlignedClip();
 
                         float labelBottom = labelTop + labelH;
@@ -714,7 +729,7 @@ internal sealed class WidgetRenderer : IDisposable
                         {
                             float subLineH = Math.Min(subH, Math.Max(1f, labelBottom - extraTop));
                             dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, extraTop, contentX + boxW, extraTop + subLineH), AntialiasMode.Aliased);
-                            DrawItemText(dc, item, item.SubText, _subFormat, contentX, extraTop, boxW, subLineH, subBrush, s, scale);
+                            DrawItemText(dc, item, el, elSub, _subFormat, contentX, extraTop, boxW, subLineH, subBrush, s, scale);
                             dc.PopAxisAlignedClip();
                             extraTop += subH;
                         }
@@ -727,7 +742,7 @@ internal sealed class WidgetRenderer : IDisposable
                             using var barFill = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB));
                             var trackRect = new System.Drawing.RectangleF(barX, barY, barW, barH);
                             dc.FillRoundedRectangle(new RoundedRectangle(trackRect, barH / 2f, barH / 2f), barTrack);
-                            float t = Math.Clamp((float)item.Value, 0f, 1f);
+                            float t = Math.Clamp((float)elValue, 0f, 1f);
                             if (t > 0.001f)
                             {
                                 var fillRect = new System.Drawing.RectangleF(barX, barY, Math.Max(barH, barW * t), barH);
@@ -739,8 +754,8 @@ internal sealed class WidgetRenderer : IDisposable
                 }
 
                 // 双层模型：外层按 placement 取合并矩形，内层按 elements[] 逐个落位绘制；
-                // 未声明 elements 时退化为 1 格 1 元素。
-                var single = new[] { WidgetGridElement.Full };
+                // 未声明 elements 时退化为 1 格 1 元素占满合并矩形。
+                var single = new[] { new WidgetSceneElement() };
                 for (int i = 0; i < grid.Placements.Count && i < total; i++)
                 {
                     var placement = grid.Placements[i];
@@ -755,16 +770,74 @@ internal sealed class WidgetRenderer : IDisposable
                         $"tray:item:{placement.Index}",
                         new DisplayEntryState(s.HoverIndex == placement.Index, false, interactive),
                         placement.Index, item.CommandId.Length > 0 ? item.CommandId : null);
-                    var elements = item.Elements is { Count: > 0 } es ? es : (IReadOnlyList<WidgetGridElement>)single;
+                    var elements = item.Elements is { Count: > 0 } es ? es : (IReadOnlyList<WidgetSceneElement>)single;
                     foreach (var el in elements)
                     {
-                        var ep = WidgetGridLayout.ElementPlacement(
-                            placement, el, cellW, cellH, pLeft, pTop, s.ScrollOffset, scale);
-                        if (ep.Y + ep.H <= dTop + 0.5f || ep.Y >= dTop + clipH - 0.5f) continue;
-                        if (ep.X + ep.W <= dLeft + 0.5f || ep.X >= dLeft + clipW - 0.5f) continue;
-                        DrawElement(item, ep.X, ep.Y, ep.W, ep.H);
+                        // 元素矩形：优先按组件声明的「单元格占位」取（col/row/spanCols/spanRows，
+                        // 相对条目合并矩形）；未声明时回退到 units 坐标（Fractional=true 为合并矩形分数，
+                        // 否则逻辑像素随 scale 缩放），w/h ≤ 0 表示占满剩余。
+                        float ex, ey, ew, eh;
+                        if (el.Col != 0 || el.Row != 0 || el.SpanCols > 0 || el.SpanRows > 0)
+                        {
+                            int ec = Math.Clamp(placement.Col + el.Col, placement.Col, Math.Max(placement.Col, placement.EndCol - 1));
+                            int er = Math.Clamp(placement.Row + el.Row, placement.Row, Math.Max(placement.Row, placement.EndRow - 1));
+                            int esw = Math.Clamp(el.SpanCols <= 0 ? 1 : el.SpanCols, 1, Math.Max(1, placement.EndCol - ec));
+                            int esr = Math.Clamp(el.SpanRows <= 0 ? 1 : el.SpanRows, 1, Math.Max(1, placement.EndRow - er));
+                            var (erx, ery, erw, erh) = WidgetGridLayout.RectOf(
+                                new WidgetGridPlacement(placement.Index, ec, er, esw, esr),
+                                cellW, cellH, pLeft, pTop, s.ScrollOffset);
+                            ex = erx; ey = ery; ew = erw; eh = erh;
+                        }
+                        else
+                        {
+                            float uX = el.Fractional ? el.X * rw : el.X * scale;
+                            float uY = el.Fractional ? el.Y * rh : el.Y * scale;
+                            float uW = el.Fractional ? el.W * rw : el.W * scale;
+                            float uH = el.Fractional ? el.H * rh : el.H * scale;
+                            ex = rx + Math.Clamp(uX, 0f, rw);
+                            ey = ry + Math.Clamp(uY, 0f, rh);
+                            ew = el.W <= 0f ? Math.Max(0f, rx + rw - ex) : Math.Min(uW, Math.Max(0f, rx + rw - ex));
+                            eh = el.H <= 0f ? Math.Max(0f, ry + rh - ey) : Math.Min(uH, Math.Max(0f, ry + rh - ey));
+                        }
+                        if (ey + eh <= dTop + 0.5f || ey >= dTop + clipH - 0.5f) continue;
+                        if (ex + ew <= dLeft + 0.5f || ex >= dLeft + clipW - 0.5f) continue;
+                        DrawElement(item, el, ex, ey, ew, eh);
+                        // 记录本条目内每个元素的矩形（含占位声明）+ 交互声明，
+                        // 供「指针落在哪个（可交互）元素」的悬停高光判定使用。
+                        if (!elRectsByPlacement.TryGetValue(placement.Index, out var rects))
+                        {
+                            rects = new List<(System.Drawing.RectangleF, bool)>(elements.Count);
+                            elRectsByPlacement[placement.Index] = rects;
+                        }
+                        // 元素交互口径：组件在该元素上声明了 CommandId；或单元素条目（1 格 1 元素）
+                        // 本身可交互（带 target / Action / CommandId）——后者的可交互区就是整个合并矩形。
+                        bool elInteractive = !string.IsNullOrWhiteSpace(el.CommandId)
+                            || (!s.IsExternal)
+                            || (elements.Count == 1
+                                && (item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId)
+                                    || !string.IsNullOrWhiteSpace(item.Action)));
+                        rects.Add((new System.Drawing.RectangleF(ex, ey, ew, eh), elInteractive));
                     }
                 }
+
+                // 悬停/拖动透镜：按「目标元素矩形」计算（跨格条目只描其悬停的那个元素，不再整格描边）。
+                // 白光层用未收敛的目标矩形，描边层用收敛后的动画矩形，同一组状态。
+                if (outline >= 0 && outline < total && outline < grid.Placements.Count
+                    && (!dragging || outline != s.DragFromIndex))
+                {
+                    var picked = PickElementRect(elRectsByPlacement, outline, s.PointerX, s.PointerY,
+                        grid.Placements[outline], cellW, cellH, pLeft, pTop, s.ScrollOffset, out int elIdx);
+                    if (picked.Width > 0.5f && picked.Height > 0.5f)
+                    {
+                        var lens = _display.HoverState($"elem:{outline}:{elIdx}", picked, scale, dragging, lens: true);
+                        lenses.Add((lens.Rect, lens.Alpha * (dragging ? 1.25f : 1f)));
+                    }
+                }
+
+                // 悬浮框内白色高光：均匀半透明白层，铺满悬停元素圆角矩形（z-order 位于内容之上、
+                // 描边之下；alpha 很低，不影响文字可读性）。
+                foreach (var (rect, strength) in lenses)
+                    GlassLight.DrawSheen(dc, rect, cellRadius, s.IsLight, strength * 0.55f);
 
                 // 悬浮 / 拖动落点：内容之上绘制 clear glass lens 的三层描边 rimlight（保持原样不动），
                 // 镜片中间不填充、只靠朝光标倾斜的 rim light 与内侧 bevel 阴影体现玻璃厚度；
@@ -836,8 +909,11 @@ internal sealed class WidgetRenderer : IDisposable
         void DrawButtonBg(System.Drawing.RectangleF rect, int id)
         {
             var state = new DisplayEntryState(s.HoverButton == id, s.PressedButton == id, ChromeButtonEnabled(id));
+            // 命中条目恒登记（Enabled 携带可交互性，命中按 Enabled 过滤）；背景反馈只在
+            // 实际悬停/按下时产出绘制命令，避免对不可交互区域产生按钮反馈。
             _display.Add(DisplayIds.ButtonBase + id, DisplayEntryKind.Button, rect,
                 $"tray:btn:{id}", state, id);
+            if (!state.Hovered && !state.Pressed) return;
             _display.AddPaint(new DisplayPaint(DisplayPaintKind.ButtonFeedback, rect, DisplayLayer.Chrome,
                 Fluent2.SubtlePressed(s.IsLight), Radius: btnRadius,
                 State: state, AlphaScale: 0.8f));
@@ -1054,8 +1130,6 @@ internal sealed class WidgetRenderer : IDisposable
         // 最后一个渲染器释放时才统一销毁设备。
         DisposeTextFormats();
         ClearIcons();
-        _canvasBitmap?.Dispose();
-        _canvasBitmap = null;
         _surface.Dispose();
     }
 }

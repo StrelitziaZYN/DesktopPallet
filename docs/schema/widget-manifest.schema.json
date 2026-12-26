@@ -123,27 +123,27 @@
         {
           "type": "string",
           "enum": [
-        "back",
-        "chevron",
-        "cpu",
-        "mem",
-        "gpu",
-        "disk",
-        "net",
-        "time",
-        "volume",
-        "battery",
-        "perf",
-        "settings",
-        "service",
-        "gear",
-        "folder",
-        "prev",
-        "next",
-        "play",
-        "pause",
-        "playpause",
-        "media"
+            "back",
+            "chevron",
+            "cpu",
+            "mem",
+            "gpu",
+            "disk",
+            "net",
+            "time",
+            "volume",
+            "battery",
+            "perf",
+            "settings",
+            "service",
+            "gear",
+            "folder",
+            "prev",
+            "next",
+            "play",
+            "pause",
+            "playpause",
+            "media"
           ]
         },
         {
@@ -218,6 +218,33 @@
         "status": {
           "type": "string",
           "description": "v2.0：常态帧默认状态栏文案（可选）；单击指标条目时会短暂显示该项详情"
+        },
+        "iconBadges": {
+          "type": "object",
+          "description": "v2.2：图标内嵌角标声明（键为图标别名），宿主按表渲染，不内置插件专属图标逻辑",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "glyph": {
+                "type": "string",
+                "description": "Segoe MDL2 十六进制码点（如 E950 或 glyph:E950）；省略则沿用图标别名解析"
+              },
+              "textKey": {
+                "type": "string",
+                "description": "角标文字在 texts 中的键，优先于 text"
+              },
+              "text": {
+                "type": "string",
+                "description": "角标直接文本（textKey 为空时使用）"
+              }
+            }
+          }
+        },
+        "animations": {
+          "type": "object",
+          "description": "v2.3：动画声明容器（保留字段）。具体动画由原语/条目上的 anim 声明（type + speed + running），宿主只做通用几何变换。",
+          "additionalProperties": true
         }
       },
       "required": [
@@ -305,6 +332,15 @@
           "type": "string",
           "minLength": 1,
           "description": "v2.0：items.source=perf 的显隐存储键（实例存储中保存 {指标id:bool} 对象，false 隐藏）"
+        },
+        "anim": {
+          "$ref": "#/$defs/anim"
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/frameElement"
+          }
         }
       },
       "allOf": [
@@ -421,6 +457,15 @@
         },
         "cellAnchor": {
           "$ref": "#/$defs/cellAnchor"
+        },
+        "anim": {
+          "$ref": "#/$defs/anim"
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/frameElement"
+          }
         }
       }
     },
@@ -867,6 +912,97 @@
           }
         }
       ]
+    },
+    "anim": {
+      "type": "object",
+      "description": "v2.3：元素级动画声明。宿主只按 type 套用通用几何变换（rotate 绕中心旋转、marquee 横向循环、pulse 呼吸），不含插件专属语义。",
+      "additionalProperties": false,
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "rotate",
+            "marquee",
+            "pulse"
+          ]
+        },
+        "speed": {
+          "type": "number",
+          "description": "每拍推进量：rotate 为度（默认 0.6），marquee/pulse 为相位 0..1（默认 1/240）"
+        },
+        "running": {
+          "type": "boolean",
+          "description": "是否运行；false 时相位冻结（组件按自身状态给出）"
+        }
+      }
+    },
+    "frameElement": {
+      "type": "object",
+      "description": "v2.3：元素层声明（相对条目所占合并矩形）。units=cell 时为 0..1 分数；否则为逻辑像素随 scale 缩放。w/h <= 0 表示占满剩余。",
+      "additionalProperties": false,
+      "properties": {
+        "units": {
+          "type": "string",
+          "enum": [
+            "px",
+            "cell"
+          ],
+          "description": "坐标单位：px（默认，逻辑像素）或 cell（合并矩形分数 0..1）"
+        },
+        "col": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "v2.4：元素相对条目合并矩形的列偏移（单元格）"
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "v2.4：元素相对条目合并矩形的行偏移（单元格）"
+        },
+        "spanCols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12,
+          "description": "v2.4：元素占据的列数（单元格）"
+        },
+        "spanRows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "description": "v2.4：元素占据的行数（单元格）"
+        },
+        "commandId": {
+          "type": "string",
+          "description": "v2.4：元素级交互声明；非空表示该元素可交互（命中回传此命令 id，悬停高光只落在声明交互的元素上）"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        },
+        "text": {
+          "type": "string"
+        },
+        "subText": {
+          "type": "string"
+        },
+        "icon": {
+          "$ref": "#/$defs/iconAlias"
+        },
+        "value": {
+          "type": "number"
+        },
+        "anim": {
+          "$ref": "#/$defs/anim"
+        }
+      }
     }
   }
 }

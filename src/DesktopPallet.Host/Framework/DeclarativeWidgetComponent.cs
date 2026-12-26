@@ -46,7 +46,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     public string Version => _version;
     public long MemoryBytes => 0;
     public WidgetDescriptor Descriptor => _descriptor;
-    public bool SupportsCanvas => false;
     public string InstanceId => _instance?.InstanceId ?? "";
 
     /// <summary>宿主下发实时网格尺寸：resize/重建后更新，组件自适应布局按此判定。</summary>
@@ -121,8 +120,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 
     public bool UpdateConfig(string configJson) => true;
 
-    public CanvasRenderResult? RenderCanvas(int width, int height, double dpiScale, string theme, long sequence) => null;
-
     // ---------------- 帧构建 ----------------
 
     public WidgetFrame GetFrame()
@@ -132,13 +129,34 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             if (_disposed) return new WidgetFrame { Title = _descriptor.DisplayName };
             try
             {
-                return _settingsMode ? BuildSettingsFrame() : BuildFrame();
+                return AttachManifestDeclarations(_settingsMode ? BuildSettingsFrame() : BuildFrame());
             }
             catch (Exception ex)
             {
                 return new WidgetFrame { Title = _descriptor.DisplayName, Status = ex.Message };
             }
         }
+    }
+
+    /// <summary>把 manifest.ui.iconBadges / animations 解析后随帧下发给宿主，核心不认识任何插件专属图标。</summary>
+    private WidgetFrame AttachManifestDeclarations(WidgetFrame frame)
+    {
+        var badges = _manifest.Ui?.IconBadges;
+        if (badges != null)
+        {
+            foreach (var kv in badges)
+            {
+                if (string.IsNullOrWhiteSpace(kv.Key)) continue;
+                string raw = (kv.Value?.Glyph ?? "").Trim();
+                if (raw.Length > 0 && !raw.StartsWith("glyph:", StringComparison.OrdinalIgnoreCase)) raw = "glyph:" + raw;
+                string glyph = WidgetLayoutSpec.TryResolveGlyph(raw, out var g) ? g : "";
+                string text = !string.IsNullOrWhiteSpace(kv.Value?.TextKey)
+                    ? _manifest.Text(kv.Value!.TextKey, kv.Value.Text ?? "")
+                    : (kv.Value?.Text ?? "");
+                frame.IconBadges[kv.Key] = new WidgetIconBadgeSpec { Glyph = glyph, Text = text };
+            }
+        }
+        return frame;
     }
 
     private string DefaultTitle => string.IsNullOrWhiteSpace(_manifest.Ui?.Title)
@@ -249,7 +267,24 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         item.SpanCols = p.SpanCols > 0 ? p.SpanCols : 1;
         item.SpanRows = p.SpanRows > 0 ? p.SpanRows : 1;
         item.CellAnchor = string.IsNullOrWhiteSpace(p.CellAnchor) ? WidgetLayoutSpec.DefaultCellAnchor : p.CellAnchor;
+        // 原语级动画声明：该原语产出的条目统一带上（条目自身可再覆盖）
+        if (p.Anim != null && !string.IsNullOrWhiteSpace(p.Anim.Type))
+        {
+            item.Anim = new WidgetAnimDef
+            {
+                Type = p.Anim.Type.Trim().ToLowerInvariant(),
+                Speed = p.Anim.Speed ?? DefaultAnimSpeed(p.Anim.Type),
+                Running = p.Anim.Running ?? true,
+            };
+        }
     }
+
+    /// <summary>动画速率缺省值：rotate 默认 0.6 度/拍；其余默认 1/240 相位/拍。</summary>
+    private static double DefaultAnimSpeed(string type) => type.Trim().ToLowerInvariant() switch
+    {
+        "rotate" => 0.6,
+        _ => 1.0 / 240.0,
+    };
 
     private static void ApplyStaticLayout(WidgetFrameItem item, WidgetDeclarativeItem it)
     {
@@ -330,10 +365,18 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         }
         // 原语级布局声明（spanCols/spanRows/cellAnchor）应用到该原语产生的全部条目；
         // items(static) 的内联条目可再以条目自身的布局字段覆盖（逐项声明占格与锚点）。
-        // media-control 是复合布局（封面 + 信息区），占格与锚点由引擎按实例网格自行决定。
-        if (type != "media-control")
+        // media-control 是复合布局（封面 + 信息区），占格与锚点由引擎按实例网格自行决定；
+        // 但原语级 anim 声明仍需落到它产出的每个条目上（动画是元素共有的视觉属性）。
+        for (int i = start; i < items.Count; i++)
         {
-            for (int i = start; i < items.Count; i++) ApplyLayout(items[i], p);
+            if (type != "media-control") ApplyLayout(items[i], p);
+            else if (p.Anim != null && !string.IsNullOrWhiteSpace(p.Anim.Type))
+                items[i].Anim = new WidgetAnimDef
+                {
+                    Type = p.Anim.Type.Trim().ToLowerInvariant(),
+                    Speed = p.Anim.Speed ?? DefaultAnimSpeed(p.Anim.Type),
+                    Running = p.Anim.Running ?? true,
+                };
         }
         if (type == "items" && string.Equals((p.Source ?? "").Trim(), "static", StringComparison.OrdinalIgnoreCase) && p.Items != null)
         {
@@ -589,7 +632,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 SubText = sub,
                 Icon = "media",
                 Tooltip = reasonTip + (err.Length > 0 ? "（" + err + "）" : ""),
-                CommandId = "media.retry",
+                // 无会话降级条目同样不参与交互（功能区不响应点击/悬停高光），播放控制只走顶部按钮。
                 SpanCols = 1,
                 SpanRows = 1,
                 CellAnchor = "center",
@@ -609,109 +652,69 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         string tip = _manifest.Text("media.tip", "{title}\n{artist} · {app}（{state}）",
             ("title", title), ("artist", artist), ("app", s.AppName), ("state", state));
 
-        // 媒体控制布局矩阵（已确认，按「行数 × 列数」决定，只有三种形态）：
-        //   形态 A 仅封面           ：封面占满 N×N（N = 行数）；多余列留白，不再拉宽封面。
-        //   形态 B 上封面+下信息条  ：封面 N×N，信息条在封面正下方，宽度 = 封面宽度（N 列）；
-        //   形态 C 封面+信息横向并排：仅 1 行 + 列数 ≥ 3 时触发，封面 1×1，信息在右只随列数加宽。
-        // 逐行规则：
-        //   1 行：1 列=仅封面；2 列=仅封面右侧留白；3 列及以后=形态 C，只加宽信息条；
-        //   2 行：1 列=形态 B；2 列=仅封面；3 列及以后=仅封面右侧留白；
-        //   3 行：1 列=形态 B；2 列=形态 B；3 列=仅封面；4 列及以后=仅封面右侧留白。
-        // 严格按逐行矩阵（行数 = rows，列数 = cols）：
-        //   1 行：1 列 → A 仅封面(1×1)；2 列 → A 仅封面(1×1 右侧留白)；>=3 列 → C 横向并排（信息随列数加宽）。
-        //   2 行：1 列 → B 上封面(1×1)+下信息(1 列)；>=2 列 → A 仅封面(2×2，右侧留白)。
-        //   3 行：1 列 → B(封面 1×1 + 信息 1 列)；2 列 → B(封面 2×2 + 信息 2 列)；
-        //          3 列 → A 仅封面(3×3)；>=4 列 → A 仅封面(3×3 右侧留白)。
-        // 一般化：封面恒为 N×N（N = rows，不放大不缩小）；B 的信息条宽度 = 封面宽度（N 列）。
-        // 泛化（与已确认的逐行矩阵一致并覆盖更高行数）：
-        //   C 横向并排：仅 1 行且 cols >= 3；
-        //   B 上封面下信息：cols < rows（列数不足一行高，信息条放封面下方，宽度 = 封面宽度）；
-        //   A 仅封面：其余（cols >= rows，多维时多余列留白）。
-        bool horizontalInfo = rows == 1 && cols >= 3;
-        bool stackedInfo = !horizontalInfo && cols < rows;
-
-        if (horizontalInfo)
+        // 媒体控制布局：占用单元格由组件声明（§4.3）——封面 N×N（N = min(行, 列)，不放大），
+        // 信息条正常占「三列一行」（1 行且列数 ≥ 3 时与封面并排，列数 < 行数时放封面下方），
+        // 空间不足时信息移入封面悬停提示（tooltip），进度条不再单独占格。
+        // 元素矩形以「单元格占位」表达（col/row/spanCols/spanRows），宿主只做通用落位。
+        var elements = new List<WidgetFrameElement>();
+        WidgetFrameItem item;
+        if (rows == 1 && cols >= 3)
         {
-            // 形态 C：1 行 + 列数 ≥ 3。封面 1×1 在左；信息区占剩余列数（只加宽信息，不放大封面）。
+            // 形态 C：1 行 + 列数 ≥ 3 —— 封面 1×1 在左，信息区占其余列（1 行）。
             int infoCols = Math.Max(2, cols - 1);
-            items.Add(new WidgetFrameItem
+            // 封面与信息条为纯展示元素：不声明 commandId（功能区不参与交互/悬停高光），
+            // 播放控制只通过顶部按钮（zones.top.buttons）进行。
+            elements.Add(new WidgetFrameElement
             {
-                Text = "",
-                Icon = "",
-                CoverPath = s.CoverPath,
-                Vinyl = true,
-                Spin = s.Playing,
-                SpanCols = 1,
-                SpanRows = 1,
-                CellAnchor = "center",
-                CommandId = "media.toggle:" + s.AppId,
-                Tooltip = tip,
-                Value = -1,
+                Col = 0, Row = 0, SpanCols = 1, SpanRows = 1,
+                Anim = new WidgetAnimDef { Type = "rotate", Speed = DefaultAnimSpeed("rotate"), Running = s.Playing },
             });
-            items.Add(new WidgetFrameItem
+            elements.Add(new WidgetFrameElement
             {
-                Text = title,
-                SubText = artist,
-                Icon = "",
-                Tooltip = tip,
-                Value = progress,
-                Marquee = true,
-                SpanCols = infoCols,
-                SpanRows = 1,
-                CellAnchor = "center",
+                Col = 1, Row = 0, SpanCols = infoCols, SpanRows = 1,
+                Text = title, SubText = artist, Value = progress,
+                Anim = new WidgetAnimDef { Type = "marquee", Speed = DefaultAnimSpeed("marquee"), Running = true },
             });
-            return;
+            item = new WidgetFrameItem
+            {
+                Text = title, SubText = artist, Icon = "", CoverPath = s.CoverPath,
+                Tooltip = tip,
+                SpanCols = Math.Max(1, cols), SpanRows = 1, CellAnchor = "center", Value = -1,
+                Elements = elements,
+            };
         }
-
-        // 封面 N×N：N = min(行数, 列数)——列数不足时按可用宽度裁剪（如 2 行 1 列 → 封面 1×1）。
-        int coverN = Math.Max(1, Math.Min(rows, cols));
-        if (stackedInfo)
+        else
         {
-            // 形态 B：上封面 + 下信息条；信息条宽度 = 封面宽度（N 列）。
-            items.Add(new WidgetFrameItem
+            // 形态 A / B：封面 N×N（N = min(行, 列)）；列数 < 行数时信息条放封面下方（占满 N 列一行）。
+            int coverN = Math.Max(1, Math.Min(rows, cols));
+            bool stackedInfo = cols < rows;
+            int itemCols = coverN;
+            int itemRows = stackedInfo ? coverN + 1 : coverN;
+            // 封面与信息条为纯展示元素（不声明 commandId）：功能区不参与交互与悬停高光，
+            // 播放控制只通过顶部按钮（zones.top.buttons）进行。
+            elements.Add(new WidgetFrameElement
             {
-                Text = "",
-                Icon = "",
-                CoverPath = s.CoverPath,
-                Vinyl = true,
-                Spin = s.Playing,
-                SpanCols = coverN,
-                SpanRows = coverN,
-                CellAnchor = "center",
-                CommandId = "media.toggle:" + s.AppId,
-                Tooltip = tip,
-                Value = -1,
+                Col = 0, Row = 0, SpanCols = coverN, SpanRows = coverN,
+                Anim = new WidgetAnimDef { Type = "rotate", Speed = DefaultAnimSpeed("rotate"), Running = s.Playing },
             });
-            items.Add(new WidgetFrameItem
+            if (stackedInfo)
             {
-                Text = title,
-                SubText = artist,
-                Icon = "",
+                elements.Add(new WidgetFrameElement
+                {
+                    Col = 0, Row = coverN, SpanCols = coverN, SpanRows = 1,
+                    Text = title, SubText = artist, Value = progress,
+                    Anim = new WidgetAnimDef { Type = "marquee", Speed = DefaultAnimSpeed("marquee"), Running = true },
+                });
+            }
+            item = new WidgetFrameItem
+            {
+                Text = title, SubText = artist, Icon = "", CoverPath = s.CoverPath,
                 Tooltip = tip,
-                Value = progress,
-                Marquee = true,
-                SpanCols = coverN,
-                SpanRows = 1,
-                CellAnchor = "center",
-            });
-            return;
+                SpanCols = itemCols, SpanRows = itemRows, CellAnchor = "center", Value = -1,
+                Elements = elements,
+            };
         }
-
-        // 形态 A：仅封面，占满 coverN×coverN；多余列留白；标题与播放进度在 tooltip。
-        items.Add(new WidgetFrameItem
-        {
-            Text = "",
-            Icon = "",
-            CoverPath = s.CoverPath,
-            Vinyl = true,
-            Spin = s.Playing,
-            SpanCols = coverN,
-            SpanRows = coverN,
-            CellAnchor = "center",
-            CommandId = "media.toggle:" + s.AppId,
-            Tooltip = tip,
-            Value = -1,
-        });
+        items.Add(item);
     }
 
     /// <summary>

@@ -7,14 +7,16 @@
 ```text
 <exeDir>\
   DesktopPallet.exe
-  host.log                                 运行与审计日志
+  host.log                                 （仅排查时）运行与审计日志
   config\
     config.json                            托盘实例、几何、主题、开机启动
+    media-covers\                          媒体封面缓存（启动时清理未被引用的旧文件）
     widgets\<widgetId>\<instanceId>.json   组件实例私有存储（dp.store）
   widgets\
     *.zip                                  组件包（仅 manifest.json）
 ```
 
+- `host.log` 默认不产生（发布版无诊断残留）：需要排查时设环境变量 `DESKTOPPALLET_LOG=1` 后启动，日志写入程序目录 `host.log`。
 - 旧版 `<exeDir>\config.json`、`<exeDir>\widgets\config\...` 与 `%LOCALAPPDATA%\DesktopPallet\config.json` 首次启动会自动迁移并改名留底。
 - 程序目录不可写时弹窗报错并退出；`config\config.json` 修改后自动热更新。
 
