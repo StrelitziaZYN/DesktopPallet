@@ -645,19 +645,12 @@ internal sealed class WidgetRenderer : IDisposable
                         float desiredW = Math.Max(iconReserve, naturalTextW + 4f * scale);
                         boxW = Math.Clamp(desiredW, Math.Min(boxW, iconReserve), boxW);
                     }
-                    // 元素在自身矩形内一律垂直居中；水平方向沿用条目声明的九宫格锚点。
-                    // 信息元素是多行文本块，垂直居中后与同排封面中点对齐。
-                    string elAnchor = (item.CellAnchor ?? WidgetLayoutSpec.DefaultCellAnchor).ToLowerInvariant();
-                    elAnchor = elAnchor switch
-                    {
-                        "topleft" => "centerLeft",
-                        "topcenter" => "center",
-                        "topright" => "centerRight",
-                        "bottomleft" => "centerLeft",
-                        "bottomcenter" => "center",
-                        "bottomright" => "centerRight",
-                        _ => elAnchor,
-                    };
+                    // 锚点语义（规范 v2.1）：九宫格锚点同时决定水平与垂直定位，内容框在单元格内按声明放置。
+                    // 图标-文字条目默认 topCenter：图标贴单元格顶部固定对齐，文字从图标下方起排，
+                    // 因此同一行内不同文本行数（1 行 / 2 行）的条目图标保持同一水平线；
+                    // 文本高度由 FitCellContent 按剩余空间夹取，不超出单元格。
+                    // 多行信息块元素（如封面旁的信息区）显式声明 center 时才做垂直居中。
+                    string elAnchor = item.CellAnchor ?? WidgetLayoutSpec.DefaultCellAnchor;
                     var (contentX, contentY) = WidgetGridLayout.PlaceContent(
                         itemX, itemY, itemW, itemH, boxW, fit.ContentHeight, elAnchor, padX, padY);
                     float iconDraw = hasIcon ? fit.IconSize : 0f;
