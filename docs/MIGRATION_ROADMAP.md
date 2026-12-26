@@ -272,5 +272,5 @@ T0 ─► T1.1 … T1.11（W1 ✅）─► W4 删脚本 + 声明式等价（✅ 
 ## 5. 相关文档
 
 - `docs/plugin-spec-v1.md` + `docs/schema/widget-manifest.schema.json` — 插件规范 **v2.1**（纯声明式 + `dialogs[]` 双层模型，ABI v4；schema `$id` = `widget-manifest-v2.1.json`）
-- `docs/hid-battery-widget-feasibility.md` — 电池组件可行性（历史研究，需按声明式重做）
+- `docs/BUILDING.md` / `docs/CONFIGURATION.md` / `docs/CHANGELOG.md` — 构建、配置与版本变更
 - Ardot 画板：文件 `761071212560936`（01 桌面总览 / 02 8 区模型与组件管理 / 03 创建托盘·媒体源·规范）
