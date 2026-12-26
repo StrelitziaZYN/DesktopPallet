@@ -11,9 +11,15 @@
 | `z` | patch | UI 小改动、修复问题 |
 
 - 提交标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前 main 为 `V0.4.0`；由 `V0.3.4` 推进版本（DisplayList 动画引擎与元素级交互、封面/信息条改为纯展示、封面等比填充与启动清理、host.log 移出发布版）。
+- 当前 main 为 `V0.4.1`；由 `V0.4.0` 推进版本（封面改纯内存缓存并在托盘启动时一次性清理旧缓存）。
 
 ## 更新日志
+
+### V0.4.1（2026-12-26）
+
+- **封面改为纯内存缓存（不落盘）**：媒体封面缩略图（`MediaProbe.MemoryCovers` 驻留原始图片字节）不再写入 `config/media-covers` 磁盘文件；`IconLoader` 用 WIC 从内存字节直接解码为预乘 BGRA 位图（`DecodeCoverBytes`，超出目标尺寸时等比缩放）。
+- **切换媒体自动释放封面**：切歌/换应用（会话签名变化）或会话清空时，旧封面内存字节与位图立即释放；`WidgetWindow.ReleaseStaleCovers` 只清理封面，不影响文件夹图标。
+- **一次性清理历史封面**：`config/media-covers` 中的旧文件仅在托盘实例首次初始化时清空一次（`MediaProbe.CleanupCoverCacheOnce`，进程级守卫），运行期不再清理；宿主的启动清理入口已移除。
 
 ### V0.4.0（2026-12-26）
 
