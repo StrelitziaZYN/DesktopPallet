@@ -2,6 +2,8 @@ using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Threading;
+using DesktopPallet.Core;
 
 namespace DesktopPallet.Core.Widgets;
 
@@ -45,6 +47,28 @@ public sealed class WidgetPackageManifest
     public List<WidgetDialogSpec>? Dialogs { get; set; }
     /// <summary>默认使用的对话框 id（规范 v2.1，可选）；非空时须指向 dialogs[] 中已声明的 id。</summary>
     public string ShowDialogSpec { get; set; } = "";
+    /// <summary>
+    /// 声明式文案表（规范 v2.2 增量，可选）：插件自有文案、状态词、模板与应用显示名全部在此声明；
+    /// 核心只保留结构化 key 与中性兜底，按 key 读取（{var} 占位符由宿主替换）。
+    /// </summary>
+    public Dictionary<string, string>? Texts { get; set; }
+}
+
+/// <summary>manifest 文案表读取助手：缺键时回退中性兜底，保证核心不内嵌插件专属文案。</summary>
+public static class WidgetTexts
+{
+    public static string Text(this WidgetPackageManifest? m, string key, string fallback)
+        => m?.Texts != null && m.Texts.TryGetValue(key, out var v) && !string.IsNullOrWhiteSpace(v)
+            ? v : fallback;
+
+    public static string Text(this WidgetPackageManifest? m, string key, string fallback,
+        params (string Key, string Value)[] args)
+    {
+        string s = m.Text(key, fallback);
+        for (int i = 0; i < args.Length; i++)
+            s = s.Replace("{" + args[i].Key + "}", args[i].Value, StringComparison.Ordinal);
+        return s;
+    }
 }
 
 /// <summary>组件包的 JSON 源生成上下文（AOT 友好，无反射）。</summary>
@@ -136,5 +160,61 @@ public static class WidgetPackageReader
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
         using var s = entry.Open();
         s.Write(bytes, 0, bytes.Length);
+    }
+}
+
+/// <summary>
+/// 宿主内置文件夹作用域与插件之间的契约：manifest.kind 声明 "folder-tray" 且具备所需能力位，
+/// 即由该插件接管文件夹托盘；核心不绑定具体插件 id。
+/// </summary>
+public static class WidgetFolderScope
+{
+    public const string Kind = "folder-tray";
+    public const WidgetCapability RequiredCapabilities =
+        WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps;
+
+    private static readonly Lazy<WidgetPackageManifest?> Cached = new(
+        () => FindIn(ConfigPaths.AppDirectory) ?? FindIn(ConfigPaths.RootDirectory),
+        LazyThreadSafetyMode.PublicationOnly);
+
+    /// <summary>已安装的文件夹作用域插件清单（进程内缓存一次，与插件加载时机一致）。</summary>
+    public static WidgetPackageManifest? Manifest => Cached.Value;
+
+    public static bool Supports(WidgetPackageManifest? m) => m != null
+        && string.Equals(m.Kind, Kind, StringComparison.OrdinalIgnoreCase)
+        && (m.Capabilities & RequiredCapabilities) == RequiredCapabilities;
+
+    private static WidgetPackageManifest? FindIn(string rootDirectory)
+    {
+        try
+        {
+            string widgetsRoot = Path.Combine(rootDirectory, WidgetAbi.WidgetsDirectory);
+            if (!Directory.Exists(widgetsRoot)) return null;
+            foreach (var pkg in Directory.EnumerateFiles(widgetsRoot, "*" + WidgetPackageReader.Extension)
+                         .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    var m = WidgetPackageReader.Read(pkg).Manifest;
+                    if (Supports(m)) return m;
+                }
+                catch { /* 忽略损坏的包 */ }
+            }
+            foreach (var dir in Directory.EnumerateDirectories(widgetsRoot)
+                         .OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                try
+                {
+                    string manifestPath = Path.Combine(dir, "manifest.json");
+                    if (!File.Exists(manifestPath)) continue;
+                    var m = JsonSerializer.Deserialize(File.ReadAllText(manifestPath),
+                        PackageJsonContext.Default.WidgetPackageManifest);
+                    if (Supports(m)) return m;
+                }
+                catch { /* 忽略损坏的开发目录 */ }
+            }
+        }
+        catch { /* 探测失败时回退内置实现 */ }
+        return null;
     }
 }

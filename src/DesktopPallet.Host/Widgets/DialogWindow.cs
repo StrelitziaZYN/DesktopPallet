@@ -77,7 +77,11 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private bool _editFocused;
     private bool _caretVisible;
     private bool _caretTimerOn;
+    private bool _trayMissing;
     private bool _disposed;
+
+    private static string FolderText(string key, string fallback,
+        params (string Key, string Value)[] args) => WidgetFolderScope.Manifest.Text(key, fallback, args);
 
     public event Action? Saved;
 
@@ -205,18 +209,23 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
 
         string title = mode switch
         {
-            DialogMode.CreateTray => "创建托盘",
+            DialogMode.CreateTray => FolderText("folder.title.create", "Create tray"),
             DialogMode.WidgetManager => "组件管理",
-            DialogMode.MediaSource => string.IsNullOrWhiteSpace(mediaSpec?.Title) ? "选择媒体源" : mediaSpec!.Title,
-            _ => "更改路径",
+            DialogMode.MediaSource => mediaSpec?.Title ?? "",
+            _ => FolderText("folder.title.change", "Change path"),
         };
         _scene.Title = title;
+        _scene.TextsManifest = WidgetFolderScope.Manifest;
+        _scene.Label = FolderText("folder.label", "Folder");
+        _scene.Placeholder = FolderText("folder.placeholder", "Enter folder path");
         if (mode != DialogMode.WidgetManager && mode != DialogMode.MediaSource)
         {
-            _scene.PrimaryText = mode == DialogMode.CreateTray ? "创建托盘" : "保存路径";
-            _scene.Hint = mode == DialogMode.CreateTray
-                ? "点击文件夹按钮，在文件管理器中选择要变成托盘的文件夹"
-                : "输入或选择新的文件夹路径，保存后立即应用到桌面托盘";
+            _scene.PrimaryText = mode == DialogMode.CreateTray
+                ? FolderText("folder.primary.create", "Create tray")
+                : FolderText("folder.primary.change", "Save path");
+            // 更改路径（文件夹插件设置）不再显示提示行；仅创建托盘保留引导文案。
+            if (mode == DialogMode.CreateTray)
+                _scene.Hint = FolderText("folder.hint.create", "Choose a folder in File Explorer to turn into a desktop tray");
         }
 
         _hwnd = Win32.CreateWindowExW(exStyle, ClassName, title, style, x, y, winW, winH,
@@ -250,7 +259,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             var w = cfg.Widgets.FirstOrDefault(x => string.Equals(x.Id, _changeId, StringComparison.OrdinalIgnoreCase));
             if (w == null)
             {
-                _scene.Error = "该托盘已不存在，可能已被关闭。";
+                _trayMissing = true;
+                _scene.Error = FolderText("folder.error.missing", "This tray no longer exists; it may have been closed.");
             }
             else
             {
@@ -664,23 +674,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
 
     // ---------------- MediaSource 模式：统一声明式对话框（dialogs["mediaSource"] → DrawSpec） ----------------
 
-    /// <summary>列表按内容自适应后的矩形（与 DialogControlPainter 的 listBox 完全同口径）。</summary>
-    /// <summary>列表最终矩形：统一内容块布局（DialogRenderer.LayoutUnifiedBlock）已写入元素 Rect（自然高度），
-    /// 此处只保证不小于最小一行高（兼容未走统一布局的调用）。</summary>
-    private static System.Drawing.RectangleF MediaListBox(System.Drawing.RectangleF rect, int total, float sc)
-    {
-        float rowH = 32f * sc;
-        float pad = 6f * sc;
-        float minH = pad * 2f + rowH;
-        return new System.Drawing.RectangleF(rect.X, rect.Y, rect.Width, Math.Max(rect.Height, minH));
-    }
-
     private static int MediaListVisibleRows(System.Drawing.RectangleF rect, int total, float sc)
-    {
-        var box = MediaListBox(rect, total, sc);
-        float rowH = 32f * sc;
-        return Math.Max(1, (int)Math.Floor(Math.Max(1f, box.Height - 12f * sc) / rowH));
-    }
+        => Rendering.DialogControlPainter.VisibleRows(Rendering.DialogControlPainter.ListBox(rect, sc), sc);
 
     /// <summary>当前 MediaSource 声明式对话框的计算数据（矩形由 DialogSpec.Layout 给出，绘制与命中共源）。</summary>
     private DialogControlData BuildMediaData()
@@ -701,7 +696,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             HoverIndex = host.HoverIndex,
             ScrollRow = host.ScrollRow,
             RowHeight = 32f,
-            EmptyText = host.Sources.Count == 0 ? "（当前没有检测到媒体源，点击“确定”重新检测）" : "",
+            EmptyText = host.Sources.Count == 0
+                ? _mediaSpec!.Manifest.Text("mediaSource.empty", "(No media sources detected; click OK to retry)") : "",
             HoveredAction = host.HoveredAction,
             PressedAction = host.PressedAction,
         };
@@ -749,54 +745,10 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private DisplayEntry? HitMediaEntry(int x, int y)
     {
         if (_mediaSpec == null || _mediaHost == null) return null;
-        _renderer.Display.ClearEntries();
-        // 重建条目表（不绘制）：与 DrawSpec 使用同一 spec.Layout、统一内容块布局与同一 Id 规则。
         var data = BuildMediaData();
-        var spec = _mediaSpec;
         var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
-        Rendering.DialogRenderer.LayoutUnifiedBlock(spec, data, fn, _scale);
-        foreach (var e in spec.Elements)
-        {
-            _renderer.Display.Add(e.DisplayId, e.Type == "button" ? DisplayEntryKind.Button
-                : e.Type == "list" ? DisplayEntryKind.ListRow
-                : e.Type == "input" ? DisplayEntryKind.Input
-                : e.Type == "toggle" ? DisplayEntryKind.Toggle
-                : e.Type == "image" ? DisplayEntryKind.Image
-                : e.Type == "progress" ? DisplayEntryKind.Progress : DisplayEntryKind.Text,
-                e.Rect, $"dialog:{spec.Id}:{e.DisplayId}", DisplayEntryState.Default,
-                commandId: e.Action.Length > 0 ? e.Action : null);
-        }
-        // 列表行：与 DialogControlPainter 的 listBox 几何一致（按内容自适应高度并垂直居中，
-        // 内边距 6、行高 32 scaled、行左 4 右 8）。
-        var list = spec.Elements.Find(e => e.Type == "list");
-        if (list != null)
-        {
-            float sc = Math.Max(0.5f, _scale);
-            float rowH = 32f * sc;
-            float pad = 6f * sc;
-            int total = data.ListItems.Count;
-            var listBox = MediaListBox(list.Rect, total, sc);
-            int visible = Math.Max(1, (int)Math.Floor(Math.Max(1f, listBox.Height - pad * 2f) / rowH));
-            bool needScrollbar = total > visible;
-            float scrollW = needScrollbar ? 10f * sc : 0f;
-            int scroll = Math.Clamp(data.ScrollRow, 0, Math.Max(0, total - visible));
-            for (int r = 0; r < visible; r++)
-            {
-                int idx = scroll + r;
-                if (idx >= total) break;
-                float rowTop = listBox.Y + pad + r * rowH;
-                var rowRect = new System.Drawing.RectangleF(listBox.X + 4f * sc, rowTop + 1f,
-                    Math.Max(1f, listBox.Width - 8f * sc - scrollW), Math.Max(1f, rowH - 2f));
-                int rowId = (list.DisplayId + 1000) + r;
-                _renderer.Display.Add(rowId, DisplayEntryKind.ListRow, rowRect,
-                    $"dialog:{spec.Id}:row:{idx}", DisplayEntryState.Default, index: idx);
-            }
-        }
-        // 外延 chrome 动作（最后登记 → DisplayList.Hit 反向遍历优先命中）：仅区 5 保存。
-        // 左下区 1 的取消按钮与 Esc / 右上关闭重复，不再绘制与命中。
-        var chrome = ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f);
-        _renderer.Display.Add(DisplayIds.DialogElementBase - 1, DisplayEntryKind.Button, chrome.BottomRight,
-            $"dialog:{spec.Id}:chrome:ok", DisplayEntryState.Default, commandId: "ok");
+        // 与 DrawSpec 共用同一条目构建：控件、列表行、区 5 保存按钮几何 100% 同源。
+        _renderer.BuildSpecEntries(_mediaSpec, _scene, data, fn, _scale);
         return _renderer.Display.TryHit(x, y, out var hit) ? hit : null;
     }
 
@@ -1525,9 +1477,9 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         if (_manager == null || index < 0 || index >= _managerItems.Count) return;
         var item = _managerItems[index];
         string? folder = null;
-        if (string.Equals(item.Kind, "folder-tray", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(item.Kind, WidgetFolderScope.Kind, StringComparison.OrdinalIgnoreCase))
         {
-            folder = PickFolderPath(_hwnd, "选择要添加为托盘的文件夹");
+            folder = PickFolderPath(_hwnd, FolderText("folder.picker.add", "Select a folder to add as a tray"));
             if (string.IsNullOrEmpty(folder)) return;
         }
         try
@@ -1659,7 +1611,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
 
     private void BrowseFolder()
     {
-        string path = PickFolderPath(_hwnd, "选择文件夹");
+        string path = PickFolderPath(_hwnd, FolderText("folder.picker.browse", "Select folder"));
         if (path.Length == 0) return;
         _editText = path;
         _editCaret = path.Length;
@@ -1729,12 +1681,12 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
 
     private void Submit()
     {
-        if (_scene.Error.StartsWith("该托盘已不存在", StringComparison.Ordinal)) return;
+        if (_trayMissing) return;
         string raw = _editText ?? "";
         raw = raw.Trim().Trim('"').Trim();
         if (raw.Length == 0)
         {
-            ShowError("请输入或选择文件夹路径。");
+            ShowError(FolderText("folder.error.empty", "Enter or choose a folder path."));
             return;
         }
         string full;
@@ -1744,12 +1696,12 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         }
         catch
         {
-            ShowError("路径格式不正确，请检查后重试。");
+            ShowError(FolderText("folder.error.invalidPath", "Invalid path format; check and retry."));
             return;
         }
         if (!Directory.Exists(full))
         {
-            ShowError("文件夹不存在，请检查路径。");
+            ShowError(FolderText("folder.error.notFound", "Folder does not exist; check the path."));
             return;
         }
 
@@ -1761,7 +1713,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 var target = config.Widgets.FirstOrDefault(w => string.Equals(w.Id, _changeId, StringComparison.OrdinalIgnoreCase));
                 if (target == null)
                 {
-                    ShowError("该托盘已不存在，可能已被关闭。");
+                    _trayMissing = true;
+                    ShowError(FolderText("folder.error.missing", "This tray no longer exists; it may have been closed."));
                     return;
                 }
                 target.FolderPath = full;
@@ -1780,18 +1733,18 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             }
 
             int slot = config.Widgets.Count;
-            // 新建托盘优先使用 dp.folder-tray 组件；组件包未部署时回退内置 folder 实现
-            bool useFolderWidget = FolderTrayWidgetAvailable;
+            // 新建托盘优先使用声明 folder-tray 作用域的插件；未部署时回退内置 folder 实现
+            var folderWidget = WidgetFolderScope.Manifest;
             var cfg = new WidgetConfig
             {
                 Id = Guid.NewGuid().ToString("N"),
-                Kind = useFolderWidget ? "folder-tray" : "folder",
-                WidgetId = useFolderWidget ? "dp.folder-tray" : "",
+                Kind = folderWidget?.Kind ?? "folder",
+                WidgetId = folderWidget?.Id ?? "",
                 FolderPath = full,
                 DisplayName = FolderNameOf(full),
                 Form = WidgetForm.DesktopWidget,
-                Columns = WidgetLimits.DefaultColumns,
-                Rows = WidgetLimits.DefaultRows,
+                Columns = folderWidget?.Columns ?? WidgetLimits.DefaultColumns,
+                Rows = folderWidget?.Rows ?? WidgetLimits.DefaultRows,
                 X = 80 + (slot % 3) * 520,
                 Y = 80 + (slot / 3) * 660,
                 Visible = true,
@@ -1808,7 +1761,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         }
         catch (Exception ex)
         {
-            ShowError("保存失败：" + ex.Message);
+            ShowError(FolderText("folder.error.saveFailed", "Save failed: {err}", ("err", ex.Message)));
         }
     }
 
@@ -1817,36 +1770,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         var trimmed = path.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var name = Path.GetFileName(trimmed);
         return string.IsNullOrWhiteSpace(name) ? path : name;
-    }
-
-    /// <summary>程序目录 widgets/ 下是否部署了 dp.folder-tray 组件包（zip 包或开发目录）。</summary>
-    private static bool FolderTrayWidgetAvailable
-    {
-        get
-        {
-            try
-            {
-                string root = Path.Combine(ConfigPaths.AppDirectory, "widgets");
-                if (!Directory.Exists(root)) return false;
-                foreach (var pkg in Directory.EnumerateFiles(root, "*" + WidgetPackageReader.Extension))
-                {
-                    try
-                    {
-                        var contents = WidgetPackageReader.Read(pkg);
-                        if (string.Equals(contents.Manifest.Id, "dp.folder-tray", StringComparison.OrdinalIgnoreCase)) return true;
-                    }
-                    catch
-                    {
-                        // 忽略损坏的包
-                    }
-                }
-            }
-            catch
-            {
-                // 探测失败时回退内置实现
-            }
-            return false;
-        }
     }
 
     private void FinishSave()

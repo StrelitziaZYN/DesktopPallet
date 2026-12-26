@@ -37,5 +37,42 @@
         "help": "单击切换显示/隐藏 · 拖动排序"
       }
     ]
+  },
+  "texts": {
+    "perf.cpu.label": "CPU",
+    "perf.cpu.tooltip": "CPU {v}% · {cores} 逻辑核心",
+    "perf.mem.label": "内存",
+    "perf.mem.tooltip": "内存已用 {v}% · 可用 {avail} / {total} MB",
+    "perf.gpu.label": "GPU",
+    "perf.gpu.tooltip": "GPU 利用率 {v}%",
+    "perf.disk.label": "磁盘 {mount}",
+    "perf.disk.tooltip": "{mount} 已用 {v}% · 可用 {free} GB / 共 {total} GB",
+    "perf.net.label": "网络",
+    "perf.net.sub": "↓{down} ↑{up}",
+    "perf.net.tooltip": "下载 {v} KB/s · 上传 {u} KB/s",
+    "perf.volume.label": "音量",
+    "perf.volume.tooltip": "系统音量 {v}%",
+    "perf.battery.label": "电池",
+    "perf.battery.tooltip": "电池 {v}% · {power}",
+    "perf.battery.ac": "已接通电源",
+    "perf.battery.dc": "使用电池",
+    "perf.uptime.label": "运行时间",
+    "perf.uptime.tooltip": "系统已运行 {time}",
+    "perf.uptime.days": " 天 ",
+    "perf.uptime.hours": " 小时 ",
+    "perf.uptime.minutes": " 分",
+    "perf.uptime.daysShort": "天",
+    "perf.uptime.hoursShort": "时",
+    "perf.uptime.minutesShort": "分",
+    "settings.title": "{name} · 设置",
+    "settings.defaultStatus": "设置：由插件 schema 声明，宿主统一渲染",
+    "settings.back": "返回",
+    "settings.empty": "此插件无可配置项",
+    "settings.noSchema": "该插件未声明 settings schema",
+    "settings.shown": "已显示",
+    "settings.hidden": "已隐藏",
+    "settings.clickHide": "单击隐藏",
+    "settings.clickShow": "单击显示",
+    "settings.dragSort": "拖动排序"
   }
 }

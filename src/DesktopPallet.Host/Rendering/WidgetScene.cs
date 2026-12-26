@@ -69,6 +69,10 @@ internal sealed class WidgetScene
     public string Title { get; set; } = "";
     /// <summary>标题栏图标别名（widget 声明），Core 解析为 Segoe 字形；空串表示文件夹托盘。</summary>
     public string TitleIcon { get; set; } = "";
+    /// <summary>是否外部组件托盘（与 WidgetWindow.FilterChromeButton / HitTestItem 交互规则同源）。</summary>
+    public bool IsExternal { get; set; }
+    /// <summary>外部组件标题栏命令；为空时标题按钮不做交互。</summary>
+    public string TitleCommandId { get; set; } = "";
     /// <summary>左上角槽位（widget 通过 frame.Slots 声明）：图标别名、回传命令；空图标表示不显示。</summary>
     public string TopLeftIcon { get; set; } = "";
     public string TopLeftCmd { get; set; } = "";
@@ -170,7 +174,7 @@ internal sealed class WidgetScene
     public bool DropHighlight { get; set; }
 
     public bool IsEmpty { get; set; }
-    public string EmptyText { get; set; } = "此文件夹为空";
+    public string EmptyText { get; set; } = "";
 
     public List<WidgetSceneItem> Items { get; set; } = new();
 

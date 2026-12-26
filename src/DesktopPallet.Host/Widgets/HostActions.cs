@@ -103,7 +103,8 @@ internal sealed class HostActions
     {
         try
         {
-            var sources = BuildMediaSourceList();
+            var manifest = spec?.Manifest;
+            var sources = BuildMediaSourceList(manifest);
             // 始终弹窗：0/1 个源时也给出明确状态与「重新检测」入口，避免点击设置按钮无反馈。
             Log($"media-source-dialog: sources={sources.Count}");
             if (spec == null)
@@ -116,7 +117,7 @@ internal sealed class HostActions
                 OnSelected = appId => ApplyMediaSource(instanceId, appId),
                 OnRetry = MediaKick,
                 Log = Log,
-                SourceFeed = selected => BuildMediaSourceList(selected),
+                SourceFeed = selected => BuildMediaSourceList(manifest, selected),
             };
             host.ApplySources(sources, current);
             DialogWindow.OpenMediaSource(spec, host);
@@ -129,18 +130,21 @@ internal sealed class HostActions
 
     /// <summary>当前 GSMTC 会话 → 媒体源选项（appId 去重；AppName 已做包名可读化）。
     /// preferred 为当前选中（弹窗当前高亮或实例已选）。</summary>
-    private static List<(string AppId, string Label)> BuildMediaSourceList(string preferred = "")
+    private static List<(string AppId, string Label)> BuildMediaSourceList(
+        DesktopPallet.Core.Widgets.WidgetPackageManifest? manifest, string preferred = "")
     {
         var sources = new List<(string AppId, string Label)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string playingSuffix = manifest.Text("mediaSource.playing", " (playing)");
+        string currentSuffix = manifest.Text("mediaSource.current", " (current)");
         foreach (var s in MediaProbe.GetSessions())
         {
             if (string.IsNullOrWhiteSpace(s.AppId) || !seen.Add(s.AppId)) continue;
             string label = s.AppName;
             if (!string.IsNullOrWhiteSpace(s.Title)) label += " — " + s.Title;
-            if (s.Playing) label += "（正在播放）";
+            if (s.Playing) label += playingSuffix;
             if (preferred.Length > 0 && string.Equals(s.AppId, preferred, StringComparison.OrdinalIgnoreCase))
-                label += "（当前）";
+                label += currentSuffix;
             sources.Add((s.AppId, label));
         }
         return sources;

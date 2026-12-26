@@ -357,31 +357,34 @@ internal sealed class WidgetRenderer : IDisposable
         return height;
     }
 
-    /// <summary>生成 64×64 预乘 BGRA 白色噪点贴图（一次性，用于 Liquid Glass 磨砂颗粒叠加）。</summary>
-    /// <summary>外部组件图标别名 → Segoe MDL2 Assets 字形（不依赖文件路径与 Shell 图标）。</summary>
-    private static string GlyphForIcon(string key) => key.Trim().ToLowerInvariant() switch
+    /// <summary>外部组件图标别名 → Segoe MDL2 Assets 字形（支持插件自声明 glyph:XXXX）。</summary>
+    private static string GlyphForIcon(string key)
     {
-        "cpu" or "processor" => "\uE950",
-        "mem" or "memory" or "ram" => "\uE964",
-        "time" or "clock" or "uptime" => "\uE823",
-        "disk" or "storage" => "\uEDA2",
-        "net" or "network" or "wifi" => "\uE968",
-        "service" or "gear" or "settings" => "\uE713",
-        "perf" or "monitor" or "chart" or "analytics" => "\uE9D2",
-        "back" or "return" or "backarrow" => "\uE72B",
-        "chevron" or "chevronleft" => "\uE76B",
-        "gpu" or "graphics" or "video" => "\uE950",
-        "battery" or "power" => "\uE83F",
-        "volume" or "sound" or "audio" => "\uE767",
-        "folder" or "directory" => "\uE8B7",
-        "prev" or "previous" or "prevtrack" => "\uE892",
-        "next" or "nexttrack" => "\uE893",
-        "play" => "\uE768",
-        "pause" => "\uE769",
-        "playpause" => "\uE768",
-        "media" or "music" => "\uE8D6",
-        _ => "\uE8B7",
-    };
+        if (WidgetLayoutSpec.TryResolveGlyph(key, out var glyph)) return glyph;
+        return key.Trim().ToLowerInvariant() switch
+        {
+            "cpu" or "processor" => "\uE950",
+            "mem" or "memory" or "ram" => "\uE964",
+            "time" or "clock" or "uptime" => "\uE823",
+            "disk" or "storage" => "\uEDA2",
+            "net" or "network" or "wifi" => "\uE968",
+            "service" or "gear" or "settings" => "\uE713",
+            "perf" or "monitor" or "chart" or "analytics" => "\uE9D2",
+            "back" or "return" or "backarrow" => "\uE72B",
+            "chevron" or "chevronleft" => "\uE76B",
+            "gpu" or "graphics" or "video" => "\uE950",
+            "battery" or "power" => "\uE83F",
+            "volume" or "sound" or "audio" => "\uE767",
+            "folder" or "directory" => "\uE8B7",
+            "prev" or "previous" or "prevtrack" => "\uE892",
+            "next" or "nexttrack" => "\uE893",
+            "play" => "\uE768",
+            "pause" => "\uE769",
+            "playpause" => "\uE768",
+            "media" or "music" => "\uE8D6",
+            _ => "\uE8B7",
+        };
+    }
 
     /// <summary>
     /// GPU 专用图标：直接沿用 CPU 芯片字形（\uE950，芯片轮廓 + 四边引脚，内部留白），
@@ -459,6 +462,18 @@ internal sealed class WidgetRenderer : IDisposable
         if (rect.Width <= 0f || rect.Height <= 0f) return;
         dc.FillRoundedRectangle(new RoundedRectangle(rect, radius, radius), brush);
     }
+
+    /// <summary>托盘帧绘制上下文：目前仅承载滚动条与外延按钮反馈命令，字形仍走窗口自身格式表。</summary>
+    private static DisplayPaintContext PaintContext(WidgetScene s) => new()
+    {
+        Scale = Math.Max(0.5f, s.Scale),
+        Light = s.IsLight,
+        AccentR = s.AccentR,
+        AccentG = s.AccentG,
+        AccentB = s.AccentB,
+        PointerX = s.PointerX,
+        PointerY = s.PointerY,
+    };
 
     public void Draw(WidgetScene s)
     {
@@ -730,6 +745,16 @@ internal sealed class WidgetRenderer : IDisposable
                 {
                     var placement = grid.Placements[i];
                     var item = s.Items[placement.Index];
+                    // 内容条目登记进帧表：矩形与 WidgetWindow.HitTestItem 同源（WidgetGridLayout.RectOf，
+                    // 画布坐标）；外部组件纯展示项（无 target 且无命令）标记不可交互，命中口径一致。
+                    var (rx, ry, rw, rh) = WidgetGridLayout.RectOf(placement, cellW, cellH,
+                        pLeft, pTop, s.ScrollOffset);
+                    bool interactive = !s.IsExternal || item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId);
+                    _display.Add(DisplayIds.TrayItemBase + placement.Index, DisplayEntryKind.TrayItem,
+                        new System.Drawing.RectangleF(rx, ry, rw, rh),
+                        $"tray:item:{placement.Index}",
+                        new DisplayEntryState(s.HoverIndex == placement.Index, false, interactive),
+                        placement.Index, item.CommandId.Length > 0 ? item.CommandId : null);
                     var elements = item.Elements is { Count: > 0 } es ? es : (IReadOnlyList<WidgetGridElement>)single;
                     foreach (var el in elements)
                     {
@@ -765,36 +790,57 @@ internal sealed class WidgetRenderer : IDisposable
         var chrome = _chrome = RenderFrame.Chrome(w, h, scale, extX, extY, gridH, titleTextW, s.TopButtons.Count,
             s.ChromeCenterX, s.ChromeCenterY, ox, oy);
 
-        // ---- 右侧滚动条（内容溢出时，仅此一条自绘滚动条）----
+        // ---- 右侧滚动条（内容溢出时，仅此一条自绘滚动条；绘制与命中同源登记进帧表）----
         if (s.MaxScroll > 0.5f && chrome.ScrollTrack.Height > 1f)
         {
-            float trackW = chrome.ScrollTrack.Width;
             float trackH = chrome.ScrollTrack.Height;
-            float trackR = trackW / 2f;
-            using var trackBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30));
-            using var thumbBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155));
-            FillRound(dc, chrome.ScrollTrack, trackR, trackBrush);
             float contentH = trackH + s.MaxScroll;
             float thumbH = Math.Max(22f * scale, trackH * (trackH / Math.Max(1f, contentH)));
-            float thumbY = chrome.ScrollTrack.Y + (s.ScrollOffset / s.MaxScroll) * (trackH - thumbH);
-            var thumbRect = new System.Drawing.RectangleF(chrome.ScrollTrack.X, thumbY, trackW, thumbH);
-            FillRound(dc, thumbRect, trackR, thumbBrush);
+            float pad = 5f * scale;
+            _display.Add(DisplayIds.TrayScrollbar, DisplayEntryKind.Scrollbar,
+                new System.Drawing.RectangleF(chrome.ScrollTrack.X - pad, chrome.ScrollTrack.Y,
+                    chrome.ScrollTrack.Width + pad * 2f, chrome.ScrollTrack.Height),
+                "tray:scrollbar");
+            _display.AddPaint(new DisplayPaint(DisplayPaintKind.Scrollbar, chrome.ScrollTrack,
+                DisplayLayer.Chrome,
+                s.IsLight ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30),
+                s.IsLight ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155),
+                chrome.ScrollTrack.Width, thumbH, Value: s.ScrollOffset / s.MaxScroll));
         }
 
         // ---- 外延工具区（8 区模型）：1 左上返回 / 3 右上关闭 / 4 右滚动条 / 6 下边标题 / 7 左下设置 ----
         using var iconBrush = dc.CreateSolidColorBrush(Fluent2.IconDefault(s.IsLight));
         float btnRadius = Fluent2.CornerLarge * scale;
 
-        // 外延按钮：登记进本帧 DisplayList，悬浮/按下反馈走 DisplayPainter 唯一实现。
+        // 外延按钮交互规则：与 WidgetWindow.FilterChromeButton 严格同源，
+        // 无命令的槽位登记为不可交互条目，命中与绘制都不产生反馈。
+        bool ChromeButtonEnabled(int id)
+        {
+            if (id == TrayButton.TopLeft && (!s.TopLeftVisible || string.IsNullOrWhiteSpace(s.TopLeftCmd)))
+                return false;
+            if ((id == TrayButton.Top || id == TrayButton.BottomRight || id == TrayButton.Left)
+                && (!s.PluginSlots.TryGetValue(id, out var slot) || string.IsNullOrWhiteSpace(slot.CommandId)))
+                return false;
+            if (id >= TrayButton.TopGroupBase && id < TrayButton.TopGroupBase + TrayButton.TopGroupMax)
+            {
+                int idx = id - TrayButton.TopGroupBase;
+                if (idx >= s.TopButtons.Count || string.IsNullOrWhiteSpace(s.TopButtons[idx].CommandId))
+                    return false;
+            }
+            if (id == TrayButton.Title && s.IsExternal && string.IsNullOrWhiteSpace(s.TitleCommandId))
+                return false;
+            return true;
+        }
+
+        // 外延按钮：登记进本帧 DisplayList，悬浮/按下反馈作为 Chrome 层命令由 DisplayPainter.DrawFrame 唯一输出。
         void DrawButtonBg(System.Drawing.RectangleF rect, int id)
         {
-            var state = new DisplayEntryState(s.HoverButton == id, s.PressedButton == id, true);
+            var state = new DisplayEntryState(s.HoverButton == id, s.PressedButton == id, ChromeButtonEnabled(id));
             _display.Add(DisplayIds.ButtonBase + id, DisplayEntryKind.Button, rect,
                 $"tray:btn:{id}", state, id);
-            DisplayPainter.DrawButtonFeedback(dc, rect, btnRadius, state,
-                s.IsLight, s.AccentR, s.AccentG, s.AccentB, scale, 0.8f,
-                s.PointerX, s.PointerY, pressedFill: true,
-                pressedColor: Fluent2.SubtlePressed(s.IsLight));
+            _display.AddPaint(new DisplayPaint(DisplayPaintKind.ButtonFeedback, rect, DisplayLayer.Chrome,
+                Fluent2.SubtlePressed(s.IsLight), Radius: btnRadius,
+                State: state, AlphaScale: 0.8f));
         }
 
         // 外延区图标（标题文件夹 / 设置）统一图标盒：同一尺寸、同一垂直中心，避免高低与大小不一。
@@ -803,6 +849,9 @@ internal sealed class WidgetRenderer : IDisposable
         // 底部按钮高度相同（btn），用同一公式求图标盒顶边，保证严格落在同一水平线。
         float IconTop(System.Drawing.RectangleF r) => r.Y + (r.Height - iconBox) / 2f;
 
+        // 第一遍只登记按钮条目与 Chrome 层反馈命令；第二遍由 DisplayPainter.DrawFrame 统一输出反馈，
+        // 最后绘制字形，保持「反馈在下、图标在上」的原 z-order。
+        var glyphs = new List<Action>();
         DrawButtonBg(chrome.Title, TrayButton.Title);
         if (chrome.Title.Width > 4f * scale)
         {
@@ -816,23 +865,26 @@ internal sealed class WidgetRenderer : IDisposable
             float contentW = showText ? iconBox + gap + tw : iconBox;
             float startX = chrome.Title.X + (chrome.Title.Width - contentW) / 2f;
             string titleGlyph = s.TitleIcon.Length > 0 ? GlyphForIcon(s.TitleIcon) : "\uE8B7";
-            dc.DrawText(titleGlyph, _titleGlyphFormat!, new Rect(startX, IconTop(chrome.Title), iconBox, iconBox), iconBrush);
+            glyphs.Add(() => dc.DrawText(titleGlyph, _titleGlyphFormat!, new Rect(startX, IconTop(chrome.Title), iconBox, iconBox), iconBrush));
             if (showText)
             {
                 // 留 1px 余量，避免实测宽度与 rect 宽度相等时浮点误差触发末字省略号截断；
                 // 右侧有 padX 内边距空间，不影响整体居中与阴影框贴合。
-                dc.DrawText(s.Title, _titleFormat!, new Rect(startX + iconBox + gap, chrome.Title.Y, tw + 1f * scale, chrome.Title.Height), textBrush);
+                float textX = startX + iconBox + gap, textW = tw + 1f * scale;
+                glyphs.Add(() => dc.DrawText(s.Title, _titleFormat!, new Rect(textX, chrome.Title.Y, textW, chrome.Title.Height), textBrush));
             }
         }
 
         DrawButtonBg(chrome.Close, TrayButton.Close);
-        dc.DrawText("\uE711", _btnGlyphFormat!, new Rect(chrome.Close.X, chrome.Close.Y, chrome.Close.Width, chrome.Close.Height), iconBrush);
+        glyphs.Add(() => dc.DrawText("\uE711", _btnGlyphFormat!, new Rect(chrome.Close.X, chrome.Close.Y, chrome.Close.Width, chrome.Close.Height), iconBrush));
 
         // 左上角槽位按钮：仅当 widget 通过 frame.Slots 声明了 topLeft 时绘制（图标别名由 widget 指定）
         if (s.TopLeftVisible && s.TopLeftIcon.Length > 0)
         {
             DrawButtonBg(chrome.TopLeft, TrayButton.TopLeft);
-            dc.DrawText(GlyphForIcon(s.TopLeftIcon), _btnGlyphFormat!, new Rect(chrome.TopLeft.X, chrome.TopLeft.Y, chrome.TopLeft.Width, chrome.TopLeft.Height), iconBrush);
+            string g = GlyphForIcon(s.TopLeftIcon);
+            var r = chrome.TopLeft;
+            glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(r.X, r.Y, r.Width, r.Height), iconBrush));
         }
 
         // 插件开放区槽位（8 区模型 2 上边 / 5 右下 / 8 左边）：widget 声明后按槽位矩形绘制图标按钮
@@ -843,7 +895,9 @@ internal sealed class WidgetRenderer : IDisposable
             string icon = kv.Value.Icon ?? "";
             if (icon.Length == 0) continue;
             DrawButtonBg(zoneRect, kv.Key);
-            dc.DrawText(GlyphForIcon(icon), _btnGlyphFormat!, new Rect(zoneRect.X, zoneRect.Y, zoneRect.Width, zoneRect.Height), iconBrush);
+            string g = GlyphForIcon(icon);
+            var r = zoneRect;
+            glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(r.X, r.Y, r.Width, r.Height), iconBrush));
         }
 
         // 上外延区按钮组（播放控制）：按声明顺序水平居中固定在上外延带顶部中央
@@ -854,17 +908,22 @@ internal sealed class WidgetRenderer : IDisposable
             DrawButtonBg(btnRect, TrayButton.TopGroupBase + t);
             string glyphIcon = s.TopButtons[t].Icon ?? "";
             if (glyphIcon.Length == 0) continue;
-            dc.DrawText(GlyphForIcon(glyphIcon), _btnGlyphFormat!,
-                new Rect(btnRect.X, btnRect.Y, btnRect.Width, btnRect.Height), iconBrush);
+            string g = GlyphForIcon(glyphIcon);
+            var r = btnRect;
+            glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(r.X, r.Y, r.Width, r.Height), iconBrush));
         }
 
         DrawButtonBg(chrome.Path, TrayButton.Path);
         // 区 7（左下角）设置入口：齿轮图标。folder 托盘保留“更改路径”角标，外部组件不显示角标。
-        dc.DrawText("\uE713", _btnGlyphFormat!, new Rect(chrome.Path.X + (chrome.Path.Width - iconBox) / 2f, IconTop(chrome.Path), iconBox, iconBox), iconBrush);
+        var pathRect = chrome.Path;
+        glyphs.Add(() => dc.DrawText("\uE713", _btnGlyphFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f, IconTop(pathRect), iconBox, iconBox), iconBrush));
         if (s.TitleIcon.Length == 0)
         {
-            dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(chrome.Path.X + (chrome.Path.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(chrome.Path) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f), iconBrush);
+            glyphs.Add(() => dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(pathRect) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f), iconBrush));
         }
+
+        DisplayPainter.DrawFrame(dc, _display, PaintContext(s));
+        foreach (var draw in glyphs) draw();
 
         // 区 5（右下角）为插件开放区：透明度按钮及其气泡已取消，宿主不绘制标准控件。
 

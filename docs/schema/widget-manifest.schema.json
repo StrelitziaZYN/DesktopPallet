@@ -16,6 +16,13 @@
   ],
   "additionalProperties": true,
   "properties": {
+    "texts": {
+      "type": "object",
+      "description": "规范 v2.2 增量：插件声明式文案表（状态词、模板与应用显示名），核心只保留结构化 key 与中性兜底；值支持 {var} 占位符",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
     "id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
@@ -112,8 +119,10 @@
   ],
   "$defs": {
     "iconAlias": {
-      "type": "string",
-      "enum": [
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
         "back",
         "chevron",
         "cpu",
@@ -135,6 +144,13 @@
         "pause",
         "playpause",
         "media"
+          ]
+        },
+        {
+          "type": "string",
+          "pattern": "^glyph:[0-9A-Fa-f]{4,6}$",
+          "description": "插件自声明 Segoe MDL2 字形码点，如 glyph:E8B7"
+        }
       ]
     },
     "text": {

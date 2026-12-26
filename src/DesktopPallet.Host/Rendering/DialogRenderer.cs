@@ -1,5 +1,6 @@
 using System.Drawing;
 using DesktopPallet.Core;
+using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Widgets;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
@@ -76,7 +77,12 @@ internal sealed class DialogScene
     public byte AccentB { get; set; } = 0xC0;
     public string Hint { get; set; } = "";
     public string Error { get; set; } = "";
-    public string PrimaryText { get; set; } = "创建托盘";
+    public string Label { get; set; } = "";
+    public string Placeholder { get; set; } = "";
+    public string PrimaryText { get; set; } = "";
+    /// <summary>文件夹托盘插件的声明式文案表（核心仅保留中性兜底）。</summary>
+    public WidgetPackageManifest? TextsManifest { get; set; }
+    public string Text(string key, string fallback) => TextsManifest.Text(key, fallback);
     public int HoverButton { get; set; } = DialogButton.None;
     public int PressedButton { get; set; } = DialogButton.None;
     public bool EditFocused { get; set; }
@@ -214,6 +220,36 @@ internal sealed class DialogRenderer : IDisposable
         _titleBarGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
     }
 
+    private IDWriteTextFormat? FormatFor(DisplayTextRole role) => role switch
+    {
+        DisplayTextRole.Label => _labelFormat,
+        DisplayTextRole.Hint => _hintFormat,
+        DisplayTextRole.Error => _errorFormat,
+        DisplayTextRole.Placeholder => _placeholderFormat,
+        DisplayTextRole.Button => _btnFormat,
+        DisplayTextRole.ButtonBold => _btnBoldFormat,
+        DisplayTextRole.Glyph => _glyphFormat,
+        DisplayTextRole.RowName => _rowNameFormat,
+        DisplayTextRole.RowSub => _rowSubFormat,
+        DisplayTextRole.Badge => _badgeFormat,
+        DisplayTextRole.Title => _titleFormat,
+        DisplayTextRole.TitleBarGlyph => _titleBarGlyphFormat,
+        _ => null,
+    };
+
+    /// <summary>把当前窗口的主题/格式表打包为 DisplayPainter.DrawFrame 的上下文。</summary>
+    public DisplayPaintContext PaintContext(DialogScene s) => new()
+    {
+        Scale = Math.Max(0.5f, s.Scale),
+        Light = s.IsLight,
+        AccentR = s.AccentR,
+        AccentG = s.AccentG,
+        AccentB = s.AccentB,
+        PointerX = s.PointerX,
+        PointerY = s.PointerY,
+        Format = FormatFor,
+    };
+
     private void DisposeFormats()
     {
         _titleFormat?.Dispose(); _titleFormat = null;
@@ -264,7 +300,7 @@ internal sealed class DialogRenderer : IDisposable
         RenderFrame.DrawDialogPanel(rt, _surface, new RectangleF(0.5f * sc, 0.5f * sc,
             Math.Max(1f, s.Width - 1f * sc), Math.Max(1f, s.Height - 1f * sc)), sc,
             light, s.AccentR, s.AccentG, s.AccentB);
-        DrawExtChrome(rt, s, sc, light);
+        BuildExtChrome(s, sc, light);
         using var textBrush = rt.CreateSolidColorBrush(text);
         using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
         using var accentBrush = rt.CreateSolidColorBrush(accent);
@@ -274,7 +310,7 @@ internal sealed class DialogRenderer : IDisposable
         // 标签
         if (_labelFormat != null)
         {
-            rt.DrawText("文件夹", _labelFormat, R(layout.Label), secondaryBrush);
+            rt.DrawText(s.Label, _labelFormat, R(layout.Label), secondaryBrush);
         }
 
         // 编辑框容器（原生 EDIT 覆盖在其内部）
@@ -330,6 +366,7 @@ internal sealed class DialogRenderer : IDisposable
             rt.DrawText("\uE74E", _titleBarGlyphFormat, R(layout.Primary), glyphBrush);
         }
 
+        DisplayPainter.DrawFrame(rt, _display, PaintContext(s));
         RenderFrame.End(_surface, _display);
     }
 
@@ -345,7 +382,7 @@ internal sealed class DialogRenderer : IDisposable
         {
             var phColor = light ? Fluent2.C(0x8A, 0x8A, 0x8A) : Fluent2.C(0x8A, 0x8E, 0x96);
             using var phBrush = rt.CreateSolidColorBrush(phColor);
-            rt.DrawText("输入文件夹路径", _placeholderFormat, R(textArea), phBrush);
+            rt.DrawText(s.Placeholder, _placeholderFormat, R(textArea), phBrush);
             if (s.EditFocused && s.ShowCaret)
                 DrawCaret(rt, textArea.X, textArea, light, sc);
             return;
@@ -423,80 +460,79 @@ internal sealed class DialogRenderer : IDisposable
     /// 几何与托盘同源（TrayChrome.Compute）。面板镜面高光与外框渐变 rim 由 LiquidGlass.DrawPanel
     /// 统一绘制（同源同心路径），此处不再叠加第二层，避免圆弧处出现粗细不一的双线。
     /// </summary>
-    public ChromeLayout DrawExtChrome(ID2D1RenderTarget rt, DialogScene s, float sc, bool light)
+    public ChromeLayout BuildExtChrome(DialogScene s, float sc, bool light)
     {
         // 区 6 标题：遵循八区布局，居中纯文字（无胶囊衬底、无边框、无图标，避免按钮观感）。
         float titleTextW = MeasureTitleWidth(s.Title, sc);
         var chrome = ExtWindowLayout.Chrome(s.Width, s.Height, sc, s.Metrics, titleTextW);
-        if (s.Title.Length > 0 && chrome.Title.Width > 4f * sc && _titleFormat != null)
+        var d = _display;
+        if (s.Title.Length > 0 && chrome.Title.Width > 4f * sc)
         {
-            using var titleBrush = rt.CreateSolidColorBrush(light ? Fluent2.C(0x14, 0x18, 0x1F) : Fluent2.C(0xF5, 0xF7, 0xFA));
-            rt.DrawText(s.Title, _titleFormat, R(chrome.Title), titleBrush);
+            d.AddPaint(new DisplayPaint(DisplayPaintKind.Text, chrome.Title, DisplayLayer.Chrome,
+                light ? Fluent2.C(0x14, 0x18, 0x1F) : Fluent2.C(0xF5, 0xF7, 0xFA),
+                Text: s.Title, TextRole: DisplayTextRole.Title));
         }
 
         // 区 3：右上关闭（32×scale），与托盘同源：pressed 用 SubtlePressed 填充，
-        // hover 用 DrawGlassEdge（白光层 + 光向随光标倾斜的 rimlight 亮线）。
+        // hover 用 DrawButtonFeedback（白光层 + 光向随光标倾斜的 rimlight 亮线）。
         var closeRect = chrome.Close;
         float closeR = Fluent2.CornerLarge * sc;
+        Color4 subtle = Fluent2.SubtlePressed(light);
         if (s.ClosePressed)
         {
-            using var pressBrush = rt.CreateSolidColorBrush(Fluent2.SubtlePressed(light));
-            rt.FillRoundedRectangle(new RoundedRectangle(closeRect, closeR, closeR), pressBrush);
+            d.AddPaint(new DisplayPaint(DisplayPaintKind.FillRoundRect, closeRect, DisplayLayer.Chrome,
+                subtle, Radius: closeR));
         }
         else if (s.CloseHover)
         {
-            HoverHighlight.DrawGlassEdge(rt, closeRect, closeR, light,
-                s.AccentR, s.AccentG, s.AccentB, sc, 0.8f, s.PointerX, s.PointerY);
+            d.AddPaint(new DisplayPaint(DisplayPaintKind.ButtonFeedback, closeRect, DisplayLayer.Chrome,
+                subtle, Radius: closeR, State: new DisplayEntryState(true, false, true), AlphaScale: 0.8f));
         }
-        if (_titleBarGlyphFormat != null)
-        {
-            // 与托盘一致：字形铺满整个 32×scale 按钮盒、居中（TrayChrome.IconBoxFactor 仅用于胶囊图标）。
-            using var glyphBrush = rt.CreateSolidColorBrush(Fluent2.IconDefault(light));
-            rt.DrawText("\uE711", _titleBarGlyphFormat, R(closeRect), glyphBrush);
-        }
+        // 与托盘一致：字形铺满整个 32×scale 按钮盒、居中（TrayChrome.IconBoxFactor 仅用于胶囊图标）。
+        d.AddPaint(new DisplayPaint(DisplayPaintKind.Text, closeRect, DisplayLayer.Chrome,
+            Fluent2.IconDefault(light), Text: "\uE711", TextRole: DisplayTextRole.TitleBarGlyph));
 
         // 外延动作：仅区 5（右下）保存（与「更改路径」对话框同源几何与普通按钮样式）。
         // 区 1（左下）取消与 Esc / 右上关闭重复，不再绘制；按钮矩形即 chrome.BottomRight，
-        // 由 DialogWindow.HitMediaEntry 在命中层同口径登记。
+        // 由 BuildSpecEntries 在命中层同口径登记。
         if (s.ShowChromeActions)
         {
             float chromeRadius = Fluent2.CornerLarge * sc;
             var saveRect = chrome.BottomRight;
             bool saveHover = s.HoverButton == DialogButton.Primary;
             bool savePressed = s.PressedButton == DialogButton.Primary;
-            using (var saveBg = rt.CreateSolidColorBrush(savePressed
-                ? Fluent2.SubtlePressed(light)
-                : (light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x2D, 0x2D, 0x2D))))
-            {
-                rt.FillRoundedRectangle(new RoundedRectangle(saveRect, chromeRadius, chromeRadius), saveBg);
-            }
-            using (var saveBorder = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 28) : Fluent2.C(255, 255, 255, 36)))
-            {
-                rt.DrawRoundedRectangle(new RoundedRectangle(saveRect, chromeRadius, chromeRadius), saveBorder, 1f);
-            }
+            d.AddPaint(new DisplayPaint(DisplayPaintKind.FillRoundRect, saveRect, DisplayLayer.Chrome,
+                savePressed ? subtle : (light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x2D, 0x2D, 0x2D)),
+                Radius: chromeRadius));
+            d.AddPaint(new DisplayPaint(DisplayPaintKind.StrokeRoundRect, saveRect, DisplayLayer.Chrome,
+                light ? Fluent2.C(0, 0, 0, 28) : Fluent2.C(255, 255, 255, 36),
+                Radius: chromeRadius, StrokeWidth: 1f));
             if (saveHover && !savePressed)
             {
-                HoverHighlight.DrawGlassEdge(rt, saveRect, chromeRadius, light,
-                    s.AccentR, s.AccentG, s.AccentB, sc, 0.8f, s.PointerX, s.PointerY);
+                d.AddPaint(new DisplayPaint(DisplayPaintKind.ButtonFeedback, saveRect, DisplayLayer.Chrome,
+                    subtle, Radius: chromeRadius, State: new DisplayEntryState(true, false, true), AlphaScale: 0.8f));
             }
-            if (_titleBarGlyphFormat != null)
-            {
-                using var saveGlyph = rt.CreateSolidColorBrush(Fluent2.IconDefault(light));
-                rt.DrawText("\uE74E", _titleBarGlyphFormat, R(saveRect), saveGlyph);
-            }
+            d.AddPaint(new DisplayPaint(DisplayPaintKind.Text, saveRect, DisplayLayer.Chrome,
+                Fluent2.IconDefault(light), Text: "\uE74E", TextRole: DisplayTextRole.TitleBarGlyph));
         }
         return chrome;
     }
 
     /// <summary>
-    /// 组件管理一帧的条目表：矩形全部取自 WidgetManagerLayoutCalc（与绘制循环同源），
+    /// 组件管理一帧的命中条目表：矩形全部取自 WidgetManagerLayoutCalc（与绘制命令同源），
     /// 命中与悬停一律按 Id 查表（DialogWindow.HitManagerControl 使用）。
     /// 可在绘制帧之外调用：ClearEntries 只重建条目，不重置悬浮动画状态。
     /// </summary>
     public void BuildManagerEntries(WidgetManagerScene m, float sc)
     {
+        _display.ClearEntries();
+        AddManagerHitEntries(m, sc);
+    }
+
+    /// <summary>登记命中条目（不重置帧表）：BuildManagerFrame 与命中路径共用同一份几何。</summary>
+    private void AddManagerHitEntries(WidgetManagerScene m, float sc)
+    {
         var d = _display;
-        d.ClearEntries();
         var l = m.Layout;
         for (int r = 0; r < l.VisibleComponentRows; r++)
         {
@@ -532,74 +568,71 @@ internal sealed class DialogRenderer : IDisposable
         if (rt == null) return;
         EnsureFormats(owner.Scale);
         float sc = Math.Max(0.5f, owner.Scale);
+        _display.BeginFrame();
+        _surface.BeginFrame();
+        // 对话框面板使用完全不透明基底（DialogPanelAlpha），覆盖完整窗口含四边外延带；灰色 1px 细边框。
+        RenderFrame.DrawPanel(rt, _surface, new RectangleF(0.5f * sc, 0.5f * sc,
+            Math.Max(1f, owner.Width - 1f * sc), Math.Max(1f, owner.Height - 1f * sc)), sc,
+            owner.IsLight, owner.AccentR, owner.AccentG, owner.AccentB);
+        BuildExtChrome(owner, sc, owner.IsLight);
+        BuildManagerFrame(owner, m, sc);
+        DisplayPainter.DrawFrame(rt, _display, PaintContext(owner));
+        RenderFrame.End(_surface, _display);
+    }
+
+    /// <summary>
+    /// 组件管理帧构建：命中条目与绘制命令同源生成，登记顺序即原绘制顺序。
+    /// 窗口不设任何交互框：列表行、开关、按钮均不含选中框 / 悬浮玻璃边缘框 /
+    /// rimlight 轮廓框，只保留控件本体的填充与 1 物理像素中性描边。
+    /// </summary>
+    private void BuildManagerFrame(DialogScene owner, WidgetManagerScene m, float sc)
+    {
+        var d = _display;
+        AddManagerHitEntries(m, sc);
         bool light = owner.IsLight;
         var layout = m.Layout;
-        _display.BeginFrame();
-        BuildManagerEntries(m, sc);
 
-        // 组件管理窗口不设任何交互框：列表行、开关、按钮均不含选中框 / 悬浮玻璃边缘框 /
-        // rimlight 轮廓框，只保留控件本体的填充与 1 物理像素中性描边。
-
-        Color4 bg = light ? Fluent2.C(0xF3, 0xF3, 0xF3) : Fluent2.C(0x20, 0x20, 0x20);
         Color4 text = light ? Fluent2.C(0x14, 0x18, 0x1F) : Fluent2.C(0xF5, 0xF7, 0xFA);
         Color4 secondary = light ? Fluent2.C(0x5B, 0x5B, 0x5B) : Fluent2.C(0xB8, 0xBC, 0xC4);
         Color4 listBorder = light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40);
         Color4 accent = Fluent2.C(owner.AccentR, owner.AccentG, owner.AccentB);
         Color4 controlBg = light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x33, 0x33, 0x33);
+        Color4 white = Fluent2.C(255, 255, 255);
+        Color4 trackOff = light ? Fluent2.C(0, 0, 0, 40) : Fluent2.C(255, 255, 255, 52);
+        Color4 knobOff = light ? Fluent2.C(255, 255, 255) : Fluent2.C(0xD0, 0xD4, 0xDC);
 
-        _surface.BeginFrame();
-        // 对话框面板使用完全不透明基底（DialogPanelAlpha），覆盖完整窗口含四边外延带；灰色 1px 细边框。
-        RenderFrame.DrawPanel(rt, _surface, new RectangleF(0.5f * sc, 0.5f * sc,
-            Math.Max(1f, owner.Width - 1f * sc), Math.Max(1f, owner.Height - 1f * sc)), sc,
-            light, owner.AccentR, owner.AccentG, owner.AccentB);
-        DrawExtChrome(rt, owner, sc, light);
-        using var textBrush = rt.CreateSolidColorBrush(text);
-        using var secondaryBrush = rt.CreateSolidColorBrush(secondary);
-        using var accentBrush = rt.CreateSolidColorBrush(accent);
-        using var listBorderBrush = rt.CreateSolidColorBrush(listBorder);
-        using var whiteBrush = rt.CreateSolidColorBrush(Fluent2.C(255, 255, 255));
-        using var controlBgBrush = rt.CreateSolidColorBrush(controlBg);
-        using var trackOffBrush = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 40) : Fluent2.C(255, 255, 255, 52));
-        using var knobOffBrush = rt.CreateSolidColorBrush(light ? Fluent2.C(255, 255, 255) : Fluent2.C(0xD0, 0xD4, 0xDC));
+        void Paint(DisplayPaintKind kind, RectangleF rect, Color4 color, Color4 secondaryColor = default,
+            float radius = 0f, float strokeWidth = 1f, string? textValue = null,
+            DisplayTextRole role = DisplayTextRole.Label, float value = 0f)
+            => d.AddPaint(new DisplayPaint(kind, rect, DisplayLayer.Content, color, secondaryColor,
+                radius, strokeWidth, textValue, role, DisplayEntryState.Default, 1f, value));
 
         // ---- 栏目标题 ----
-        if (_labelFormat != null)
-        {
-            var h1 = new RectangleF(layout.ComponentBox.X + 2f * sc, layout.ComponentBox.Y - 26f * sc, layout.ComponentBox.Width, 18f * sc);
-            rt.DrawText("已检测到的组件", _labelFormat, R(h1), secondaryBrush);
-            string rightHeader = m.Runtime.Length > 0 ? "实例管理 · " + m.Runtime : "实例管理";
-            var h2 = new RectangleF(layout.InstanceBox.X + 2f * sc, layout.InstanceBox.Y - 26f * sc, layout.InstanceBox.Width, 18f * sc);
-            rt.DrawText(rightHeader, _labelFormat, R(h2), secondaryBrush);
-        }
+        var h1 = new RectangleF(layout.ComponentBox.X + 2f * sc, layout.ComponentBox.Y - 26f * sc, layout.ComponentBox.Width, 18f * sc);
+        Paint(DisplayPaintKind.Text, h1, secondary, textValue: "已检测到的组件", role: DisplayTextRole.Label);
+        string rightHeader = m.Runtime.Length > 0 ? "实例管理 · " + m.Runtime : "实例管理";
+        var h2 = new RectangleF(layout.InstanceBox.X + 2f * sc, layout.InstanceBox.Y - 26f * sc, layout.InstanceBox.Width, 18f * sc);
+        Paint(DisplayPaintKind.Text, h2, secondary, textValue: rightHeader, role: DisplayTextRole.Label);
 
-        float radius = 8f * sc;
         // 移除白色色块底板：左右两栏不再填充白色圆角背景，内容直接落在 Liquid Glass 面板上。
         // 仅在两栏之间的空隙居中处保留一根细分隔线（不随分辨率变化的 1 物理像素视觉线）。
         float dividerX = layout.ComponentBox.Right + (layout.InstanceBox.X - layout.ComponentBox.Right) / 2f;
-        float dividerTop = layout.ComponentBox.Y;
-        float dividerBottom = layout.ComponentBox.Bottom;
-        using (var dividerBrush = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40)))
-        {
-            // 细分隔线：以 1 物理像素绘制（HwndRenderTarget 坐标即物理像素），不随 scale 变化
-            rt.FillRectangle(new RectangleF(dividerX - 0.5f, dividerTop, 1f, Math.Max(1f, dividerBottom - dividerTop)), dividerBrush);
-        }
+        Paint(DisplayPaintKind.FillRect,
+            new RectangleF(dividerX - 0.5f, layout.ComponentBox.Y, 1f,
+                Math.Max(1f, layout.ComponentBox.Bottom - layout.ComponentBox.Y)), listBorder);
 
-        void DrawScrollbar(RectangleF box, int total, int visible, int scroll)
+        void AddScrollbar(RectangleF box, int total, int visible, int scroll)
         {
             if (total <= visible) return;
             float trackW = 3f * sc;
-            float trackX = box.Right - 7f * sc;
-            float trackY = box.Y + 8f * sc;
-            float trackH = box.Height - 16f * sc;
-            using var tb = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30));
-            using var thb = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155));
-            var trackRect = new RectangleF(trackX, trackY, trackW, trackH);
-            rt.FillRoundedRectangle(new RoundedRectangle(trackRect, trackW / 2f, trackW / 2f), tb);
-            float thumbH = Math.Max(20f * sc, trackH * visible / total);
+            var trackRect = new RectangleF(box.Right - 7f * sc, box.Y + 8f * sc, trackW, box.Height - 16f * sc);
+            float thumbH = Math.Max(20f * sc, trackRect.Height * visible / total);
             int maxScroll = Math.Max(1, total - visible);
             float frac = Math.Clamp(scroll / (float)maxScroll, 0f, 1f);
-            var thumbRect = new RectangleF(trackX, trackY + (trackH - thumbH) * frac, trackW, thumbH);
-            rt.FillRoundedRectangle(new RoundedRectangle(thumbRect, trackW / 2f, trackW / 2f), thb);
+            Paint(DisplayPaintKind.Scrollbar, trackRect,
+                light ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30),
+                light ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155),
+                trackW, thumbH, value: frac);
         }
 
         // ================= 左栏：组件列表 =================
@@ -607,12 +640,9 @@ internal sealed class DialogRenderer : IDisposable
         int total = items.Count;
         if (total == 0)
         {
-            if (_hintFormat != null)
-            {
-                var pad = new RectangleF(layout.ComponentBox.X + 12f * sc, layout.ComponentBox.Y + 12f * sc,
-                    Math.Max(1f, layout.ComponentBox.Width - 24f * sc), 18f * sc);
-                rt.DrawText(m.EmptyText, _hintFormat, R(pad), secondaryBrush);
-            }
+            var pad = new RectangleF(layout.ComponentBox.X + 12f * sc, layout.ComponentBox.Y + 12f * sc,
+                Math.Max(1f, layout.ComponentBox.Width - 24f * sc), 18f * sc);
+            Paint(DisplayPaintKind.Text, pad, secondary, textValue: m.EmptyText, role: DisplayTextRole.Hint);
         }
         else
         {
@@ -627,55 +657,39 @@ internal sealed class DialogRenderer : IDisposable
                 float textX = rowRect.X + 12f * sc;
                 float textW = WidgetManagerLayoutCalc.ComponentTextWidth(rowRect, sc);
                 float textY = rowRect.Y + (rowRect.Height - 46f * sc) / 2f;
-                if (_rowNameFormat != null)
+                Paint(DisplayPaintKind.Text, new RectangleF(textX, textY, textW, 20f * sc),
+                    text, textValue: item.Name, role: DisplayTextRole.RowName);
+                string ver = item.Version.Length > 0 ? "v" + item.Version : "v?";
+                string tier = item.IsolationTier.ToLowerInvariant() switch
                 {
-                    rt.DrawText(item.Name, _rowNameFormat,
-                        new Rect(textX, textY, textW, 20f * sc), textBrush);
-                }
-                if (_rowSubFormat != null)
-                {
-                    string ver = item.Version.Length > 0 ? "v" + item.Version : "v?";
-                    string tier = item.IsolationTier.ToLowerInvariant() switch
-                    {
-                        "inproc" => "内置",
-                        "declarative-host" => "声明式",
-                        _ => item.IsolationTier,
-                    };
-                    string sub = $"{ver} · {tier} · 实例 {item.RunningCount}/{item.InstanceCount}";
-                    rt.DrawText(sub, _rowSubFormat,
-                        new Rect(textX, textY + 22f * sc, textW, 16f * sc), secondaryBrush);
-                }
+                    "inproc" => "内置",
+                    "declarative-host" => "声明式",
+                    _ => item.IsolationTier,
+                };
+                string sub = $"{ver} · {tier} · 实例 {item.RunningCount}/{item.InstanceCount}";
+                Paint(DisplayPaintKind.Text, new RectangleF(textX, textY + 22f * sc, textW, 16f * sc),
+                    secondary, textValue: sub, role: DisplayTextRole.RowSub);
 
                 // 启用开关（点击切换该组件所有实例的显隐）
                 var sw = WidgetManagerLayoutCalc.SwitchRect(rowRect, sc);
                 float swR = sw.Height / 2f;
-                if (item.Enabled)
-                {
-                    rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), accentBrush);
-                }
-                else
-                {
-                    using var off = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 40) : Fluent2.C(255, 255, 255, 52));
-                    rt.FillRoundedRectangle(new RoundedRectangle(sw, swR, swR), off);
-                }
+                Paint(DisplayPaintKind.FillRoundRect, sw, item.Enabled ? accent : trackOff, radius: swR);
                 float knobR = (sw.Height - 6f * sc) / 2f;
                 float knobCy = sw.Y + sw.Height / 2f;
                 float knobCx = item.Enabled ? sw.Right - 3f * sc - knobR : sw.X + 3f * sc + knobR;
                 var knobRect = new RectangleF(knobCx - knobR, knobCy - knobR, knobR * 2f, knobR * 2f);
-                rt.FillRoundedRectangle(new RoundedRectangle(knobRect, knobR, knobR), item.Enabled ? whiteBrush : knobOffBrush);
+                Paint(DisplayPaintKind.FillRoundRect, knobRect, item.Enabled ? white : knobOff, radius: knobR);
 
                 // 「增加托盘」：每次点击为组件新增一个实例并立即启动
                 var add = WidgetManagerLayoutCalc.AddRect(rowRect, sc);
                 bool addHover = m.HoverControl == WidgetManagerScene.ControlAdd && m.HoverControlIndex == idx;
-                rt.FillRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), controlBgBrush);
+                Paint(DisplayPaintKind.FillRoundRect, add, controlBg, radius: 11f * sc);
                 // 恒定 1 物理像素中性描边（控件本体），不叠加 rimlight / 悬浮交互框
-                rt.DrawRoundedRectangle(new RoundedRectangle(add, 11f * sc, 11f * sc), listBorderBrush, 1f);
-                if (_badgeFormat != null)
-                {
-                    rt.DrawText("增加托盘", _badgeFormat, R(add), addHover ? accentBrush : textBrush);
-                }
+                Paint(DisplayPaintKind.StrokeRoundRect, add, listBorder, radius: 11f * sc);
+                Paint(DisplayPaintKind.Text, add, addHover ? accent : text,
+                    textValue: "增加托盘", role: DisplayTextRole.Badge);
             }
-            DrawScrollbar(layout.ComponentBox, total, layout.VisibleComponentRows, m.ScrollRow);
+            AddScrollbar(layout.ComponentBox, total, layout.VisibleComponentRows, m.ScrollRow);
         }
 
         // ================= 右栏：实例管理 =================
@@ -683,12 +697,9 @@ internal sealed class DialogRenderer : IDisposable
         int instTotal = insts.Count;
         if (instTotal == 0)
         {
-            if (_hintFormat != null)
-            {
-                var pad = new RectangleF(layout.InstanceBox.X + 12f * sc, layout.InstanceBox.Y + 12f * sc,
-                    Math.Max(1f, layout.InstanceBox.Width - 24f * sc), 18f * sc);
-                rt.DrawText(m.InstanceEmptyText, _hintFormat, R(pad), secondaryBrush);
-            }
+            var pad = new RectangleF(layout.InstanceBox.X + 12f * sc, layout.InstanceBox.Y + 12f * sc,
+                Math.Max(1f, layout.InstanceBox.Width - 24f * sc), 18f * sc);
+            Paint(DisplayPaintKind.Text, pad, secondary, textValue: m.InstanceEmptyText, role: DisplayTextRole.Hint);
         }
         else
         {
@@ -703,56 +714,42 @@ internal sealed class DialogRenderer : IDisposable
                 float textX = rowRect.X + 12f * sc;
                 float textW = WidgetManagerLayoutCalc.InstanceTextWidth(rowRect, sc);
                 float textY = rowRect.Y + (rowRect.Height - 60f * sc) / 2f;
-                if (_rowNameFormat != null)
-                {
-                    rt.DrawText(inst.Name, _rowNameFormat,
-                        new Rect(textX, textY, textW, 20f * sc), textBrush);
-                }
-                if (_rowSubFormat != null)
-                {
-                    rt.DrawText(inst.Detail, _rowSubFormat,
-                        new Rect(textX, textY + 20f * sc, textW, 16f * sc), secondaryBrush);
-                    rt.DrawText(inst.Resource, _rowSubFormat,
-                        new Rect(textX, textY + 36f * sc, textW, 16f * sc), secondaryBrush);
-                }
+                Paint(DisplayPaintKind.Text, new RectangleF(textX, textY, textW, 20f * sc),
+                    text, textValue: inst.Name, role: DisplayTextRole.RowName);
+                Paint(DisplayPaintKind.Text, new RectangleF(textX, textY + 20f * sc, textW, 16f * sc),
+                    secondary, textValue: inst.Detail, role: DisplayTextRole.RowSub);
+                Paint(DisplayPaintKind.Text, new RectangleF(textX, textY + 36f * sc, textW, 16f * sc),
+                    secondary, textValue: inst.Resource, role: DisplayTextRole.RowSub);
 
                 // 状态标签：运行中（强调色）/ 已关闭（描边）
                 var badge = WidgetManagerLayoutCalc.StateBadgeRect(rowRect, sc);
                 float badgeR = badge.Height / 2f;
                 if (inst.Running)
                 {
-                    rt.FillRoundedRectangle(new RoundedRectangle(badge, badgeR, badgeR), accentBrush);
-                    if (_badgeFormat != null) rt.DrawText("运行中", _badgeFormat, R(badge), whiteBrush);
+                    Paint(DisplayPaintKind.FillRoundRect, badge, accent, radius: badgeR);
+                    Paint(DisplayPaintKind.Text, badge, white, textValue: "运行中", role: DisplayTextRole.Badge);
                 }
                 else
                 {
-                    rt.DrawRoundedRectangle(new RoundedRectangle(badge, badgeR, badgeR), listBorderBrush, 1f);
-                    if (_badgeFormat != null) rt.DrawText("已关闭", _badgeFormat, R(badge), secondaryBrush);
+                    Paint(DisplayPaintKind.StrokeRoundRect, badge, listBorder, radius: badgeR);
+                    Paint(DisplayPaintKind.Text, badge, secondary, textValue: "已关闭", role: DisplayTextRole.Badge);
                 }
 
                 // 快速关闭 / 重新启动
                 var action = WidgetManagerLayoutCalc.ActionRect(rowRect, sc);
-                rt.FillRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), controlBgBrush);
-                rt.DrawRoundedRectangle(new RoundedRectangle(action, 6f * sc, 6f * sc), listBorderBrush, 1f);
-                if (_badgeFormat != null)
-                {
-                    rt.DrawText(inst.Running ? "关闭" : "启动", _badgeFormat, R(action), textBrush);
-                }
+                Paint(DisplayPaintKind.FillRoundRect, action, controlBg, radius: 6f * sc);
+                Paint(DisplayPaintKind.StrokeRoundRect, action, listBorder, radius: 6f * sc);
+                Paint(DisplayPaintKind.Text, action, text,
+                    textValue: inst.Running ? "关闭" : "启动", role: DisplayTextRole.Badge);
             }
-            DrawScrollbar(layout.InstanceBox, instTotal, layout.VisibleInstanceRows, m.InstanceScrollRow);
+            AddScrollbar(layout.InstanceBox, instTotal, layout.VisibleInstanceRows, m.InstanceScrollRow);
         }
 
-        if (_hintFormat != null)
-        {
-            if (m.Footer.Length > 0)
-                rt.DrawText(m.Footer, _hintFormat, R(layout.Footer), secondaryBrush);
-            else if (m.Hint.Length > 0)
-                rt.DrawText(m.Hint, _hintFormat, R(layout.Footer), secondaryBrush);
-            if (m.Rejected.Length > 0)
-                rt.DrawText(m.Rejected, _hintFormat, R(layout.Rejected), secondaryBrush);
-        }
-
-        RenderFrame.End(_surface, _display);
+        string footer = m.Footer.Length > 0 ? m.Footer : m.Hint;
+        if (footer.Length > 0)
+            Paint(DisplayPaintKind.Text, layout.Footer, secondary, textValue: footer, role: DisplayTextRole.Hint);
+        if (m.Rejected.Length > 0)
+            Paint(DisplayPaintKind.Text, layout.Rejected, secondary, textValue: m.Rejected, role: DisplayTextRole.Hint);
     }
 
     private void DrawButtonBg(ID2D1RenderTarget rt, RectangleF rect, int id, DialogScene s, bool light, bool bordered, Color4 accent, float radius, float sc)
@@ -808,12 +805,9 @@ internal sealed class DialogRenderer : IDisposable
         RenderFrame.DrawDialogPanel(rt, _surface, new RectangleF(0.5f * sc, 0.5f * sc,
             Math.Max(1f, s.Width - 1f * sc), Math.Max(1f, s.Height - 1f * sc)), sc,
             light, s.AccentR, s.AccentG, s.AccentB);
-        DrawExtChrome(rt, s, sc, light);
+        BuildExtChrome(s, sc, light);
+        BuildSpecEntries(spec, s, data, functionRect, sc);
 
-        spec.Layout(s.Metrics.CellWidth, s.Metrics.CellHeight, functionRect.X, functionRect.Y, sc);
-        // 统一内容块（2 行布局）：把全部元素当一个整体，在它们合并的单元格区域内垂直居中分配，
-        // 消除每格独立垂直居中导致的中间大片留白。元素位置/尺寸在此覆盖（命中与绘制同源）。
-        LayoutUnifiedBlock(spec, data, functionRect, sc);
         foreach (var e in spec.Elements)
         {
             bool isBtn = e.Type == "button";
@@ -823,13 +817,54 @@ internal sealed class DialogRenderer : IDisposable
             bool btnPressed = isBtn && data.PressedAction.Length > 0
                 && string.Equals(act, data.PressedAction, StringComparison.OrdinalIgnoreCase);
             var state = new DisplayEntryState(btnHover, btnPressed, true);
-            _display.Add(e.DisplayId, DialogControlKind(e.Type), e.Rect,
-                $"dialog:{spec.Id}:{e.DisplayId}", state, commandId: act.Length > 0 ? act : null);
             DialogControlPainter.DrawElement(rt, e, state, data,
                 light, s.AccentR, s.AccentG, s.AccentB, sc,
                 _labelFormat, _hintFormat, _glyphFormat, _btnFormat);
         }
+        DisplayPainter.DrawFrame(rt, _display, PaintContext(s));
         RenderFrame.End(_surface, _display);
+    }
+
+    /// <summary>
+    /// 声明式对话框的命中条目表：控件元素、列表行与区 5 保存按钮同源登记。
+    /// 绘制帧（DrawSpec）与命中路径（DialogWindow.HitMediaEntry）共用本方法；
+    /// 列表行几何来自 <see cref="DialogControlPainter.RowRects"/>，与绘制完全同源。
+    /// </summary>
+    public void BuildSpecEntries(DialogSpec spec, DialogScene s, DialogControlData data,
+        RectangleF functionRect, float scale)
+    {
+        var d = _display;
+        d.ClearEntries();
+        float sc = Math.Max(0.5f, scale);
+        spec.Layout(s.Metrics.CellWidth, s.Metrics.CellHeight, functionRect.X, functionRect.Y, sc);
+        // 统一内容块（2 行布局）：把全部元素当一个整体，在它们合并的单元格区域内垂直居中分配，
+        // 消除每格独立垂直居中导致的中间大片留白。元素位置/尺寸在此覆盖（命中与绘制同源）。
+        LayoutUnifiedBlock(spec, data, functionRect, sc);
+        foreach (var e in spec.Elements)
+        {
+            d.Add(e.DisplayId, DialogControlKind(e.Type), e.Rect,
+                $"dialog:{spec.Id}:{e.DisplayId}", DisplayEntryState.Default,
+                commandId: e.Action.Length > 0 ? e.Action : null);
+        }
+        var list = spec.Elements.Find(e => e.Type == "list");
+        if (list != null)
+        {
+            int total = data.ListItems.Count;
+            var listBox = DialogControlPainter.ListBox(list.Rect, sc);
+            var rowRects = DialogControlPainter.RowRects(listBox, total, data.ScrollRow, sc,
+                out int visible, out _, out _);
+            int scroll = Math.Clamp(data.ScrollRow, 0, Math.Max(0, total - visible));
+            for (int r = 0; r < rowRects.Count; r++)
+            {
+                int idx = scroll + r;
+                d.Add((list.DisplayId + 1000) + r, DisplayEntryKind.ListRow, rowRects[r],
+                    $"dialog:{spec.Id}:row:{idx}", DisplayEntryState.Default, index: idx);
+            }
+        }
+        // 外延 chrome 动作（最后登记 → DisplayList.Hit 反向遍历优先命中）：仅区 5 保存。
+        var chrome = ExtWindowLayout.Chrome(s.Width, s.Height, sc, s.Metrics, 0f);
+        d.Add(DisplayIds.DialogElementBase - 1, DisplayEntryKind.Button, chrome.BottomRight,
+            $"dialog:{spec.Id}:chrome:ok", DisplayEntryState.Default, commandId: "ok");
     }
 
     /// <summary>
@@ -916,6 +951,42 @@ internal sealed class DialogControlData
 /// </summary>
 internal static class DialogControlPainter
 {
+    /// <summary>声明式列表的行高与内边距（逻辑像素，绘制与命中唯一来源）。</summary>
+    public const float ListRowHeight = 32f;
+    public const float ListPad = 6f;
+
+    /// <summary>列表最终矩形：统一内容块布局已写入元素 Rect（自然高度），此处只保证不小于最小一行高。</summary>
+    public static RectangleF ListBox(RectangleF rect, float sc)
+    {
+        float rowH = ListRowHeight * sc, pad = ListPad * sc;
+        return new RectangleF(rect.X, rect.Y, rect.Width, Math.Max(rect.Height, pad * 2f + rowH));
+    }
+
+    public static int VisibleRows(RectangleF listBox, float sc)
+    {
+        float rowH = ListRowHeight * sc, pad = ListPad * sc;
+        return Math.Max(1, (int)Math.Floor(Math.Max(1f, listBox.Height - pad * 2f) / rowH));
+    }
+
+    /// <summary>可见行矩形表：列表绘制与命中共用同一份几何计算。</summary>
+    public static List<RectangleF> RowRects(RectangleF listBox, int total, int scrollRow, float sc,
+        out int visible, out bool needScrollbar, out float scrollW)
+    {
+        float rowH = ListRowHeight * sc, pad = ListPad * sc;
+        visible = VisibleRows(listBox, sc);
+        needScrollbar = total > visible;
+        scrollW = needScrollbar ? 10f * sc : 0f;
+        int scroll = Math.Clamp(scrollRow, 0, Math.Max(0, total - visible));
+        var rects = new List<RectangleF>(visible);
+        for (int r = 0; r < visible; r++)
+        {
+            if (scroll + r >= total) break;
+            rects.Add(new RectangleF(listBox.X + 4f * sc, listBox.Y + pad + r * rowH + 1f,
+                Math.Max(1f, listBox.Width - 8f * sc - scrollW), Math.Max(1f, rowH - 2f)));
+        }
+        return rects;
+    }
+
     public static void DrawElement(ID2D1RenderTarget rt, DialogSpecElement e,
         in DisplayEntryState state, DialogControlData data,
         bool light, byte ar, byte ag, byte ab, float scale,
@@ -991,14 +1062,16 @@ internal static class DialogControlPainter
                 }
                 else if (e.Icon.Length > 0 && glyph != null)
                 {
-                    string glyphText = e.Icon switch
-                    {
-                        "save" => "",
-                        "folder" => "",
-                        "close" => "",
-                        "check" => "",
-                        _ => e.Icon,
-                    };
+                    string glyphText = WidgetLayoutSpec.TryResolveGlyph(e.Icon, out var customGlyph)
+                        ? customGlyph
+                        : e.Icon switch
+                        {
+                            "save" => "",
+                            "folder" => "",
+                            "close" => "",
+                            "check" => "",
+                            _ => e.Icon,
+                        };
                     using var iconBrush = rt.CreateSolidColorBrush(Fluent2.IconDefault(light));
                     rt.DrawText(glyphText, glyph, new Rect(rect.X, rect.Y, rect.Width, rect.Height), iconBrush);
                 }
@@ -1037,25 +1110,17 @@ internal static class DialogControlPainter
             }
             case "list":
             {
-                // 列表矩形由统一内容块布局（LayoutUnifiedBlock）给出，已是自然高度；
-                // 这里直接以此为容器（兼容未走统一布局的调用：高度不足时仍撑到最小一行高）。
-                float rowH0 = Math.Max(8f * s, data.RowHeight * s);
-                float pad0 = 6f * s;
-                int total0 = data.ListItems.Count;
-                float minH = pad0 * 2f + rowH0;
-                float listH = Math.Max(rect.Height, minH);
-                var listBox = new System.Drawing.RectangleF(rect.X, rect.Y, rect.Width, listH);
+                // 列表容器与行矩形均由 DialogControlPainter 的共享几何计算，命中路径同口径。
+                float rowH = ListRowHeight * s;
+                float pad = ListPad * s;
+                int total = data.ListItems.Count;
+                var listBox = ListBox(rect, s);
                 var listRR = new RoundedRectangle(listBox, radius, radius);
                 rt.FillRoundedRectangle(listRR, surfaceBrush);
                 using var border = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 28) : Fluent2.C(255, 255, 255, 36));
                 rt.DrawRoundedRectangle(listRR, border, 1f);
-                float rowH = rowH0;
-                float pad = pad0;
-                float listW = listBox.Width;
-                int total = total0;
-                int visible = Math.Max(1, (int)Math.Floor(Math.Max(1f, listBox.Height - pad * 2f) / rowH));
-                bool needScrollbar = total > visible;
-                float scrollW = needScrollbar ? 10f * s : 0f;
+                var rowRects = RowRects(listBox, total, data.ScrollRow, s,
+                    out int visible, out bool needScrollbar, out _);
                 int scroll = Math.Clamp(data.ScrollRow, 0, Math.Max(0, total - visible));
                 rt.PushAxisAlignedClip(new Vortice.RawRectF(listBox.X + 1f, listBox.Y + 1f, listBox.Right - 1f, listBox.Bottom - 1f),
                     AntialiasMode.Aliased);
@@ -1072,13 +1137,10 @@ internal static class DialogControlPainter
                     }
                     else
                     {
-                        for (int r = 0; r < visible; r++)
+                        for (int r = 0; r < rowRects.Count; r++)
                         {
                             int idx = scroll + r;
-                            if (idx >= total) break;
-                            float y = listBox.Y + pad + r * rowH;
-                            var rowRect = new System.Drawing.RectangleF(listBox.X + 4f * s, y + 1f,
-                                Math.Max(1f, listBox.Width - 8f * s - scrollW), Math.Max(1f, rowH - 2f));
+                            var rowRect = rowRects[r];
                             float rowRad = 4f * s;
                             bool selected = idx == data.SelectedIndex;
                             if (selected)
@@ -1107,16 +1169,17 @@ internal static class DialogControlPainter
                 if (needScrollbar)
                 {
                     float trackW = 3f * s;
-                    float trackX = listBox.Right - 7f * s;
-                    float trackY = listBox.Y + 8f * s;
-                    float trackH = Math.Max(1f, listBox.Height - 16f * s);
-                    using var tb = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30));
-                    using var thb = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155));
-                    rt.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(trackX, trackY, trackW, trackH), trackW / 2f, trackW / 2f), tb);
-                    float thumbH = Math.Max(20f * s, trackH * visible / total);
+                    var trackRect = new System.Drawing.RectangleF(listBox.Right - 7f * s, listBox.Y + 8f * s,
+                        trackW, Math.Max(1f, listBox.Height - 16f * s));
+                    float thumbH = Math.Max(20f * s, trackRect.Height * visible / total);
                     int maxScroll = Math.Max(1, total - visible);
                     float frac = Math.Clamp(scroll / (float)maxScroll, 0f, 1f);
-                    rt.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(trackX, trackY + (trackH - thumbH) * frac, trackW, thumbH), trackW / 2f, trackW / 2f), thb);
+                    using var tb = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30));
+                    using var thb = rt.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155));
+                    rt.FillRoundedRectangle(new RoundedRectangle(trackRect, trackW / 2f, trackW / 2f), tb);
+                    rt.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(
+                        trackRect.X, trackRect.Y + (trackRect.Height - thumbH) * frac, trackW, thumbH),
+                        trackW / 2f, trackW / 2f), thb);
                 }
                 break;
             }

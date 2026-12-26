@@ -86,10 +86,6 @@ internal sealed class DialogSpec
         };
     }
 
-    /// <summary>取 manifest.showDialogSpec 指向的对话框；未声明返回 null。</summary>
-    public static DialogSpec? DefaultFor(WidgetPackageManifest? m)
-        => string.IsNullOrWhiteSpace(m?.ShowDialogSpec) ? null : FromManifest(m, m.ShowDialogSpec);
-
     /// <summary>
     /// 把全部元素按格层布局换算为物理像素矩形（相对功能区原点，随 scale 缩放）。
     /// 与托盘共用 WidgetGridLayout.ElementPlacement，保证 DPI/度量变化时同一次变换。

@@ -54,5 +54,32 @@
       ]
     }
   ],
-  "showDialogSpec": "settings"
+  "showDialogSpec": "settings",
+  "texts": {
+    "folder.label": "文件夹",
+    "folder.placeholder": "输入文件夹路径",
+    "folder.title.create": "创建托盘",
+    "folder.title.change": "更改路径",
+    "folder.primary.create": "创建托盘",
+    "folder.primary.change": "保存路径",
+    "folder.hint.create": "点击文件夹按钮，在文件管理器中选择要变成托盘的文件夹",
+    "folder.picker.add": "选择要添加为托盘的文件夹",
+    "folder.picker.browse": "选择文件夹",
+    "folder.error.empty": "请输入或选择文件夹路径。",
+    "folder.error.invalidPath": "路径格式不正确，请检查后重试。",
+    "folder.error.notFound": "文件夹不存在，请检查路径。",
+    "folder.error.missing": "该托盘已不存在，可能已被关闭。",
+    "folder.error.saveFailed": "保存失败：{err}",
+    "tray.empty": "此文件夹为空",
+    "settings.title": "{name} · 设置",
+    "settings.defaultStatus": "设置：由插件 schema 声明，宿主统一渲染",
+    "settings.back": "返回",
+    "settings.empty": "此插件无可配置项",
+    "settings.noSchema": "该插件未声明 settings schema",
+    "settings.on": "开",
+    "settings.off": "关",
+    "settings.toggleHint": "点击切换",
+    "settings.unset": "未设置",
+    "settings.folderHint": "选择要显示的文件夹路径"
+  }
 }

@@ -16,6 +16,12 @@ internal enum DisplayEntryKind
     Toggle,
     Button,
     ListRow,
+    /// <summary>托盘内容条目（画布坐标，与 WidgetWindow.HitTestItem 同源）。</summary>
+    TrayItem,
+    /// <summary>托盘右侧滚动条命中带（含横向容差）。</summary>
+    Scrollbar,
+    /// <summary>纯视觉特效条目（格级透镜等），只承载悬浮动画身份，不参与命中。</summary>
+    Overlay,
 }
 
 /// <summary>单帧条目状态（悬停 / 按下 / 可用性），命中与绘制共用同一份。</summary>
@@ -59,20 +65,25 @@ internal static class DisplayIds
     public const int DialogElementBase = 400000;
     /// <summary>媒体源自绘弹窗的基准 Id（+ 行/按钮索引）。</summary>
     public const int MediaSourceBase = 500000;
+    /// <summary>托盘内容条目的基准 Id（+ 条目索引），与 WidgetWindow.HitTestItem 同源。</summary>
+    public const int TrayItemBase = 600000;
+    /// <summary>托盘右侧滚动条命中带 Id（独立于按钮/内容条目段）。</summary>
+    public const int TrayScrollbar = 700000;
     /// <summary>字符串键（跨格透镜等）自动分配的起始 Id。</summary>
     public const int SyntheticBase = 1000000;
 }
 
 /// <summary>
-/// 唯一的内容层帧表：所有窗口每帧把可交互条目登记到这里，命中与悬停一律按 Id 查表，
+/// 唯一的帧表：所有窗口每帧把可交互条目与结构化绘制命令登记到这里，命中与悬停一律按 Id 查表，
 /// 悬浮高光动画状态机（HoverHighlightGroup）也只由本类持有。
-/// 绘制后端（WidgetRenderer / DialogRenderer / 媒体源弹窗）读取同一份条目表后输出画面，
-/// WidgetFrame ABI 与场景数据结构不变；托盘的 lens / 拖拽落点 / 滚动条 / 网格对齐仍在
-/// 条目表之外叠加，不被本类吞并。
+/// 绘制后端由 <see cref="DisplayPainter.DrawFrame"/> 按层执行本表命令，
+/// WidgetFrame ABI 与场景数据结构不变；托盘的 lens / 拖拽落点 / 位图缓存 / 网格对齐仍在
+/// 帧表之外叠加，不被本类吞并。
 /// </summary>
 internal sealed class DisplayList
 {
     private readonly List<DisplayEntry> _entries = new();
+    private readonly List<DisplayPaint> _paints = new();
     private readonly Dictionary<int, int> _byId = new();
     private readonly Dictionary<string, int> _keyToId = new(StringComparer.Ordinal);
     private readonly HoverHighlightGroup _hover = new();
@@ -81,16 +92,23 @@ internal sealed class DisplayList
     /// <summary>本帧条目（按登记顺序，后登记者在上层）。</summary>
     public IReadOnlyList<DisplayEntry> Entries => _entries;
 
+    /// <summary>本帧结构化绘制命令（按层与登记顺序由 DisplayPainter.DrawFrame 执行）。</summary>
+    public IReadOnlyList<DisplayPaint> Paints => _paints;
+
     /// <summary>是否仍有未完成的悬浮聚焦收敛动画。</summary>
     public bool HoverAnimating => _hover.Active;
 
     public void BeginFrame(long? nowTicks = null)
     {
         _hover.BeginFrame(nowTicks);
+        ClearPaints();
         ClearEntries();
     }
 
-    /// <summary>只重建条目表（布局变化时供命中路径调用），不重置悬浮动画状态。</summary>
+    /// <summary>清空本帧绘制命令（仅 BeginFrame / Reset 调用，避免命中层重建条目时误删 chrome 命令）。</summary>
+    public void ClearPaints() => _paints.Clear();
+
+    /// <summary>只重建条目表（布局变化时供命中路径调用），不重置绘制命令与悬浮动画状态。</summary>
     public void ClearEntries()
     {
         _entries.Clear();
@@ -101,8 +119,8 @@ internal sealed class DisplayList
 
     public void Reset()
     {
-        _entries.Clear();
-        _byId.Clear();
+        ClearPaints();
+        ClearEntries();
         _keyToId.Clear();
         _hover.Reset();
         _nextSyntheticId = DisplayIds.SyntheticBase;
@@ -125,6 +143,9 @@ internal sealed class DisplayList
         return entry;
     }
 
+    /// <summary>登记一条结构化绘制命令（与条目表同帧生成，几何同源）。</summary>
+    public void AddPaint(DisplayPaint paint) => _paints.Add(paint);
+
     /// <summary>按 Id 查表（命中结果 → 条目）。</summary>
     public bool TryGet(int id, out DisplayEntry entry)
     {
@@ -135,24 +156,31 @@ internal sealed class DisplayList
 
     public RectangleF RectOf(int id) => TryGet(id, out var e) ? e.Rect : RectangleF.Empty;
 
-    /// <summary>命中：从最上层往下找第一个包含该点且可用的条目，返回其 Id；未命中返回 -1。</summary>
-    public int Hit(float x, float y, DisplayEntryKind? kind = null)
+    /// <summary>
+    /// 命中：从最上层往下找第一个包含该点且可用的条目，返回其 Id；未命中返回 -1。
+    /// 纯视觉特效条目（Overlay）恒不参与命中；可用 Id 区间过滤隔离不同窗口/条目段。
+    /// </summary>
+    public int Hit(float x, float y, DisplayEntryKind? kind = null,
+        int minId = int.MinValue, int maxId = int.MaxValue)
     {
         for (int i = _entries.Count - 1; i >= 0; i--)
         {
             var e = _entries[i];
+            if (e.Kind == DisplayEntryKind.Overlay) continue;
             if (!e.State.Enabled || !e.Contains(x, y)) continue;
             if (kind.HasValue && e.Kind != kind.Value) continue;
+            if (e.Id < minId || e.Id > maxId) continue;
             return e.Id;
         }
         return -1;
     }
 
     /// <summary>命中并返回条目本身（Id 查表一步到位）。</summary>
-    public bool TryHit(float x, float y, out DisplayEntry entry, DisplayEntryKind? kind = null)
+    public bool TryHit(float x, float y, out DisplayEntry entry, DisplayEntryKind? kind = null,
+        int minId = int.MinValue, int maxId = int.MaxValue)
     {
         entry = default;
-        int id = Hit(x, y, kind);
+        int id = Hit(x, y, kind, minId, maxId);
         return id >= 0 && TryGet(id, out entry);
     }
 
@@ -178,7 +206,7 @@ internal sealed class DisplayList
     /// 键 → Id 的映射跨帧稳定，保证动画状态机与条目表身份一致。
     /// </summary>
     public HoverHighlightState HoverState(string key, RectangleF rect, float scale,
-        bool strong = false, bool lens = false, DisplayEntryKind kind = DisplayEntryKind.ListRow)
+        bool strong = false, bool lens = false, DisplayEntryKind kind = DisplayEntryKind.Overlay)
     {
         int id = ResolveId(key);
         if (_byId.TryGetValue(id, out int idx))
@@ -201,7 +229,7 @@ internal sealed class DisplayList
 /// 取代两处各自的 DrawButtonBg / DrawButtonHover 局部函数。
 /// pressedFill=false 时按下态交给 DrawButtonBg 的填充处理（对话框按钮），不在此重复填充。
 /// </summary>
-internal static class DisplayPainter
+internal static partial class DisplayPainter
 {
     public static void DrawButtonFeedback(ID2D1RenderTarget rt, RectangleF rect, float radius,
         in DisplayEntryState state, bool light, byte accentR, byte accentG, byte accentB,

@@ -1,5 +1,6 @@
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
+using DesktopPallet.Host.Interop;
 
 namespace DesktopPallet.Host.Framework;
 
@@ -96,6 +97,7 @@ internal sealed class WidgetRegistry : IDisposable
             }
             if (RejectLintErrors(manifest, name)) return;
 
+            MediaProbe.ApplyManifestAliases(manifest);
             _templates[manifest.Id] = new PackageTemplate { Manifest = manifest };
             var component = DeclarativeWidgetComponent.TryCreate(manifest, _hostContext, _log);
             if (component == null)
@@ -137,6 +139,7 @@ internal sealed class WidgetRegistry : IDisposable
             }
             if (RejectLintErrors(manifest, dirName)) return;
 
+            MediaProbe.ApplyManifestAliases(manifest);
             _templates[manifest.Id] = new PackageTemplate { Manifest = manifest };
             var component = DeclarativeWidgetComponent.TryCreate(manifest, _hostContext, _log);
             if (component != null) RegisterComponent(component, manifestPath);
@@ -192,6 +195,15 @@ internal sealed class WidgetRegistry : IDisposable
     public bool TryGet(string id, out IWidgetComponent component) => _components.TryGetValue(id, out component!);
 
     public bool HasPackage(string id) => _templates.ContainsKey(id);
+
+    /// <summary>按 manifest.kind 查找已登记插件（宿主内置作用域契约，不绑定插件 id）。</summary>
+    public WidgetPackageManifest? FindByKind(string kind)
+    {
+        foreach (var kv in _templates)
+            if (string.Equals(kv.Value.Manifest.Kind, kind, StringComparison.OrdinalIgnoreCase))
+                return kv.Value.Manifest;
+        return null;
+    }
 
     public void Dispose()
     {

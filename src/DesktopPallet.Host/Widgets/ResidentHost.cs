@@ -78,18 +78,18 @@ internal sealed class ResidentHost : IDisposable
     }
 
     /// <summary>
-    /// 旧内置文件夹托盘（kind=folder）一次性自动迁移为 dp.folder-tray 组件实例：
-    /// 仅当组件包已加载且完整授予 File/Shell/FileOps 能力时迁移；包缺失时保持内置实现运行。
+    /// 旧内置文件夹托盘（kind=folder）一次性自动迁移为已声明 folder-tray 作用域的插件实例：
+    /// 仅当该插件已加载且完整授予 File/Shell/FileOps 能力时迁移；包缺失时保持内置实现运行。
     /// </summary>
     private void MigrateFolderTraysToWidget()
     {
         try
         {
-            if (_registry == null || !_registry.HasPackage("dp.folder-tray") || !_registry.TryGet("dp.folder-tray", out var comp))
-                return;
+            if (_registry == null) return;
+            var folderWidget = _registry.FindByKind(WidgetFolderScope.Kind);
+            if (folderWidget == null || !_registry.TryGet(folderWidget.Id, out var comp)) return;
             var caps = comp.Descriptor.Capabilities;
-            var needed = WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps;
-            if ((caps & needed) != needed)
+            if ((caps & WidgetFolderScope.RequiredCapabilities) != WidgetFolderScope.RequiredCapabilities)
             {
                 WriteLog($"migrate-skip: folder-tray caps incomplete ({caps})");
                 return;
@@ -99,14 +99,14 @@ internal sealed class ResidentHost : IDisposable
             foreach (var w in cfg.Widgets)
             {
                 if (!w.IsFolder || string.IsNullOrWhiteSpace(w.FolderPath)) continue;
-                w.Kind = "folder-tray";
-                w.WidgetId = "dp.folder-tray";
+                w.Kind = folderWidget.Kind;
+                w.WidgetId = folderWidget.Id;
                 migrated++;
             }
             if (migrated > 0)
             {
                 _store.Save(cfg);
-                WriteLog($"migrate folder -> dp.folder-tray: {migrated} instance(s)");
+                WriteLog($"migrate folder -> {folderWidget.Id}: {migrated} instance(s)");
             }
         }
         catch (Exception ex)
@@ -187,7 +187,7 @@ internal sealed class ResidentHost : IDisposable
                     ? w.FolderPath
                     : "实例 " + (w.Id.Length > 8 ? w.Id[..8] : w.Id);
                 string resource = running
-                    ? $"内存 {FormatBytes(memBytes)} · {w.Columns}×{w.Rows} · 脚本 runtime"
+                    ? $"内存 {FormatBytes(memBytes)} · {w.Columns}×{w.Rows} · 声明式宿主"
                     : $"{w.Columns}×{w.Rows} · 配置保留（可重新启动）";
                 result.Add(new WidgetManagerInstance
                 {
@@ -212,7 +212,7 @@ internal sealed class ResidentHost : IDisposable
         try
         {
             var cfg = _store.Load();
-            bool needsFolder = string.Equals(item.Kind, "folder-tray", StringComparison.OrdinalIgnoreCase);
+            bool needsFolder = string.Equals(item.Kind, WidgetFolderScope.Kind, StringComparison.OrdinalIgnoreCase);
             if (needsFolder)
             {
                 if (string.IsNullOrWhiteSpace(folderPath) || !Directory.Exists(folderPath))
@@ -402,7 +402,7 @@ internal sealed class ResidentHost : IDisposable
             {
                 foreach (var e in entries) e.Visible = true;
             }
-            else if (string.Equals(item.Kind, "folder-tray", StringComparison.OrdinalIgnoreCase))
+            else if (string.Equals(item.Kind, WidgetFolderScope.Kind, StringComparison.OrdinalIgnoreCase))
             {
                 // 文件夹托盘实例必须绑定文件夹：通过托盘菜单「创建托盘」创建，组件管理器不凭空建空实例
                 WriteLog("widget-enable-skip folder-tray: create via tray menu");

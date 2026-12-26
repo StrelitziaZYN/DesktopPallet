@@ -8,20 +8,21 @@ namespace DesktopPallet.Host.Interop;
 /// 系统性能快照（perfJson）→ 帧条目的唯一转换实现：CPU/内存/GPU/磁盘/网络/音量/电池/运行时间；
 /// 每个条目的 CommandId 为稳定指标 id（cpu/mem/gpu/disk:{mount}/net/volume/battery/uptime），
 /// 供声明式 items.source=perf 的排序（orderField）、显隐（enabledField）与单击查看详情复用。
-/// 以及数值格式化（Fmt / FmtRate / FmtUptime*）与 tooltip 文案。声明式 items.source=perf 与宿主
-/// 其它性能展示路径共用，避免 C# 侧与绘制侧各写一份指标副本。
+/// 全部显示文案来自插件 manifest.texts（perf.*），核心只保留中性英文兜底，不含插件专属中文。
 /// </summary>
 internal static class PerfPresenter
 {
-    public static void BuildItems(List<WidgetFrameItem> items, JsonElement root)
+    public static void BuildItems(List<WidgetFrameItem> items, JsonElement root, WidgetPackageManifest? manifest = null)
     {
         if (root.ValueKind != JsonValueKind.Object) return;
         double cpu = GetNum(root, "cpuPercent", 0);
         double cores = GetNum(root, "logicalCores", 0);
         items.Add(new WidgetFrameItem
         {
-            Text = "CPU", SubText = Fmt(cpu) + "%", Icon = "cpu", Value = Math.Clamp(cpu / 100.0, 0, 1), CommandId = "cpu",
-            Tooltip = $"CPU {Fmt(cpu)}% · {(int)Math.Round(cores)} 逻辑核心",
+            Text = manifest.Text("perf.cpu.label", "CPU"),
+            SubText = Fmt(cpu) + "%", Icon = "cpu", Value = Math.Clamp(cpu / 100.0, 0, 1), CommandId = "cpu",
+            Tooltip = manifest.Text("perf.cpu.tooltip", "CPU {v}% · {cores} logical cores",
+                ("v", Fmt(cpu)), ("cores", ((int)Math.Round(cores)).ToString(CultureInfo.InvariantCulture))),
         });
         if (root.TryGetProperty("memory", out var mem) && mem.ValueKind == JsonValueKind.Object)
         {
@@ -30,8 +31,10 @@ internal static class PerfPresenter
             double total = GetNum(mem, "totalMb", 0);
             items.Add(new WidgetFrameItem
             {
-                Text = "内存", SubText = Fmt(used) + "%", Icon = "mem", Value = Math.Clamp(used / 100.0, 0, 1), CommandId = "mem",
-                Tooltip = $"内存已用 {Fmt(used)}% · 可用 {Fmt(avail)} / {Fmt(total)} MB",
+                Text = manifest.Text("perf.mem.label", "Memory"),
+                SubText = Fmt(used) + "%", Icon = "mem", Value = Math.Clamp(used / 100.0, 0, 1), CommandId = "mem",
+                Tooltip = manifest.Text("perf.mem.tooltip", "Memory used {v}% · available {avail} / {total} MB",
+                    ("v", Fmt(used)), ("avail", Fmt(avail)), ("total", Fmt(total))),
             });
         }
         if (root.TryGetProperty("gpu", out var gpuObj) && gpuObj.ValueKind == JsonValueKind.Object)
@@ -41,8 +44,9 @@ internal static class PerfPresenter
             {
                 items.Add(new WidgetFrameItem
                 {
-                    Text = "GPU", SubText = Fmt(gpu) + "%", Icon = "gpu", Value = Math.Clamp(gpu / 100.0, 0, 1), CommandId = "gpu",
-                    Tooltip = $"GPU 利用率 {Fmt(gpu)}%",
+                    Text = manifest.Text("perf.gpu.label", "GPU"),
+                    SubText = Fmt(gpu) + "%", Icon = "gpu", Value = Math.Clamp(gpu / 100.0, 0, 1), CommandId = "gpu",
+                    Tooltip = manifest.Text("perf.gpu.tooltip", "GPU utilization {v}%", ("v", Fmt(gpu))),
                 });
             }
         }
@@ -58,9 +62,12 @@ internal static class PerfPresenter
                 string label = d.TryGetProperty("label", out var lEl) && lEl.ValueKind == JsonValueKind.String ? lEl.GetString() ?? "" : "";
                 items.Add(new WidgetFrameItem
                 {
-                    Text = "磁盘 " + mount, SubText = Fmt(usedPct) + "%", Icon = "disk", CommandId = "disk:" + mount,
+                    Text = manifest.Text("perf.disk.label", "Disk {mount}", ("mount", mount)),
+                    SubText = Fmt(usedPct) + "%", Icon = "disk", CommandId = "disk:" + mount,
                     Value = Math.Clamp(usedPct / 100.0, 0, 1),
-                    Tooltip = $"{mount} 已用 {Fmt(usedPct)}% · 可用 {Fmt(freeGb)} GB / 共 {Fmt(totalGb)} GB" + (label.Length > 0 ? " · " + label : ""),
+                    Tooltip = manifest.Text("perf.disk.tooltip", "{mount} used {v}% · {free} GB free / {total} GB total",
+                        ("mount", mount), ("v", Fmt(usedPct)), ("free", Fmt(freeGb)), ("total", Fmt(totalGb)))
+                        + (label.Length > 0 ? " · " + label : ""),
                 });
             }
         }
@@ -70,8 +77,11 @@ internal static class PerfPresenter
             double up = GetNum(net, "sentKbPerSec", 0);
             items.Add(new WidgetFrameItem
             {
-                Text = "网络", SubText = "↓" + FmtRate(down) + " ↑" + FmtRate(up), Icon = "net", Value = -1, CommandId = "net",
-                Tooltip = $"下载 {Fmt(down)} KB/s · 上传 {Fmt(up)} KB/s",
+                Text = manifest.Text("perf.net.label", "Network"),
+                SubText = manifest.Text("perf.net.sub", "↓{down} ↑{up}", ("down", FmtRate(down)), ("up", FmtRate(up))),
+                Icon = "net", Value = -1, CommandId = "net",
+                Tooltip = manifest.Text("perf.net.tooltip", "Down {v} KB/s · Up {u} KB/s",
+                    ("v", Fmt(down)), ("u", Fmt(up))),
             });
         }
         if (root.TryGetProperty("volume", out var volObj) && volObj.ValueKind == JsonValueKind.Object)
@@ -81,8 +91,9 @@ internal static class PerfPresenter
             {
                 items.Add(new WidgetFrameItem
                 {
-                    Text = "音量", SubText = Fmt(vol) + "%", Icon = "volume", Value = Math.Clamp(vol / 100.0, 0, 1), CommandId = "volume",
-                    Tooltip = $"系统音量 {Fmt(vol)}%",
+                    Text = manifest.Text("perf.volume.label", "Volume"),
+                    SubText = Fmt(vol) + "%", Icon = "volume", Value = Math.Clamp(vol / 100.0, 0, 1), CommandId = "volume",
+                    Tooltip = manifest.Text("perf.volume.tooltip", "System volume {v}%", ("v", Fmt(vol))),
                 });
             }
         }
@@ -95,16 +106,20 @@ internal static class PerfPresenter
                 bool ac = bat.TryGetProperty("acOnline", out var aEl) && aEl.ValueKind == JsonValueKind.True;
                 items.Add(new WidgetFrameItem
                 {
-                    Text = "电池", SubText = Fmt(pct) + "%", Icon = "battery", Value = Math.Clamp(pct / 100.0, 0, 1), CommandId = "battery",
-                    Tooltip = $"电池 {Fmt(pct)}% · " + (ac ? "已接通电源" : "使用电池"),
+                    Text = manifest.Text("perf.battery.label", "Battery"),
+                    SubText = Fmt(pct) + "%", Icon = "battery", Value = Math.Clamp(pct / 100.0, 0, 1), CommandId = "battery",
+                    Tooltip = manifest.Text("perf.battery.tooltip", "Battery {v}% · {power}",
+                        ("v", Fmt(pct)), ("power", manifest.Text(ac ? "perf.battery.ac" : "perf.battery.dc", ac ? "AC" : "Battery"))),
                 });
             }
         }
         double uptime = GetNum(root, "uptimeSec", 0);
         items.Add(new WidgetFrameItem
         {
-            Text = "运行时间", SubText = FmtUptimeShort(uptime), Icon = "time", Value = -1, CommandId = "uptime",
-            Tooltip = "系统已运行 " + FmtUptime(uptime),
+            Text = manifest.Text("perf.uptime.label", "Uptime"),
+            SubText = FmtUptimeShort(uptime, manifest), Icon = "time", Value = -1, CommandId = "uptime",
+            Tooltip = manifest.Text("perf.uptime.tooltip", "System uptime {time}",
+                ("time", FmtUptime(uptime, manifest))),
         });
     }
 
@@ -117,26 +132,32 @@ internal static class PerfPresenter
         return (Math.Round(kb * 10) / 10.0).ToString("0.#", CultureInfo.InvariantCulture);
     }
 
-    public static string FmtUptime(double sec)
+    public static string FmtUptime(double sec, WidgetPackageManifest? manifest = null)
     {
         sec = Math.Max(0, Math.Floor(sec));
         int d = (int)(sec / 86400);
         int h = (int)((sec % 86400) / 3600);
         int m = (int)((sec % 3600) / 60);
-        if (d > 0) return d + " 天 " + h + " 小时";
-        if (h > 0) return h + " 小时 " + m + " 分";
-        return m + " 分";
+        string day = manifest.Text("perf.uptime.days", " d ");
+        string hour = manifest.Text("perf.uptime.hours", " h ");
+        string minute = manifest.Text("perf.uptime.minutes", " min");
+        if (d > 0) return (d + day + h + hour).TrimEnd();
+        if (h > 0) return (h + hour + m + minute).TrimEnd();
+        return (m + minute).TrimEnd();
     }
 
-    public static string FmtUptimeShort(double sec)
+    public static string FmtUptimeShort(double sec, WidgetPackageManifest? manifest = null)
     {
         sec = Math.Max(0, Math.Floor(sec));
         int d = (int)(sec / 86400);
         int h = (int)((sec % 86400) / 3600);
         int m = (int)((sec % 3600) / 60);
-        if (d > 0) return d + "天" + h + "时";
-        if (h > 0) return h + "时" + m + "分";
-        return m + "分";
+        string day = manifest.Text("perf.uptime.daysShort", "d");
+        string hour = manifest.Text("perf.uptime.hoursShort", "h");
+        string minute = manifest.Text("perf.uptime.minutesShort", "m");
+        if (d > 0) return (d + day + h + hour).TrimEnd();
+        if (h > 0) return (h + hour + m + minute).TrimEnd();
+        return (m + minute).TrimEnd();
     }
 
     private static double GetNum(JsonElement obj, string name, double fallback)

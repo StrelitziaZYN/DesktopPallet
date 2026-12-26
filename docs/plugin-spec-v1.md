@@ -420,3 +420,15 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 ### 12.5 校验与打包
 
 `WidgetSpecLinter.ValidateDialogs` 与 `--lint` / `--pack` 共用同一套规则（§9 第 6 条）；`--pack` 只把合法 `manifest.json` 写入 zip，非法 dialog 明确报错且不落位。
+
+### 12.6 `texts` 声明式文案表（v2.2 增量，只增不改）
+
+插件自有文案（状态词、提示模板、指标名称、应用显示名等）统一由顶层可选 `texts` 对象声明；核心只保留结构化 key 与中性英文兜底，不内嵌插件专属中文。
+
+- **格式**：`"texts": { "<key>": "<text>" }`，值为字符串；支持 `{var}` 占位符，由宿主按 key 语义替换。
+- **读取**：`WidgetPackageManifest.Text(key, fallback[, args])`；缺键或空串回退 `fallback`。未声明 `texts` 的旧 manifest 行为不变（仅回退英文兜底）。
+- **key 分组**：`perf.*`（系统指标，`PerfPresenter`）、`media.*`（媒体状态/降级/应用别名，`DeclarativeWidgetComponent` + `MediaProbe`）、`mediaSource.*`（媒体源弹窗）、`settings.*`（设置页状态词与字段提示）、`folder.*`（文件夹托盘宿主壳对话框的标签/占位/标题/按钮/选文件夹标题/校验错误）、`tray.empty`（内置文件夹兜底空态）。
+- **应用别名**：`media.app.<小写匹配片段>` 由 `WidgetRegistry` 加载 manifest 时注入 `MediaProbe`（最长片段优先）；`media.short.edge` / `media.short.chrome` 覆盖短名；`media.app.unknown` 覆盖未知应用名。
+- **文件夹作用域契约**：manifest 声明 `"kind": "folder-tray"` 且具备 `File | Shell | FileOps` 能力位即接管文件夹托盘；核心不绑定具体插件 id。创建托盘实例的默认列/行数也取自该 manifest。
+- **自声明字形**：`icon` 字段除规范别名外，支持 `"glyph:E8B7"`（4–6 位十六进制 Segoe MDL2 码点），插件无需扩充核心别名表。
+- 三个官方插件已在 `publish/widget-v3/*/manifest.json` 中声明各自 `texts`，实现「插件文案归插件、核心零插件文案」。

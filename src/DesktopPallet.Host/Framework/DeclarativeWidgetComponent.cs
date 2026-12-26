@@ -420,7 +420,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     private void AppendPerfItems(List<WidgetFrameItem> output, WidgetPrimitiveDef p, JsonElement perfRoot)
     {
         var raw = new List<WidgetFrameItem>();
-        PerfPresenter.BuildItems(raw, perfRoot);
+        PerfPresenter.BuildItems(raw, perfRoot, _manifest);
         foreach (var it in raw)
         {
             if (!string.IsNullOrEmpty(it.CommandId)) _perfTooltips[it.CommandId] = it.Tooltip;
@@ -508,7 +508,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         var raw = new List<WidgetFrameItem>();
         if ((_descriptor.Capabilities & WidgetCapability.Performance) == 0) return raw;
         using var perfDoc = JsonDocument.Parse(SystemPerformanceProbe.Shared.TryGetSnapshot(500));
-        PerfPresenter.BuildItems(raw, perfDoc.RootElement);
+        PerfPresenter.BuildItems(raw, perfDoc.RootElement, _manifest);
         return raw;
     }
 
@@ -533,20 +533,22 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             if (!string.IsNullOrWhiteSpace(s.Title))
                 sub = string.IsNullOrWhiteSpace(s.Artist) ? s.Title : s.Title + " · " + s.Artist;
             else
-                sub = s.Playing ? "正在播放" : "已暂停";
-            string state = s.Playing ? "正在播放" : "已暂停";
+                sub = _manifest.Text(s.Playing ? "media.playing" : "media.paused", s.Playing ? "Playing" : "Paused");
+            string state = _manifest.Text(s.Playing ? "media.playing" : "media.paused", s.Playing ? "Playing" : "Paused");
             var tipSb = new StringBuilder();
             tipSb.Append(s.AppName);
             if (!string.IsNullOrWhiteSpace(s.Title)) tipSb.Append(" · ").Append(s.Title);
             if (!string.IsNullOrWhiteSpace(s.Artist)) tipSb.Append(" · ").Append(s.Artist);
-            tipSb.Append("（").Append(state).Append("）· 单击播放 / 暂停");
+            tipSb.Append(_manifest.Text("media.item.suffix", "（{state}）· {hint}",
+                ("state", state), ("hint", _manifest.Text("media.toggle.hint", "Click to play / pause"))));
+            string tooltip = tipSb.ToString();
             items.Add(new WidgetFrameItem
             {
                 Text = MediaProbe.ShortAppName(s.AppId),
                 SubText = sub,
                 Icon = s.Playing ? "pause" : "play",
                 CommandId = "media.toggle:" + s.AppId,
-                Tooltip = tipSb.ToString(),
+                Tooltip = tooltip,
             });
         }
     }
@@ -569,12 +571,18 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             bool timeout = err.Contains("timeout", StringComparison.OrdinalIgnoreCase)
                 || err.Contains("超时", StringComparison.OrdinalIgnoreCase);
             string selected = _store.GetString("selectedApp");
-            string reason = timeout ? "系统媒体服务无响应"
-                : (selected.Length > 0 ? "已选媒体源未运行" : "未检测到正在播放的媒体");
-            string sub = selected.Length > 0 ? MediaProbe.FriendlyAppName(selected) + " · 点击重新检测" : "点击重新检测";
+            string reason = timeout
+                ? _manifest.Text("media.noService", "Media service unavailable")
+                : (selected.Length > 0
+                    ? _manifest.Text("media.selectedNotRunning", "Selected source not running")
+                    : _manifest.Text("media.noSession", "No playing media detected"));
+            string retry = _manifest.Text("media.retry", "Click to retry");
+            string sub = selected.Length > 0 ? MediaProbe.FriendlyAppName(selected) + " · " + retry : retry;
             string reasonTip = selected.Length > 0
-                ? "已选定媒体源：" + MediaProbe.FriendlyAppName(selected) + "（当前没有活动媒体会话）。请启动该应用播放媒体，或点击左下角设置重新选择媒体源。"
-                : reason + "。请确认音乐软件或浏览器正在播放媒体后点击重试。";
+                ? _manifest.Text("media.reasonTip.selected", "Selected source: {app} (no active session). Start playback or reselect in settings.",
+                    ("app", MediaProbe.FriendlyAppName(selected)))
+                : _manifest.Text("media.reasonTip.default", "{reason}. Start playback in a music app or browser, then retry.",
+                    ("reason", reason));
             items.Add(new WidgetFrameItem
             {
                 Text = reason,
@@ -593,10 +601,13 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         int cols = Math.Max(1, _liveCols > 0 ? _liveCols : (_instance?.Columns ?? _descriptor.Columns));
         int rows = Math.Max(1, _liveRows > 0 ? _liveRows : (_instance?.Rows ?? _descriptor.Rows));
         double progress = s.DurationSec > 0 ? Math.Clamp(s.PositionSec / s.DurationSec, 0, 1) : -1;
-        string title = string.IsNullOrWhiteSpace(s.Title) ? "未知曲目" : s.Title;
-        string artist = string.IsNullOrWhiteSpace(s.Artist) ? "未知作者" : s.Artist;
-        string state = s.Playing ? "正在播放" : "已暂停";
-        string tip = title + "\n" + artist + " · " + s.AppName + "（" + state + "）";
+        string title = string.IsNullOrWhiteSpace(s.Title)
+            ? _manifest.Text("media.unknownTitle", "Unknown title") : s.Title;
+        string artist = string.IsNullOrWhiteSpace(s.Artist)
+            ? _manifest.Text("media.unknownArtist", "Unknown artist") : s.Artist;
+        string state = _manifest.Text(s.Playing ? "media.playing" : "media.paused", s.Playing ? "Playing" : "Paused");
+        string tip = _manifest.Text("media.tip", "{title}\n{artist} · {app}（{state}）",
+            ("title", title), ("artist", artist), ("app", s.AppName), ("state", state));
 
         // 媒体控制布局矩阵（已确认，按「行数 × 列数」决定，只有三种形态）：
         //   形态 A 仅封面           ：封面占满 N×N（N = 行数）；多余列留白，不再拉宽封面。
@@ -784,19 +795,24 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         var dlg = DialogSpec.FromManifest(_manifest, "settings");
         var frame = new WidgetFrame
         {
-            Title = InstanceTitle + " · 设置",
+            Title = _manifest.Text("settings.title", "{name} · Settings", ("name", InstanceTitle)),
             Icon = "settings",
             Status = dlg?.Status is { Length: > 0 } dialogStatus
                 ? dialogStatus
                 : (schema?.Status is { Length: > 0 } customStatus
                     ? customStatus
-                    : "设置：由插件 schema 声明，宿主统一渲染"),
+                    : _manifest.Text("settings.defaultStatus", "Settings declared by plugin schema")),
             Sequence = ++_sequence,
         };
-        frame.Slots.Add(new WidgetFrameSlot { Slot = "topLeft", Icon = "back", CommandId = "back", Tooltip = "返回" });
+        frame.Slots.Add(new WidgetFrameSlot { Slot = "topLeft", Icon = "back", CommandId = "back",
+            Tooltip = _manifest.Text("settings.back", "Back") });
         if (schema?.Fields == null || schema.Fields.Count == 0)
         {
-            frame.Items.Add(new WidgetFrameItem { Text = "此插件无可配置项", Tooltip = "该插件未声明 settings schema" });
+            frame.Items.Add(new WidgetFrameItem
+            {
+                Text = _manifest.Text("settings.empty", "No configurable items"),
+                Tooltip = _manifest.Text("settings.noSchema", "No settings schema declared"),
+            });
             return frame;
         }
 
@@ -814,10 +830,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                     frame.Items.Add(new WidgetFrameItem
                     {
                         Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
-                        SubText = on ? "开" : "关",
+                        SubText = _manifest.Text(on ? "settings.on" : "settings.off", on ? "On" : "Off"),
                         Icon = "settings",
                         CommandId = "setting:toggle:" + f.Key,
-                        Tooltip = string.IsNullOrWhiteSpace(f.Help) ? "点击切换" : f.Help,
+                        Tooltip = string.IsNullOrWhiteSpace(f.Help)
+                            ? _manifest.Text("settings.toggleHint", "Click to toggle") : f.Help,
                     });
                     break;
                 }
@@ -828,10 +845,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                     frame.Items.Add(new WidgetFrameItem
                     {
                         Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
-                        SubText = current.Length > 0 ? current : "未选择",
+                        SubText = current.Length > 0 ? current : _manifest.Text("settings.unselected", "Not selected"),
                         Icon = "settings",
                         CommandId = "setting:cycle:" + f.Key,
-                        Tooltip = string.IsNullOrWhiteSpace(f.Help) ? "点击切换选项" : f.Help,
+                        Tooltip = string.IsNullOrWhiteSpace(f.Help)
+                            ? _manifest.Text("settings.selectHint", "Click to cycle options") : f.Help,
                     });
                     break;
                 }
@@ -839,13 +857,15 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 case "multiselect":
                 {
                     bool all = IsAllApps(f);
+                    string allLabel = _manifest.Text("settings.all", "Show all");
                     frame.Items.Add(new WidgetFrameItem
                     {
-                        Text = string.IsNullOrWhiteSpace(f.Label) ? "全部显示" : f.Label,
-                        SubText = all ? "全部显示" : "仅所选",
+                        Text = string.IsNullOrWhiteSpace(f.Label) ? allLabel : f.Label,
+                        SubText = all ? allLabel : _manifest.Text("settings.onlySelected", "Selected only"),
                         Icon = "settings",
                         CommandId = "setting:multi-all:" + f.Key,
-                        Tooltip = string.IsNullOrWhiteSpace(f.Help) ? "点击在全部显示 / 仅所选之间切换" : f.Help,
+                        Tooltip = string.IsNullOrWhiteSpace(f.Help)
+                            ? _manifest.Text("settings.multiHint", "Click to toggle show all / selected only") : f.Help,
                     });
                     if (string.Equals(f.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase))
                     {
@@ -854,9 +874,9 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                         {
                             frame.Items.Add(new WidgetFrameItem
                             {
-                                Text = "当前无媒体应用",
-                                SubText = "启动音乐软件或浏览器播放媒体后出现",
-                                Tooltip = "系统媒体会话为空",
+                                Text = _manifest.Text("settings.noApps", "No media apps"),
+                                SubText = _manifest.Text("settings.noAppsSub", "Start music app or browser playback"),
+                                Tooltip = _manifest.Text("settings.noAppsTip", "No active media sessions"),
                             });
                         }
                         else
@@ -867,10 +887,10 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                                 frame.Items.Add(new WidgetFrameItem
                                 {
                                     Text = appName,
-                                    SubText = on ? "显示" : "隐藏",
+                                    SubText = _manifest.Text(on ? "settings.show" : "settings.hide", on ? "Show" : "Hide"),
                                     Icon = on ? "media" : "pause",
                                     CommandId = "setting:multi:" + f.Key + ":" + appId,
-                                    Tooltip = appId + " · 单击切换显示 / 隐藏",
+                                    Tooltip = appId + " · " + _manifest.Text("settings.itemHint", "Click to toggle show / hide"),
                                 });
                             }
                         }
@@ -883,10 +903,10 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                             frame.Items.Add(new WidgetFrameItem
                             {
                                 Text = option,
-                                SubText = on ? "显示" : "隐藏",
+                                SubText = _manifest.Text(on ? "settings.show" : "settings.hide", on ? "Show" : "Hide"),
                                 Icon = on ? "media" : "pause",
                                 CommandId = "setting:multi:" + f.Key + ":" + option,
-                                Tooltip = "单击切换",
+                                Tooltip = _manifest.Text("settings.clickToggle", "Click to toggle"),
                             });
                         }
                     }
@@ -908,10 +928,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                         frame.Items.Add(new WidgetFrameItem
                         {
                             Text = it.Text,
-                            SubText = on ? "已显示" : "已隐藏",
+                            SubText = _manifest.Text(on ? "settings.shown" : "settings.hidden", on ? "Shown" : "Hidden"),
                             Icon = it.Icon,
                             CommandId = "setting:perf-toggle:" + id,
-                            Tooltip = (on ? "单击隐藏" : "单击显示") + " · 拖动排序",
+                            Tooltip = _manifest.Text(on ? "settings.clickHide" : "settings.clickShow",
+                                on ? "Click to hide" : "Click to show") + " · " + _manifest.Text("settings.dragSort", "Drag to sort"),
                         });
                     }
                     break;
@@ -922,14 +943,16 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                     string folder = _instance?.FolderPath ?? "";
                     string sub = folder.Length > 0
                         ? folder
-                        : (!string.IsNullOrWhiteSpace(_instance?.DisplayName) ? _instance!.DisplayName : "未设置");
+                        : (!string.IsNullOrWhiteSpace(_instance?.DisplayName) ? _instance!.DisplayName
+                            : _manifest.Text("settings.unset", "Not set"));
                     frame.Items.Add(new WidgetFrameItem
                     {
                         Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
                         SubText = sub,
                         Icon = "folder",
                         CommandId = "setting:pick:" + f.Key,
-                        Tooltip = string.IsNullOrWhiteSpace(f.Help) ? "选择要显示的文件夹路径" : f.Help,
+                        Tooltip = string.IsNullOrWhiteSpace(f.Help)
+                            ? _manifest.Text("settings.folderHint", "Choose folder path to display") : f.Help,
                     });
                     break;
                 }
@@ -941,7 +964,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                         Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
                         SubText = value,
                         Icon = "settings",
-                        Tooltip = string.IsNullOrWhiteSpace(f.Help) ? "该类型 v1 仅展示" : f.Help,
+                        Tooltip = string.IsNullOrWhiteSpace(f.Help)
+                            ? _manifest.Text("settings.unsupported", "Display only in v1") : f.Help,
                     });
                     break;
                 }
@@ -1206,8 +1230,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         Log($"media-command: {action} app={appId} actual={actualAppId} ok={ok}" + (error.Length > 0 ? " err=" + error : ""));
         if (!ok || !string.Equals(appId, actualAppId, StringComparison.OrdinalIgnoreCase))
         {
-            _statusOverride = ok ? "媒体控制已作用于 " + MediaProbe.FriendlyAppName(actualAppId)
-                : "媒体控制失败：" + (error.Length > 0 ? error : "未知原因");
+            _statusOverride = ok
+                ? _manifest.Text("media.status.applied", "Media control applied to {app}",
+                    ("app", MediaProbe.FriendlyAppName(actualAppId)))
+                : _manifest.Text("media.status.failed", "Media control failed: {err}",
+                    ("err", error.Length > 0 ? error : _manifest.Text("media.status.unknown", "Unknown reason")));
             _statusOverrideAt = Environment.TickCount64;
         }
     }

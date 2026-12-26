@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using DesktopPallet.Core;
+using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
 
 namespace DesktopPallet.Host.Interop;
@@ -306,7 +307,7 @@ internal static class MediaProbe
             {
                 if (Environment.TickCount64 - _inflightStartedTick < 10000)
                 {
-                    _lastError = "timeout: 系统媒体服务(GSMTC) 未响应，保留上次快照";
+                    _lastError = "timeout: GSMTC service did not respond; keeping last snapshot";
                     return;
                 }
                 // 兜底：后台任务异常挂起超过 10s 时丢弃引用，允许重新发起读取
@@ -331,7 +332,7 @@ internal static class MediaProbe
             lock (Gate)
             {
                 if (ReferenceEquals(_inflight, task))
-                    _lastError = $"timeout: 系统媒体服务(GSMTC) 无响应（>{waitMs}ms），保留上次快照";
+                    _lastError = $"timeout: GSMTC service did not respond (>{waitMs}ms); keeping last snapshot";
             }
         }
     }
@@ -413,7 +414,7 @@ internal static class MediaProbe
     {
         var result = new List<Session>();
         var mgr = Complete(Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync(), 1500);
-        if (mgr == null) throw new TimeoutException("系统媒体服务(GSMTC) 请求超时（RemoteAsync 未完成）");
+        if (mgr == null) throw new TimeoutException("GSMTC request timed out (RemoteAsync did not complete)");
         foreach (var s in mgr.GetSessions())
         {
             try
@@ -515,7 +516,7 @@ internal static class MediaProbe
             int wait = Math.Clamp(timeoutMs, 300, 3000);
             if (!task.Wait(wait))
             {
-                lock (Gate) { _lastError = "control-timeout: 系统媒体服务(GSMTC) 未响应"; }
+                lock (Gate) { _lastError = "control-timeout: GSMTC service did not respond"; }
                 error = "control-timeout";
                 return false;
             }
@@ -620,25 +621,42 @@ internal static class MediaProbe
         return "";
     }
 
+    /// <summary>插件 manifest.texts["media.app.*"] 注入的应用显示名片段映射（小写片段 → 显示名）。</summary>
+    private static Dictionary<string, string>? _aliasMap;
+    private static string _unknownApp = "Unknown app";
+    private static string _shortEdge = "Edge";
+    private static string _shortChrome = "Chrome";
+
+    /// <summary>由插件注册表在加载 manifest 时注入应用别名与短名，核心不内嵌插件显示名。</summary>
+    internal static void ApplyManifestAliases(WidgetPackageManifest? manifest)
+    {
+        var texts = manifest?.Texts;
+        if (texts == null || texts.Count == 0) return;
+        _shortEdge = manifest.Text("media.short.edge", "Edge");
+        _shortChrome = manifest.Text("media.short.chrome", "Chrome");
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        const string prefix = "media.app.";
+        foreach (var kv in texts)
+        {
+            if (kv.Key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && kv.Key.Length > prefix.Length)
+                map[kv.Key[prefix.Length..].ToLowerInvariant()] = kv.Value;
+        }
+        if (map.Count > 0) _aliasMap = map;
+        _unknownApp = manifest.Text("media.app.unknown", "Unknown app");
+    }
+
     internal static string FriendlyAppName(string appId)
     {
-        if (string.IsNullOrWhiteSpace(appId)) return "未知应用";
+        if (string.IsNullOrWhiteSpace(appId)) return _unknownApp;
         string k = appId.ToLowerInvariant();
-        if (k.Contains("spotify")) return "Spotify";
-        if (k.Contains("msedge")) return "Microsoft Edge";
-        if (k.Contains("chrome")) return "Google Chrome";
-        if (k.Contains("firefox")) return "Firefox";
-        if (k.Contains("opera")) return "Opera";
-        if (k.Contains("brave")) return "Brave";
-        if (k.Contains("qqmusic")) return "QQ音乐";
-        if (k.Contains("cloudmusic") || k.Contains("netease")) return "网易云音乐";
-        if (k.Contains("kugou")) return "酷狗音乐";
-        if (k.Contains("kuwo")) return "酷我音乐";
-        if (k.Contains("zunemusic") || k.Contains("music.ui")) return "媒体播放器";
-        if (k.Contains("foobar")) return "foobar2000";
-        if (k.Contains("vlc")) return "VLC";
-        if (k.Contains("potplayer") || k.Contains("potplayermini")) return "PotPlayer";
-        if (k.Contains("applemusic")) return "Apple Music";
+        var aliases = _aliasMap;
+        if (aliases != null)
+        {
+            string? bestKey = null;
+            foreach (var key in aliases.Keys)
+                if (k.Contains(key) && (bestKey == null || key.Length > bestKey.Length)) bestKey = key;
+            if (bestKey != null) return aliases[bestKey];
+        }
         // 取最后一段并去掉 .exe
         string name = appId;
         int slash = Math.Max(name.LastIndexOf('\\'), name.LastIndexOf('/'));
@@ -660,9 +678,8 @@ internal static class MediaProbe
         string full = FriendlyAppName(appId);
         return full switch
         {
-            "Microsoft Edge" => "Edge",
-            "Google Chrome" => "Chrome",
-            "媒体播放器" => "媒体播放器",
+            "Microsoft Edge" => _shortEdge,
+            "Google Chrome" => _shortChrome,
             _ => full,
         };
     }

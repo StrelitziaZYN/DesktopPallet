@@ -256,7 +256,27 @@ public static class WidgetLayoutSpec
         if (string.IsNullOrWhiteSpace(icon)) return false;
         for (int i = 0; i < AllowedIcons.Length; i++)
             if (string.Equals(AllowedIcons[i], icon, StringComparison.OrdinalIgnoreCase)) return true;
-        return false;
+        return TryResolveGlyph(icon, out _);
+    }
+
+    /// <summary>
+    /// 插件自声明 Segoe MDL2 字形："glyph:E8B7"（4–6 位十六进制码点）。
+    /// 插件无需改动核心图标别名表即可使用任意系统字形。
+    /// </summary>
+    public static bool TryResolveGlyph(string? icon, out string glyph)
+    {
+        glyph = "";
+        if (string.IsNullOrWhiteSpace(icon)) return false;
+        string s = icon.Trim();
+        if (!s.StartsWith("glyph:", StringComparison.OrdinalIgnoreCase)) return false;
+        string hex = s[6..];
+        if (hex.Length is < 4 or > 6) return false;
+        for (int i = 0; i < hex.Length; i++)
+            if (!Uri.IsHexDigit(hex[i])) return false;
+        int cp = Convert.ToInt32(hex, 16);
+        if (cp <= 0 || cp > 0xFFFF) return false;
+        glyph = ((char)cp).ToString();
+        return true;
     }
 }
 

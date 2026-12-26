@@ -563,12 +563,14 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         }
 
         _scene.Scale = (float)scale;
+        _scene.IsExternal = _external != null;
         if (_external != null)
         {
             string frameTitle = _externalFrame?.Title ?? "";
             _scene.Title = string.IsNullOrWhiteSpace(frameTitle) ? _external.Descriptor.DisplayName : frameTitle;
             _scene.Status = _externalFrame?.Status ?? "";
             _scene.TitleIcon = _externalFrame?.Icon ?? "";
+            _scene.TitleCommandId = _externalFrame?.TitleCommandId ?? "";
             // 槽位（8 区模型）：1 左上返回 topLeft 由宿主固定绘制区承载；2 上边 top / 5 右下 bottomRight / 8 左边 left
             // 为插件开放区，由 widget 在 frame.Slots 中声明图标别名与命令后宿主绘制并回传命令
             string slotIcon = "", slotCmd = "", slotTooltip = "";
@@ -627,6 +629,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             _scene.Title = string.IsNullOrWhiteSpace(_args.Title) ? Path.GetFileName(_folderPath) : _args.Title;
             _scene.Status = "";
             _scene.TitleIcon = "";
+            _scene.TitleCommandId = "";
             _scene.TopLeftIcon = "";
             _scene.TopLeftCmd = "";
             _scene.TopLeftTooltip = "";
@@ -727,7 +730,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             }
             _scene.IsEmpty = items.Count == 0;
             string empty = _externalFrame?.EmptyText ?? "";
-            _scene.EmptyText = string.IsNullOrWhiteSpace(empty) ? "组件暂无内容" : empty;
+            _scene.EmptyText = string.IsNullOrWhiteSpace(empty) ? "No items" : empty;
         }
         else
         {
@@ -737,7 +740,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 items.Add(new WidgetSceneItem { Name = e.Name, Path = e.FullPath, IsDirectory = e.IsDirectory, Entry = e });
             }
             _scene.IsEmpty = _entries.Count == 0;
-            _scene.EmptyText = "此文件夹为空";
+            _scene.EmptyText = WidgetFolderScope.Manifest.Text("tray.empty",
+                WidgetFolderScope.Manifest?.Ui?.EmptyText ?? "");
         }
         _scene.Items = items;
         // 功能区标准单元格网格：按每个元素声明的 spanCols/spanRows 行优先落位；1×1 时与旧铺格逐项一致
@@ -1057,9 +1061,10 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
           .Append('|').Append(Math.Round(_scene.ScrollOffset)).Append('|').Append(_scene.MaxScroll > 0.5f ? _scene.MaxScroll.ToString("0") : "0")
           .Append('|').Append(_scene.IsEmpty ? 1 : 0).Append('|').Append(_scene.EmptyText)
           .Append('|').Append(_scene.Title).Append('|').Append(_scene.Status).Append('|').Append(_scene.TitleIcon)
-          .Append('|').Append(_scene.TopLeftVisible ? 1 : 0).Append('|').Append(_scene.TopLeftIcon)
+          .Append('|').Append(_scene.TitleCommandId)
+          .Append('|').Append(_scene.TopLeftVisible ? 1 : 0).Append('|').Append(_scene.TopLeftIcon).Append('|').Append(_scene.TopLeftCmd)
           .Append('|').Append(_scene.Items.Count);
-        foreach (var kv in _scene.PluginSlots) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Icon);
+        foreach (var kv in _scene.PluginSlots) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Icon).Append(':').Append(kv.Value.CommandId);
         for (int t = 0; t < _scene.TopButtons.Count; t++) sb.Append('|').Append(_scene.TopButtons[t].Icon).Append(':').Append(_scene.TopButtons[t].CommandId);
         for (int i = 0; i < _scene.Items.Count && i < f.Items.Count; i++)
         {
@@ -1830,34 +1835,18 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private (int x, int y) ElemToCanvas(int x, int y) => (x + (int)Math.Round(_scene.ElementLeft), y + (int)Math.Round(_scene.ElementTop));
 
     /// <summary>
-    /// 条目命中：入参必须是「画布坐标」（与渲染同源：显示区 DisplayLeft/Top、铺格原点 GridPackLeft/Top
-    /// 都是画布坐标）。元素内坐标的调用方须先经 ElemToCanvas 换算。
+    /// 条目命中：入参必须是「画布坐标」（与渲染登记同源）。元素内坐标的调用方须先经 ElemToCanvas 换算。
+    /// 统一按 DisplayList 的 TrayItem 条目查表；矩形、铺格原点与外部组件纯展示过滤均由 WidgetRenderer.Draw 登记时同源处理。
     /// </summary>
     private int HitTestItem(int x, int y)
     {
+        if (_renderer == null) return -1;
         if (x < _scene.DisplayLeft || y < _scene.DisplayTop
             || x >= _scene.DisplayRight || y >= _scene.DisplayBottom) return -1;
-        float cellW = _metrics.CellWidth;
-        float cellH = _metrics.CellHeight;
-        var grid = _scene.EnsureGrid();
-        var placements = grid.Placements;
-        for (int i = 0; i < placements.Count; i++)
-        {
-            var p = placements[i];
-            if (p.Index < 0 || p.Index >= _scene.Items.Count) continue;
-            // 与渲染同源：铺格原点取帧基准的 GridPackLeft/Top，命中与画面逐像素一致。
-            var (rx, ry, rw, rh) = WidgetGridLayout.RectOf(p, cellW, cellH,
-                _scene.GridPackLeft, _scene.GridPackTop, _scene.ScrollOffset);
-            if (x < rx || x >= rx + rw || y < ry || y >= ry + rh) continue;
-            // Core 交互规则：外部组件中没有任何点击/拖动效果（无 target 且无命令）的纯展示项不做交互
-            if (_external != null)
-            {
-                var it = _scene.Items[p.Index];
-                if (!it.HasTarget && string.IsNullOrWhiteSpace(it.CommandId)) return -1;
-            }
-            return p.Index;
-        }
-        return -1;
+        int id = _renderer.Display.Hit(x, y, DisplayEntryKind.TrayItem);
+        if (id < DisplayIds.TrayItemBase) return -1;
+        int index = id - DisplayIds.TrayItemBase;
+        return index >= 0 && index < _scene.Items.Count ? index : -1;
     }
 
     private int HitResizeEdges(int x, int y)
@@ -1905,14 +1894,17 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     protected override ChromeLayout CurrentChrome => _chrome;
 
     /// <summary>
-    /// 元素化：chrome 命中用元素内坐标（x/y 相对元素原点），而 _chrome 由渲染器输出为画布坐标。
-    /// 覆盖基类的 HitChromeButton（基类方法非虚，这里 new 隐藏，内部只调 TrayChrome.HitButton + 过滤）。
+    /// 元素化：chrome 命中用元素内坐标（x/y 相对元素原点），而 DisplayList 条目为画布坐标。
+    /// 覆盖基类外壳命中，统一按 DisplayList 的 Button 条目查表（交互过滤已在 WidgetRenderer.Draw 登记时同源完成）。
     /// </summary>
     protected override int HitChromeButton(int x, int y)
     {
-        int hit = TrayChrome.HitButton(CurrentChrome, (int)Math.Round(_scene.ElementLeft) + x,
-            (int)Math.Round(_scene.ElementTop) + y);
-        return FilterChromeButton(hit);
+        if (_renderer == null) return TrayButton.None;
+        var (cx, cy) = ElemToCanvas(x, y);
+        int id = _renderer.Display.Hit(cx, cy, DisplayEntryKind.Button,
+            DisplayIds.ButtonBase, DisplayIds.ManagerComponentBase - 1);
+        if (id < DisplayIds.ButtonBase) return TrayButton.None;
+        return FilterChromeButton(id - DisplayIds.ButtonBase);
     }
 
     /// <summary>
@@ -1951,13 +1943,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
     private bool HitScrollbar(int x, int y)
     {
-        if (_scene.MaxScroll <= 0.5f) return false;
-        var r = _chrome.ScrollTrack;
-        float pad = 5f * (_scene.Scale > 0 ? _scene.Scale : 1f);
-        // 元素内坐标 → 画布坐标（_chrome 为画布坐标）
-        int cx = (int)Math.Round(_scene.ElementLeft) + x;
-        int cy = (int)Math.Round(_scene.ElementTop) + y;
-        return cx >= r.X - pad && cx <= r.Right + pad && cy >= r.Y && cy <= r.Bottom;
+        if (_renderer == null || _scene.MaxScroll <= 0.5f) return false;
+        var (cx, cy) = ElemToCanvas(x, y);
+        return _renderer.Display.Hit(cx, cy, DisplayEntryKind.Scrollbar) == DisplayIds.TrayScrollbar;
     }
 
     /// <summary>
