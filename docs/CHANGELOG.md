@@ -1,0 +1,75 @@
+# 版本命名规则与更新日志
+
+## 版本命名规则
+
+版本号采用 `V x.y.z`（SemVer 三段，与 git tag 一致）：
+
+| 位 | 含义 | 触发场景 |
+| -- | ---- | -------- |
+| `x` | 大版本号 | 产品逻辑变动 |
+| `y` | 小版本号 | 架构更新、接口和能力更新 |
+| `z` | patch | UI 小改动、修复问题 |
+
+- 提交标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
+- 当前 main 为 `V0.3.4`；由 `V0.3.3` 递增 z（DisplayList 全量接管绘制与命中、对话框标题修复、插件文案与图标自声明）。
+
+## 更新日志
+
+### V0.3.4（2026-12-26）
+
+- **修复对话框标题不显示**：`DialogRenderer.BuildExtChrome` 生成标题绘制命令时漏传 `Text: s.Title`，导致创建/更改路径、组件管理、媒体源选择三类对话框标题缺失；已补回，标题恢复。
+- **DisplayList 全量接管绘制与命中**：新增帧命令表（`DisplayPaint` / `DisplayLayer` / `DisplayPainter.DrawFrame`），四类窗口（托盘、组件管理、更改路径、媒体源）的可交互条目与外延按钮、滚动条命中统一由 `DisplayList` 登记与命中；拆分 `ClearEntries()` 与 `ClearPaints()`，避免重建命中表误清绘制命令（修复媒体源设置对话框图标丢失）。
+- **插件文案自声明**：manifest 新增 `texts` 表与 `{var}` 占位替换，系统资源指标、媒体状态/别名/降级、媒体源弹窗、设置页状态词及文件夹托盘壳（标题、主按钮、提示、标签、占位、错误与空态）全部由插件声明，核心仅保留中性英文兜底；核心非注释中文仅余宿主自身菜单、组件管理与开发诊断。
+- **插件身份与图标去核心硬编码**：新增 `WidgetFolderScope` 契约（manifest 声明 `kind: "folder-tray"` 且具 `File|Shell|FileOps` 能力即接管文件夹托盘），核心不再绑定 `dp.folder-tray` 插件 ID；支持 `iconAlias: "glyph:XXXX"` 自声明 Segoe MDL2 码点，无需扩充核心图标别名表；清理 `WidgetJson.cs` 等死代码。规范 §12.6 与 JSON Schema 同步。
+
+### V0.3.3（2026-12-25）
+
+- **修复多托盘缩放时的虚假占位/拖不动**：几何互斥（`GetOtherTargetRects`）改为读各托盘当前实际几何，不再读缩放吸附路径不更新的旧动画目标（过期占位挡路，导致拖动被驳回、像假死）；同时在启动整格吸附时同步动画目标，避免两套目标不一致。新建托盘落位与拖动移动的避让一并受益。
+- **修复托盘拖动移动不跟手**：元素化后拖动移动（`PressMode.MoveTray`）只改 `_curX/_curY` 却未重绘（原 `SetWindowGeometry` 已改为空实现），画面停在原处；改为每次移动后 `ApplyAnimatedGeometry()` + `RenderNow("move-drag")`，与缩放/动画路径一致，托盘与鼠标同步跟手。
+- **调慢媒体控制跑马灯**：相位步进 1/120 → 1/240（约 4 秒一圈 → 约 8 秒一圈）。
+- **修复条目命中坐标错位（托盘点不动）**：`HitTestItem` 入参是元素内坐标、却与画布坐标（`DisplayLeft/Top`、`GridPackLeft/Top`）比较，元素不在画布原点时命中恒失败；统一为画布坐标语义（新增 `ElemToCanvas` 换算），并修正 `WM_SETCURSOR` 光标的坐标换算。
+- **修复鼠标捕获泄漏导致的“拖动/改大小无响应”**：左键异步判定松开时走 `FinalizePress(skipReleaseCapture: true)` 未释放捕获，且下一次 `WM_LBUTTONUP` 因 `_pressMode == None` 提前返回也不释放 → 捕获残留、`SetCapture` 重复触发 `WM_CAPTURECHANGED(lParam=自己)` → 有效按压被误判取消；改为放开时释放捕获、`FinalizePress` 兜底释放、`WM_CAPTURECHANGED` 仅在 `lParam != _hwnd`（真被抢走）时取消按压。
+
+### V0.3.2（2026-12-25）
+
+- **托盘元素化重构（根治拖左/上边缘跳变）**：托盘窗口改为「固定全屏透明画布」，托盘矩形退化为画布内元素属性；拖动/移动/吸附只改元素几何并重绘同一张画布，`SetWindowPos` 与画布内容不再分属两条 DWM 通道，批次错位物理消除。拖动期格数固定、标准格尺寸恒定，消除跨格阶跃与元素重排；`FrameLeft/Top` 成为渲染/命中/chrome 统一坐标基准。
+- **窗口区域虚拟化**：用 `SetWindowRgn` 把全屏画布的可见/命中区域限定为托盘元素矩形，避免遮挡桌面图标与桌面右键菜单；显示 DPI/分辨率变化时自动重同步画布矩形。
+- **死代码清理**：移除已失效的 `DwmFlush` 限频、`EnsureCanvasFor` 空链路、画布档位容量、测试开关与只写字段。
+
+### V0.3.1（2026-12-24）
+
+- **官方插件规范 v2.1（只增不改）**：单元格 / 元素双层模型与 `dialogs[]` 声明式对话框（text / list / button / input / toggle / progress / image），`showDialogSpec` 与 `dialogs[]` 接入；`--lint` 与 JSON Schema 同步。
+- **声明式对话框统一渲染**：`DialogWindow` 由 `DialogSpec` 驱动，媒体源选择改用声明式 `MediaSourcePicker`，删除旧 `MediaSourceDialog`；对话框与托盘复用同一 D2D / DComp 渲染路径。
+- **托盘缩放重写**：单边整格吸附、其余三边严格固定；吸附动画只让被拖边单调逼近整格目标（无过冲 / 无橡皮筋），按 VSync 原子提交（`Present(1)` → `SetWindowPos(SWP_NOCOPYBITS)` → `DwmFlush`），消除慢拖与快拖时的边缘 / 关闭按钮错位闪烁；清理 `TrayLayoutGuard.ResolveResize` 死代码与调试期诊断日志。
+- **条目渲染增强**：跑马灯长文本循环滚动、黑胶封面纯封面居中、无图标元素布局与位图就绪签名。
+
+### V0.3.0（2026-12-22）
+
+- **声明式 UI 引擎**：`WidgetUiSpec` / `WidgetPrimitiveDef`（items·media·button·value·progress·text）/ `WidgetSettingsSchema`（toggle·select·multiSelect·number·text，`optionsSource: media.apps`）/ `WidgetZoneSpec` + `DeclarativeWidgetComponent`（无脚本、宿主统一渲染与设置表单）。
+- **官方插件规范 v1**：`WidgetSpecLinter` 加载期与 `--lint` 共用；`--pack` 读源目录清单并先 lint；JSON Schema 与规范文档（`docs/plugin-spec-v1.md`、`docs/schema/widget-manifest.schema.json`）；第一方示例 `publish/widget-v3/media-control`。
+- **媒体 / 第三方控制（ABI v4，`Media = 1<<13`）**：Windows GSMTC 枚举所有媒体会话（第三方音乐软件、浏览器网页媒体等）；`dp.media-control` 插件：条目（应用短名 + 标题）、上边播放/暂停（按播放态切换图标）、右下下一首、左边上一首；设置多选要显示的应用。
+- **8 区插件开放区**：2 上边（`top`）、5 右下（`bottomRight`）、8 左边（`left`）声明式槽位；`ChromeLayout.RectForZone`；按钮盒 `32×ChromeScale`、内边距 4；外墙外延 2/5 格。
+- **“新建托盘”完整流程**：`NewTrayDialog` 三步向导（选插件 → 目录/配置 → 建议落位），`SuggestFreeSlots` 按桌面网格选空位，写入 config 并热重载。
+- **材质改为自绘 Liquid Glass**：取消 Mica/Acrylic 接入；`LiquidGlass.DrawPanel` 多层 Direct2D 自绘；`Fluent2` 令牌（颜色/圆角/字阶/动效，Segoe UI Variable / Segoe Fluent Icons 优先）。
+- **Win+D 常驻**：托盘窗口先嵌入桌面层（Progman/WorkerW）再绑定渲染器；桌面图标网格实时度量（`IFolderView2`）优先、SPI/注册表回退；`--probe-grid` 输出尺寸匹配与网格对齐核查。
+- 核查：面板显示区 `cols×CellWidth × rows×CellHeight` 与桌面网格一致，外框吸附在网格整格上；DPI 144 下（实测 2×2 / 3×2 / 3×4 / 4×4 `sizeMatch=True`、`onGrid=True`）。
+
+### V0.2.1（2026-12-22）
+
+- 移除外延区背景透明度滑杆：`BackgroundOpacity` 配置字段、`WidgetLimits` 透明度常量、滑杆命中/绘制/提交与气泡 UI 全部删除；底板改为固定 alpha。
+- 外延工具区改用 8 区模型：宿主占 1 返回 / 3 关闭 / 4 滚动条 / 6 标题 / 7 设置，2 / 5 / 8 开放给插件；原透明度位置（区 5）不再绘制标准控件。
+- tooltip 取消「光标正上方 10×缩放」自定规则，改为遵循系统 UI 规范的右下锚定与边界夹取。
+- 仓库清理：删除 v2 AppContainer 沙箱 6 个文件、C ABI 示例项目 `DesktopPallet.Widget.Sample` 及相应文档段落。
+- 版本命名规则改为 `V x.y.z`（x 产品 / y 架构接口 / z UI 修复）。
+
+### V0.2（2026-12-20）
+
+- 三层组件架构（Core / Host / Widget）落地：QuickJS-ng 脚本组件、`.zip` 组件包、能力位逐项门控、`dp.store` 每实例持久化；「系统资源」组件 V1.3；新增 `dp.folder-tray` 组件，旧文件夹托盘自动迁移。
+- 配置统一至程序目录 `config\`，自动迁移旧布局；`host.log` 留在根层。
+- 组件管理升级：组件开关、「增加托盘」、实例管理区（状态 / 内存 / 快速关闭与启动）；通知区托盘菜单将「创建托盘」与「组件管理」合并。
+- Core 图形规则：滚动整格 + 180 ms 缓动动画；无效果位置不做交互；去除条目选中框；返回/关闭与底部按钮对齐。
+- 修复双击 / 右键菜单无法打开 exe、xlsx 等文件（ShellExecute / 菜单命令 owner 由托盘窗口改为空）。
+
+### V0.1
+
+- 首个公开版本。
