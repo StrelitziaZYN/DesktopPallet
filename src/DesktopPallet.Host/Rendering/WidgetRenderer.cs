@@ -162,6 +162,17 @@ internal sealed class WidgetRenderer : IDisposable
     /// <summary>是否已有该路径的图标/封面位图（外部帧签名用：位图就绪会改变画面）。</summary>
     public bool HasBitmap(string path) => !string.IsNullOrEmpty(path) && _bitmaps.ContainsKey(path);
 
+    /// <summary>按内容键释放单个图标/封面位图（媒体切换时释放旧封面）。</summary>
+    public void RemoveIcon(string path)
+    {
+        if (string.IsNullOrEmpty(path)) return;
+        if (_bitmaps.TryGetValue(path, out var bmp))
+        {
+            try { bmp.Dispose(); } catch { }
+            _bitmaps.Remove(path);
+        }
+    }
+
     private void EnsureTextFormats(float scale, float iconSizePx)
     {
         if (Math.Abs(_formatScale - scale) < 0.001f

@@ -164,6 +164,12 @@ internal sealed class WidgetRegistry : IDisposable
             Rows = cfg.Rows,
         };
         var cmp = DeclarativeWidgetComponent.TryCreateInstance(tpl.Manifest, _hostContext, instance, log);
+        if (cmp != null && (tpl.Manifest.Capabilities & WidgetCapability.Media) != 0)
+        {
+            // 使用媒体能力的插件（media-control）在托盘实例初始化时清理一次旧封面缓存；
+            // 进程级守卫保证仅本次进程首次初始化时执行，运行期间不再清理。
+            MediaProbe.CleanupCoverCacheOnce();
+        }
         if (cmp != null && onEffect != null) cmp.EffectRequested += onEffect;
         return cmp;
     }

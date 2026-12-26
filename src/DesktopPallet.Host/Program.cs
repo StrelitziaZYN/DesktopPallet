@@ -386,15 +386,6 @@ internal static class Program
         using var registry = CreateRegistry();
         registry.DiscoverAndLoad();
 
-        // 启动时清理媒体封面缓存：删除未被当前会话引用的历史封面（换歌/换应用留下的旧文件）。
-        // 先让媒体探针启动并刷新一次，避免把刚缓存的封面误删；清理失败不影响启动。
-        try
-        {
-            MediaProbe.EnsureStarted();
-            MediaProbe.CleanupCoverCache();
-        }
-        catch { }
-
         var host = new ResidentHost(ProcessWatch, registry);
         while (Win32.GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
         {

@@ -21,7 +21,7 @@
 - **元素级交互与元素占位**：`WidgetFrameElement` 新增 `col/row/spanCols/spanRows`（单元格占位）与 `commandId`（交互声明）；`DrawElement` 按元素自身内容绘制（封面与信息条互不继承），内容框按声明的 `cellAnchor` 锚点落位（默认 `topCenter`：图标贴顶固定对齐、文字从其下方自动换行，不溢出单元格）；悬停高光按「指针所在的可交互元素矩形」计算，跨格条目只描那一个元素，纯展示元素不画高光。
 - **修复托盘条目图标与文字错位**：`DrawElement` 曾把九宫格锚点一律折成水平居中的 `centerLeft/center/centerRight` 做垂直居中，导致同一行内文本行数不同的条目（1 行 / 2 行）图标顶相差约 12px（文本越多整体越上移）。恢复 `cellAnchor` 的九宫格语义（`topCenter` 贴顶），同一行图标顶固定对齐、文字自图标下方固定起点起排并自动换行。
 - **媒体控制功能区改为纯展示**：封面与信息条不声明 `commandId`，功能区不响应点击与悬停高光；播放控制只通过顶部 `zones.top.buttons`（上一首 / 播放暂停 / 下一首）。
-- **封面渲染与缓存**：黑胶封面改为等比填充（cover）居中裁剪，不再被拉伸失真；启动时清理 `config/media-covers` 中未被当前会话引用的历史封面（`MediaProbe.CleanupCoverCache`，会话就绪后补做一次）。
+- **封面渲染与缓存**：黑胶封面改为等比填充（cover）居中裁剪，不再被拉伸失真；封面改为纯内存缓存（`MediaProbe.MemoryCovers` 驻留原始图片字节，`IconLoader` 用 WIC 从内存解码，不再写 `config/media-covers` 磁盘文件），切歌/换应用后旧封面立即释放；`config/media-covers` 中的历史旧文件仅在托盘启动时一次性清空（`MediaProbe.CleanupCoverCacheOnce`，进程级守卫）。
 - **运行日志默认关闭**：发布版不再产生 `host.log`（仅设 `DESKTOPPALLET_LOG=1` 时写入），部署目录清理了残留日志。
 - **窗口区域圆角与自检**：`SyncWindowRegion` 改为圆角区域（与面板同半径）并每 500ms 轻量自检，区域被系统重置时自动重建。
 - **插件包重新打包**：三个官方插件 zip 与 manifest 同步重出；规范 §4.3、§12.6 与 JSON Schema 更新（元素占位、元素交互、anim）。

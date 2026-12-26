@@ -328,4 +328,8 @@ internal sealed class IconBitmap
 
         return new IconBitmap { Width = w, Height = h, Pixels = pixels, RawAlphaWasStraight = straight };
     }
+
+    /// <summary>从内存解码出的 BGRA 预乘像素构建位图（封面内存路径用）。</summary>
+    public static IconBitmap FromBgra(int width, int height, byte[] pixels) =>
+        new() { Width = width, Height = height, Pixels = pixels, RawAlphaWasStraight = false };
 }

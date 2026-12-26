@@ -30,7 +30,7 @@ internal static class MediaProbe
         public double PositionSec { get; init; }
         /// <summary>总时长（秒，GSMTC TimelineProperties.EndTime）；未知为 0。</summary>
         public double DurationSec { get; init; }
-        /// <summary>音视频封面缓存文件路径（无封面为空串）。</summary>
+        /// <summary>音视频封面内存内容键（无封面为空串；不落盘，字节由 <see cref="MediaProbe.GetCoverBytes"/> 提供）。</summary>
         public string CoverPath { get; set; } = "";
 
         /// <summary>
@@ -42,8 +42,10 @@ internal static class MediaProbe
 
     private static readonly object Gate = new();
     private static readonly List<Session> Cache = new();
-    /// <summary>启动阶段的封面清理：首次会话刷新完成后再执行一次（启动瞬间会话快照可能为空）。</summary>
-    private static int _coverCleanupPending;
+    /// <summary>封面只驻留内存（不解码、不落盘）：内容键（SHA-256 前 8 字节十六进制 + 扩展名）→ 原始图片字节。</summary>
+    private static readonly Dictionary<string, byte[]> MemoryCovers = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>进程级一次性守卫：仅本次进程首次初始化托盘时清理历史封面缓存，运行期不再清理。</summary>
+    private static int _startupCleanupDone;
     private static System.Threading.Timer? _timer;
     private static int _started;
     private static string _lastError = "";
@@ -58,42 +60,29 @@ internal static class MediaProbe
     /// <summary>会话集合内容变化（新增/移除/切歌/播放状态变化）时在后台线程触发；订阅方自行切回 UI 线程。</summary>
     public static event Action? SnapshotChanged;
 
+    /// <summary>封面只驻留内存：返回内容键对应的原始图片字节；不存在/已释放返回 null。</summary>
+    public static byte[]? GetCoverBytes(string key)
+    {
+        if (string.IsNullOrEmpty(key)) return null;
+        lock (Gate) return MemoryCovers.TryGetValue(key, out var bytes) ? bytes : null;
+    }
+
     /// <summary>
-    /// 启动时清理封面缓存目录：删除没有被「当前会话」引用的旧封面文件。
-    /// 封面文件名是内容哈希，换歌/换应用后会留下大量历史文件；启动时清一次，只保留本次
-    /// 仍被会话引用的封面。返回删除的文件数。
+    /// 一次性清理历史封面缓存目录（启动时旧版本落盘的 config/media-covers）：
+    /// 无条件删除目录下全部封面文件，不读取会话快照、不设置待办标记。仅在进程首次初始化托盘时执行一次，
+    /// 运行期间不再清理。返回删除的文件数。
     /// </summary>
-    public static int CleanupCoverCache()
+    public static int CleanupCoverCacheNow()
     {
         int removed = 0;
         try
         {
             string dir = Path.Combine(ConfigPaths.ConfigDirectory, "media-covers");
             if (!Directory.Exists(dir)) return 0;
-            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            int sessionCount = 0;
-            lock (Gate)
-            {
-                sessionCount = Cache.Count;
-                foreach (var s in Cache)
-                {
-                    if (string.IsNullOrEmpty(s.CoverPath)) continue;
-                    string n;
-                    try { n = Path.GetFileName(s.CoverPath); } catch { n = ""; }
-                    if (!string.IsNullOrEmpty(n)) keep.Add(n);
-                }
-            }
-            // 会话快照还没就绪（首次刷新异步）时不清理：否则会误删刚缓存的封面；
-            // 标记待办，等首次刷新完成（ApplyCompleted）后再清理一次。
-            if (sessionCount == 0)
-            {
-                Interlocked.Exchange(ref _coverCleanupPending, 1);
-                return 0;
-            }
             foreach (var file in Directory.EnumerateFiles(dir))
             {
-                string name = Path.GetFileName(file);
-                if (keep.Contains(name)) continue;
+                // 跳过占位文件（以 . 开头），其余一律删除
+                if (Path.GetFileName(file).StartsWith(".", StringComparison.Ordinal)) continue;
                 try
                 {
                     File.Delete(file);
@@ -110,6 +99,25 @@ internal static class MediaProbe
             // 清理失败不影响启动
         }
         return removed;
+    }
+
+    /// <summary>托盘初始化时调用的一次性封面清理入口（进程级守卫，仅执行一次）。</summary>
+    public static void CleanupCoverCacheOnce()
+    {
+        if (Interlocked.Exchange(ref _startupCleanupDone, 1) != 0) return;
+        try { CleanupCoverCacheNow(); }
+        catch { }
+    }
+
+    /// <summary>释放不在当前封面键集合中的内存封面字节（切歌/换应用后旧封面立即退出内存）。</summary>
+    private static void ReleaseCoversExcept(HashSet<string> keep)
+    {
+        lock (Gate)
+        {
+            if (MemoryCovers.Count == 0) return;
+            foreach (var key in MemoryCovers.Keys.ToArray())
+                if (!keep.Contains(key)) MemoryCovers.Remove(key);
+        }
     }
 
     /// <summary>启动后台刷新计时器（幂等）。</summary>
@@ -417,11 +425,14 @@ internal static class MediaProbe
                 try { SnapshotChanged?.Invoke(); }
                 catch (Exception ex) { Log?.Invoke("[media] snapshot-handler-fail: " + ex.Message); }
             }
-            // 启动阶段的封面清理：首次成功刷新后执行一次（清理未被会话引用的历史封面）。
-            if (Interlocked.Exchange(ref _coverCleanupPending, 0) == 1)
+            // 会话内容切换（切歌/换应用/播放态变化）：只保留当前快照引用的内存封面字节，其余立即释放。
+            // 放在快照更新之后独立判断（含首次快照与空快照），避免上一首封面失去引用后仍驻留内存。
+            if (changed || list.Count == 0)
             {
-                try { CleanupCoverCache(); }
-                catch { }
+                var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var s in list)
+                    if (!string.IsNullOrEmpty(s.CoverPath)) keep.Add(s.CoverPath);
+                ReleaseCoversExcept(keep);
             }
         }
         catch (Exception ex)
@@ -644,8 +655,8 @@ internal static class MediaProbe
     private const long MaxCoverBytes = 2 * 1024 * 1024;
 
     /// <summary>
-    /// 把 GSMTC 缩略图流落盘为封面缓存文件（按内容 hash 去重），返回可交给统一图标管线加载的路径。
-    /// 只在后台刷新任务中调用，失败返回空串。
+    /// 读取 GSMTC 缩略图流并把原始图片字节驻留内存（不落盘），返回内容键（哈希 + 扩展名），
+    /// 供统一图标管线按内容键从内存解码。只在后台刷新任务中调用，失败返回空串。
     /// </summary>
     private static string TryCacheCover(string appId, Windows.Storage.Streams.IRandomAccessStreamReference thumb)
     {
@@ -664,15 +675,12 @@ internal static class MediaProbe
             : type.Contains("webp") ? ".webp"
             : type.Contains("bmp") ? ".bmp"
             : ".png";
-        string name = Convert.ToHexString(SHA256.HashData(bytes), 0, 8).ToLowerInvariant() + ext;
-        string dir = Path.Combine(ConfigPaths.ConfigDirectory, "media-covers");
-        Directory.CreateDirectory(dir);
-        string path = Path.Combine(dir, name);
-        if (!File.Exists(path)) File.WriteAllBytes(path, bytes);
-        return path;
+        string key = "mem:" + Convert.ToHexString(SHA256.HashData(bytes), 0, 8).ToLowerInvariant() + ext;
+        lock (Gate) MemoryCovers[key] = bytes;
+        return key;
     }
 
-    /// <summary>当前会话中按 appId 查封面缓存路径；无会话/无封面返回空串。</summary>
+    /// <summary>当前会话中按 appId 查封面内存内容键；无会话/无封面返回空串。</summary>
     public static string CoverPathFor(string appId)
     {
         lock (Gate)

@@ -10,7 +10,7 @@
   host.log                                 （仅排查时）运行与审计日志
   config\
     config.json                            托盘实例、几何、主题、开机启动
-    media-covers\                          媒体封面缓存（启动时清理未被引用的旧文件）
+    media-covers\                          历史媒体封面缓存（新版封面只驻留内存不落盘；开机托盘启动时一次性清空旧文件）
     widgets\<widgetId>\<instanceId>.json   组件实例私有存储（dp.store）
   widgets\
     *.zip                                  组件包（仅 manifest.json）

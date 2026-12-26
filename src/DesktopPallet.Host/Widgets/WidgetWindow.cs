@@ -112,6 +112,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private readonly HashSet<string> _failed = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>封面已请求的位图边长（按单元格尺寸变化重新以更大尺寸加载）。</summary>
     private readonly Dictionary<string, int> _coverSizes = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>本窗口已解码过的内存封面内容键（文件缩略图与内存封面共用位图表，释放时按此区分）。</summary>
+    private readonly HashSet<string> _coverKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _folderPath;
     private readonly IWidgetComponent? _external;
     private WidgetFrame? _externalFrame;
@@ -1242,6 +1244,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _requested.Clear();
         _failed.Clear();
         _coverSizes.Clear();
+        _coverKeys.Clear();
         _renderer?.ClearIcons();
         if (_selectedPath.Length > 0 && !_entries.Exists(e => string.Equals(e.FullPath, _selectedPath, StringComparison.OrdinalIgnoreCase)))
         {
@@ -1274,6 +1277,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             _diag.Errors.Add("widget-frame: " + ex.Message);
         }
         UpdateLayout();
+        // 封面键已更新：释放不再被当前帧引用的内存封面字节与位图（切歌/换应用后旧封面退出）
+        ReleaseStaleCovers();
         RequestVisibleIcons();
         // 注意：这里不置 _renderDirty —— 每 tick 都强制重绘会抵消空闲降载；
         // 帧内容变化会体现在 BuildExternalSignature（标题/进度/封面等），由 RenderNow 自动判定是否需要重绘。
@@ -1366,16 +1371,43 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         }
     }
 
-    /// <summary>音视频封面：复用 Shell 缩略图管线，按缓存文件路径加载位图（内容 hash 去重）。
+    /// <summary>音视频封面：key 为内存封面内容键（"mem:…"）或历史文件路径。
+    /// 内存封面直接由字节解码（不落盘）；无内存字节时退回 Shell 缩略图管线（兼容无封面缓存写入的插件）。
     /// size 由所占单元格矩形推导；格变大时以更大尺寸重新加载，保证放大后的封面清晰。</summary>
-    private void RequestCoverIcon(string path, int size)
+    private void RequestCoverIcon(string key, int size)
     {
-        if (_failed.Contains(path)) return;
-        if (_coverSizes.TryGetValue(path, out int loaded) && loaded >= size) return;
-        _coverSizes[path] = size;
-        _requested.Remove(path);
+        if (_failed.Contains(key)) return;
+        if (_coverSizes.TryGetValue(key, out int loaded) && loaded >= size) return;
+        _coverSizes[key] = size;
+        _requested.Remove(key);
         _diag.IconsRequested++;
-        _iconLoader.Enqueue(path, Math.Max(1, size), ShellImageKind.ThumbnailOnly, false, OnIconLoaded);
+        byte[]? coverBytes = key.StartsWith("mem:", StringComparison.OrdinalIgnoreCase)
+            ? MediaProbe.GetCoverBytes(key) : null;
+        if (coverBytes != null)
+        {
+            _coverKeys.Add(key);
+            _iconLoader.EnqueueMemoryCover(key, Math.Max(1, size), coverBytes, OnIconLoaded);
+            return;
+        }
+        _iconLoader.Enqueue(key, Math.Max(1, size), ShellImageKind.ThumbnailOnly, false, OnIconLoaded);
+    }
+
+    /// <summary>释放不再被当前帧引用的封面内存字节与位图（切换媒体/封面变化时调用，只清理封面，不动文件夹图标）。</summary>
+    private void ReleaseStaleCovers()
+    {
+        var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in _scene.Items)
+            if (item.CoverPath.Length > 0) live.Add(item.CoverPath);
+        if (_coverKeys.Count == 0) return;
+        foreach (var key in _coverKeys.ToArray())
+        {
+            if (live.Contains(key)) continue;
+            _coverKeys.Remove(key);
+            _coverSizes.Remove(key);
+            _failed.Remove(key);
+            _requested.Remove(key);
+            _renderer?.RemoveIcon(key);
+        }
     }
 
     private void RequestIcon(FolderEntry entry)
@@ -1412,6 +1444,13 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             }
             else if (update.Kind == ShellImageKind.ThumbnailOnly)
             {
+                if (update.Path.StartsWith("mem:", StringComparison.OrdinalIgnoreCase)
+                    || _coverKeys.Contains(update.Path))
+                {
+                    // 内存封面字节解码失败：不再重试，也不回退 Shell（避免把内容键当文件路径查询）
+                    _failed.Add(update.Path);
+                    continue;
+                }
                 var entry = _entries.Find(e => string.Equals(e.FullPath, update.Path, StringComparison.OrdinalIgnoreCase));
                 if (entry == null)
                 {
