@@ -96,6 +96,30 @@ public sealed class WidgetPrimitiveDef
     public string CellAnchor { get; set; } = WidgetLayoutSpec.DefaultCellAnchor;
     /// <summary>原语产出的全部条目统一声明的动画（v2.3，可选）；如 rotate/marquee/pulse。</summary>
     public WidgetAnimSpec? Anim { get; set; }
+    /// <summary>
+    /// 原语浮层元素（v2.5，可选）：叠加在原语产出条目之上的通用交互/展示元素，
+    /// 以相对合并矩形的分数坐标定位；宿主只做通用落位与命令回传，不识别插件语义。
+    /// </summary>
+    public List<WidgetPrimitiveOverlay>? Overlay { get; set; }
+}
+
+/// <summary>原语浮层元素声明（相对条目合并矩形的通用元素）。</summary>
+public sealed class WidgetPrimitiveOverlay
+{
+    /// <summary>图标别名（规范别名或 glyph:XXXX）。</summary>
+    public string Icon { get; set; } = "";
+    /// <summary>可选文本（非空时随图标一起显示）。</summary>
+    public string Text { get; set; } = "";
+    /// <summary>点击回传的命令 id；非空表示该浮层元素可交互。</summary>
+    public string CommandId { get; set; } = "";
+    /// <summary>元素内容在自身矩形内的九宫格锚点（默认 center）。</summary>
+    public string CellAnchor { get; set; } = "center";
+    /// <summary>坐标单位：cell（相对合并矩形分数 0..1）或 px（逻辑像素）。默认 cell。</summary>
+    public string Units { get; set; } = "cell";
+    public float X { get; set; }
+    public float Y { get; set; }
+    public float W { get; set; }
+    public float H { get; set; }
 }
 
 /// <summary>原语级动画声明：宿主只按 type 套用通用变换，不识别插件语义。</summary>
@@ -297,6 +321,7 @@ public static class WidgetSpecLinter
         if (!string.IsNullOrWhiteSpace(ui.TitleCommand)
             && Array.IndexOf(TitleCommands, ui.TitleCommand.Trim()) < 0)
             errors.Add($"ui.titleCommand: 未知标题命令 '{ui.TitleCommand}'（允许：{string.Join("/", TitleCommands)}）");
+        ValidateCommandId("ui.titleCommand", ui.TitleCommand, errors);
         if (ui.Primitives == null || ui.Primitives.Count == 0)
         {
             errors.Add("ui.primitives: 至少声明一个内容原语");
@@ -315,13 +340,33 @@ public static class WidgetSpecLinter
             }
             if (!string.IsNullOrWhiteSpace(p.Icon) && !WidgetLayoutSpec.IsAllowedIcon(p.Icon))
                 errors.Add($"{at}.icon: 未知图标别名 '{p.Icon}'");
+            ValidateCommandId($"{at}.command", p.Command, errors);
             ValidateLayout(at, p.SpanCols, p.SpanRows, p.CellAnchor, errors);
+            if (p.Overlay != null)
+            {
+                for (int k = 0; k < p.Overlay.Count; k++)
+                {
+                    var o = p.Overlay[k];
+                    string oat = $"{at}.overlay[{k}]";
+                    if (o == null) { errors.Add($"{oat}: 不能为空"); continue; }
+                    if (!string.IsNullOrWhiteSpace(o.Icon) && !WidgetLayoutSpec.IsAllowedIcon(o.Icon))
+                        errors.Add($"{oat}.icon: 未知图标别名 '{o.Icon}'");
+                    if (!string.IsNullOrWhiteSpace(o.CellAnchor)
+                        && !WidgetLayoutSpec.IsAllowedCellAnchor(o.CellAnchor))
+                        errors.Add($"{oat}.cellAnchor: 未知锚点 '{o.CellAnchor}'");
+                    string units = (o.Units ?? "").Trim().ToLowerInvariant();
+                    if (units.Length > 0 && units != "cell" && units != "px")
+                        errors.Add($"{oat}.units: 仅支持 cell / px");
+                    ValidateCommandId($"{oat}.commandId", o.CommandId, errors);
+                }
+            }
             if (p.Items != null)
             {
                 for (int j = 0; j < p.Items.Count; j++)
                 {
                     var it = p.Items[j];
                     if (it == null) continue;
+                    ValidateCommandId($"{at}.items[{j}].commandId", it.CommandId, errors);
                     ValidateLayout($"{at}.items[{j}]", it.SpanCols, it.SpanRows, it.CellAnchor, errors);
                 }
             }
@@ -536,6 +581,7 @@ public static class WidgetSpecLinter
                         errors.Add($"{bat}.icon: 未知图标别名 '{b.Icon}'");
                     if (string.IsNullOrWhiteSpace(b.CommandId))
                         errors.Add($"{bat}.commandId: 必填");
+                    else ValidateCommandId($"{bat}.commandId", b.CommandId, errors);
                 }
                 continue;
             }
@@ -543,7 +589,36 @@ public static class WidgetSpecLinter
                 errors.Add($"zones.{key}.icon: 未知图标别名 '{z.Icon}'");
             if (string.IsNullOrWhiteSpace(z.CommandId))
                 errors.Add($"zones.{key}.commandId: 必填");
+            else ValidateCommandId($"zones.{key}.commandId", z.CommandId, errors);
         }
+    }
+
+    /// <summary>
+    /// 命令命名空间的形式校验（零门控）：只校验舞台级通用动作 shell.open: 的 target 形式，
+    /// 不做能力位检查；其余命令留给宿主/插件 provider 在运行时按契约处理。
+    /// </summary>
+    public const string ShellOpenPrefix = "shell.open:";
+
+    public static bool IsAllowedShellOpenTarget(string? target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return false;
+        string t = target.Trim();
+        if (t.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("http://", StringComparison.OrdinalIgnoreCase)) return true;
+        if (t.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)) return true;
+        if (t.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
+            || t.StartsWith("explorer.exe ", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static void ValidateCommandId(string at, string? command, List<string> errors)
+    {
+        if (string.IsNullOrWhiteSpace(command)) return;
+        string cmd = command.Trim();
+        if (!cmd.StartsWith(ShellOpenPrefix, StringComparison.OrdinalIgnoreCase)) return;
+        string target = cmd.Substring(ShellOpenPrefix.Length).Trim();
+        if (!IsAllowedShellOpenTarget(target))
+            errors.Add($"{at}: shell.open: 目标形式不合法 '{target}'（允许 https?://、ms-settings:、explorer.exe）");
     }
 
     /// <summary>从路径（manifest.json / 插件目录 / .zip 包）加载并校验，返回错误列表。</summary>

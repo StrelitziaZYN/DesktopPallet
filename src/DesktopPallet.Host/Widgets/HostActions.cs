@@ -6,8 +6,8 @@ using DesktopPallet.Host.Native;
 namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
-/// 宿主动作唯一门面：CLI / 托盘 / 组件管理 / 媒体源 / 导入器共用同一组操作。
-/// 组件管理所需的 8 个操作、对话框保存后的重载、声明式效果（pickFolder / selectMediaSource）、
+/// 宿主动作唯一门面：CLI / 托盘 / 组件管理 / 导入器共用同一组操作。
+/// 组件管理所需的 8 个操作、对话框保存后的重载、声明式效果（pickFolder / shell.open）、
 /// 以及 CLI 的组件诊断列表都只在这里实现一次；<see cref="WidgetManagerContext"/> 是其视图。
 /// 本门面不持有 UI 状态，只把注册表、配置与日志能力通过委托注入，避免窗口与数据层互相直读。
 /// </summary>
@@ -26,12 +26,6 @@ internal sealed class HostActions
     // ---- 宿主级动作 ----
     public Action<string> Log { get; init; } = _ => { };
     public Action Reload { get; init; } = () => { };
-    /// <summary>媒体源弹窗选中后写回实例私有存储并重载托盘。</summary>
-    public Action<string, string> ApplyMediaSource { get; init; } = (_, _) => { };
-    /// <summary>媒体源重新检测（弹窗「确定」在无媒体源时的入口）。</summary>
-    public Action MediaKick { get; init; } = () => { };
-    /// <summary>规范 v2.1：按 id 取已加载插件声明的对话框（无声明返回 null，弹窗回退内置文案）。</summary>
-    public Func<string, DialogSpec?> DialogSpecFor { get; init; } = _ => null;
 
     /// <summary>组件管理上下文只是本门面的一个视图，不再单独定义操作实现。</summary>
     public WidgetManagerContext AsManagerView() => new()
@@ -76,7 +70,7 @@ internal sealed class HostActions
         }
     }
 
-    /// <summary>声明式组件排队的宿主动作统一入口（pickFolder / selectMediaSource）。</summary>
+    /// <summary>声明式组件排队的宿主动作统一入口（pickFolder / shell.open）。</summary>
     public void DispatchEffect(WidgetEffect effect)
     {
         if (string.Equals(effect.Type, "pickFolder", StringComparison.OrdinalIgnoreCase))
@@ -85,69 +79,22 @@ internal sealed class HostActions
                 string.IsNullOrEmpty(effect.InstanceId) ? null : effect.InstanceId);
             return;
         }
-        if (string.Equals(effect.Type, "selectMediaSource", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(effect.Type, "shell.open", StringComparison.OrdinalIgnoreCase))
         {
-            OpenMediaSource(effect.InstanceId ?? "", effect.Ref ?? "", DialogSpecFor("mediaSource"));
+            string target = effect.Ref ?? "";
+            if (WidgetSpecLinter.IsAllowedShellOpenTarget(target))
+            {
+                try
+                {
+                    Win32.ShellExecuteW(IntPtr.Zero, "open", target.Trim(), null, null, Win32.SW_SHOWNORMAL);
+                    Log($"shell-open: {effect.InstanceId} -> {target.Trim()}");
+                }
+                catch (Exception ex) { Log("shell-open-fail: " + ex.Message); }
+            }
+            else Log($"shell-open-rejected: {target}");
             return;
         }
         Log($"widget-effect-unhandled: {effect.Type}");
-    }
-
-    /// <summary>
-    /// 列出当前媒体会话作为可选媒体源，选中后由 ApplyMediaSource 落盘。
-    /// 统一声明式对话框管线：界面来自插件 manifest 的 dialogs["mediaSource"]（<paramref name="spec"/>），
-    /// 由 DialogWindow 的 MediaSource 模式 + DialogRenderer.DrawSpec（DialogControlPainter / DisplayList）绘制；
-    /// 未声明 spec 时记录并回退无对话框（不再有手写自绘窗口）。
-    /// </summary>
-    private void OpenMediaSource(string instanceId, string current, DialogSpec? spec = null)
-    {
-        try
-        {
-            var manifest = spec?.Manifest;
-            var sources = BuildMediaSourceList(manifest);
-            // 始终弹窗：0/1 个源时也给出明确状态与「重新检测」入口，避免点击设置按钮无反馈。
-            Log($"media-source-dialog: sources={sources.Count}");
-            if (spec == null)
-            {
-                Log("media-source-dialog: missing dialogs[mediaSource] in manifest");
-                return;
-            }
-            var host = new MediaSourceDialogHost
-            {
-                OnSelected = appId => ApplyMediaSource(instanceId, appId),
-                OnRetry = MediaKick,
-                Log = Log,
-                SourceFeed = selected => BuildMediaSourceList(manifest, selected),
-            };
-            host.ApplySources(sources, current);
-            DialogWindow.OpenMediaSource(spec, host);
-        }
-        catch (Exception ex)
-        {
-            Log("media-source-dialog-fail: " + ex.Message);
-        }
-    }
-
-    /// <summary>当前 GSMTC 会话 → 媒体源选项（appId 去重；AppName 已做包名可读化）。
-    /// preferred 为当前选中（弹窗当前高亮或实例已选）。</summary>
-    private static List<(string AppId, string Label)> BuildMediaSourceList(
-        DesktopPallet.Core.Widgets.WidgetPackageManifest? manifest, string preferred = "")
-    {
-        var sources = new List<(string AppId, string Label)>();
-        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        string playingSuffix = manifest.Text("mediaSource.playing", " (playing)");
-        string currentSuffix = manifest.Text("mediaSource.current", " (current)");
-        foreach (var s in MediaProbe.GetSessions())
-        {
-            if (string.IsNullOrWhiteSpace(s.AppId) || !seen.Add(s.AppId)) continue;
-            string label = s.AppName;
-            if (!string.IsNullOrWhiteSpace(s.Title)) label += " — " + s.Title;
-            if (s.Playing) label += playingSuffix;
-            if (preferred.Length > 0 && string.Equals(s.AppId, preferred, StringComparison.OrdinalIgnoreCase))
-                label += currentSuffix;
-            sources.Add((s.AppId, label));
-        }
-        return sources;
     }
 
     /// <summary>

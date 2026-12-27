@@ -5,6 +5,7 @@ obj/
 dist/
 publish/*
 !publish/widget-v3/
+!publish/widget-v4-templates/
 publish/widget-v3/*
 .probe/
 

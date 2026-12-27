@@ -389,6 +389,36 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 k++;
             }
         }
+        // 原语浮层元素（v2.5）：通用叠加交互/展示元素，宿主只做落位与命令回传。
+        if (p.Overlay is { Count: > 0 })
+        {
+            for (int i = start; i < items.Count; i++) AttachOverlay(items[i], p.Overlay);
+        }
+    }
+
+    private static void AttachOverlay(WidgetFrameItem item, IReadOnlyList<WidgetPrimitiveOverlay> overlays)
+    {
+        var elements = item.Elements is { Count: > 0 } existing
+            ? existing
+            : new List<WidgetFrameElement>
+            {
+                new WidgetFrameElement { Units = "cell", X = 0, Y = 0, W = 1, H = 1, CommandId = item.CommandId },
+            };
+        foreach (var o in overlays)
+        {
+            if (o == null) continue;
+            elements.Add(new WidgetFrameElement
+            {
+                Icon = o.Icon ?? "",
+                Text = o.Text ?? "",
+                CommandId = o.CommandId ?? "",
+                CellAnchor = string.IsNullOrWhiteSpace(o.CellAnchor) ? "center" : o.CellAnchor,
+                Units = string.IsNullOrWhiteSpace(o.Units) ? "cell" : o.Units,
+                X = o.X, Y = o.Y, W = o.W, H = o.H,
+                IconOnly = string.IsNullOrWhiteSpace(o.Text),
+            });
+        }
+        item.Elements = elements;
     }
 
     private void AppendItemsSource(List<WidgetFrameItem> items, WidgetPrimitiveDef p, JsonElement perfRoot)
@@ -1077,22 +1107,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             }
             if (id == "settings")
             {
-                // 有媒体能力时始终弹出媒体源选择窗口：即使当前 0/1 个源，也让用户看到
-                // 明确状态与"重新检测"入口，避免点击设置按钮后毫无反馈。
-                if ((_descriptor.Capabilities & WidgetCapability.Media) != 0)
-                {
-                    try
-                    {
-                        EffectRequested?.Invoke(new WidgetEffect
-                        {
-                            InstanceId = InstanceId,
-                            Type = "selectMediaSource",
-                            Ref = SelectedSession()?.AppId ?? "",
-                        });
-                    }
-                    catch (Exception ex) { Log("select-source-effect-fail: " + ex.Message); }
-                    return new WidgetResult { Handled = true };
-                }
                 _settingsMode = true;
                 return new WidgetResult { Handled = true };
             }
@@ -1125,6 +1139,25 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             if (id == "openFolder")
             {
                 ExecuteOpenFolder();
+                return new WidgetResult { Handled = true };
+            }
+            if (id.StartsWith(WidgetSpecLinter.ShellOpenPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                string target = id.Substring(WidgetSpecLinter.ShellOpenPrefix.Length).Trim();
+                if (WidgetSpecLinter.IsAllowedShellOpenTarget(target))
+                {
+                    try
+                    {
+                        EffectRequested?.Invoke(new WidgetEffect
+                        {
+                            InstanceId = InstanceId,
+                            Type = "shell.open",
+                            Ref = target,
+                        });
+                    }
+                    catch (Exception ex) { Log("shell-open-effect-fail: " + ex.Message); }
+                }
+                else Log($"shell-open-rejected: {target}");
                 return new WidgetResult { Handled = true };
             }
             if (id == "pickFolder" || id == "shell.pickFolder")
@@ -1219,6 +1252,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     private void HandleMediaCommand(string id)
     {
         if ((_descriptor.Capabilities & WidgetCapability.Media) == 0) return;
+        if (id.StartsWith("media.cycle:", StringComparison.OrdinalIgnoreCase))
+        {
+            HandleMediaCycle(id.Substring("media.cycle:".Length).Trim().ToLowerInvariant());
+            return;
+        }
         string rest = id.Substring("media.".Length);
         int sep = rest.IndexOf(':');
         string action = sep >= 0 ? rest.Substring(0, sep) : rest;
@@ -1240,6 +1278,29 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                     ("err", error.Length > 0 ? error : _manifest.Text("media.status.unknown", "Unknown reason")));
             _statusOverrideAt = Environment.TickCount64;
         }
+    }
+
+    /// <summary>媒体源循环切换（功能区左中/右中箭头）：按 AppId 去重，到首尾回绕；0/1 个源时无效果不报错。</summary>
+    private void HandleMediaCycle(string direction)
+    {
+        if (direction != "prev" && direction != "next") return;
+        var apps = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in MediaProbe.GetSessions())
+            if (!string.IsNullOrWhiteSpace(s.AppId) && seen.Add(s.AppId)) apps.Add(s.AppId);
+        if (apps.Count <= 1)
+        {
+            Log($"media-cycle: {direction} ignored (sources={apps.Count})");
+            return;
+        }
+        string current = SelectedSession()?.AppId ?? "";
+        int idx = apps.FindIndex(a => string.Equals(a, current, StringComparison.OrdinalIgnoreCase));
+        int next = idx < 0 ? 0
+            : (direction == "next" ? (idx + 1) % apps.Count : (idx - 1 + apps.Count) % apps.Count);
+        string target = apps[next];
+        _store.SetString("selectedApp", target);
+        Log($"media-cycle: {direction} {current} -> {target} (sources={apps.Count})");
+        _settingsMode = false;
     }
 
     private void ExecuteOpenFolder()

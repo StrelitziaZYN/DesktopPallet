@@ -70,6 +70,22 @@ internal sealed class WidgetRenderer : IDisposable
     public bool HoverAnimating => _display.HoverAnimating;
     public DisplayList Display => _display;
 
+    /// <summary>最近一帧各条目内元素矩形与交互命令（与绘制/悬停同源，用于元素级点击回传）。</summary>
+    private Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>> _elRects = new();
+
+    /// <summary>命中条目内声明了 commandId 的可交互元素（按绘制顺序自顶向下）。</summary>
+    public string? HitElementCommand(int itemIndex, float x, float y)
+    {
+        if (!_elRects.TryGetValue(itemIndex, out var rects)) return null;
+        for (int i = rects.Count - 1; i >= 0; i--)
+        {
+            var r = rects[i];
+            if (r.Interactive && !string.IsNullOrWhiteSpace(r.CommandId) && r.Rect.Contains(x, y))
+                return r.CommandId;
+        }
+        return null;
+    }
+
     // 图标字体优先 Segoe Fluent Icons（Win11），缺失时回退 Segoe MDL2 Assets（Win10）；
     // 文本字体优先 Segoe UI Variable（Fluent 2 字阶），缺失时回退 Segoe UI。
     private readonly string _iconFont;
@@ -414,7 +430,7 @@ internal sealed class WidgetRenderer : IDisposable
     /// 元素按声明顺序取最后一个命中的（后声明者在视觉上靠上，与绘制顺序一致）。
     /// </summary>
     private static System.Drawing.RectangleF PickElementRect(
-        Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive)>> elRectsByPlacement, int index,
+        Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>> elRectsByPlacement, int index,
         float pointerX, float pointerY,
         WidgetGridPlacement placement, float cellW, float cellH, float pLeft, float pTop, float scroll,
         out int elIndex)
@@ -433,7 +449,7 @@ internal sealed class WidgetRenderer : IDisposable
         // 只认「声明为交互」的元素：指针落在纯展示元素上不画高光。
         for (int i = rects.Count - 1; i >= 0; i--)
         {
-            var (r, interactive) = rects[i];
+            var (r, interactive, _) = rects[i];
             if (!interactive || r.Width <= 0.5f || r.Height <= 0.5f) continue;
             if (r.Contains(pointerX, pointerY))
             {
@@ -597,8 +613,8 @@ internal sealed class WidgetRenderer : IDisposable
                 var lenses = new List<(System.Drawing.RectangleF Rect, float Strength)>();
                 // 悬停/拖动落点目标元素矩形：由内容循环按「元素占位」填充后统一取透镜状态。
                 var lensTargets = new Dictionary<int, System.Drawing.RectangleF>();
-                // 每个条目内各元素矩形（按声明顺序）+ 是否交互，用于把指针映射到「声明为交互的元素」上。
-                var elRectsByPlacement = new Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive)>>();
+                // 每个条目内各元素矩形（按声明顺序）+ 是否交互与命令，用于把指针映射到「声明为交互的元素」上。
+                _elRects = new Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>>();
 
                 // 规范 v2.1：元素层绘制的唯一实现。1 格 1 元素时传入的矩形 == 合并矩形，视觉零回归。
                 // 元素可自带内容（文本/副文本/图标/数值/动画），未声明的维度沿用所在条目。
@@ -609,10 +625,11 @@ internal sealed class WidgetRenderer : IDisposable
                     string elAnim = el.AnimId >= 0 ? el.Anim : item.Anim;
                     int elAnimId = el.AnimId >= 0 ? el.AnimId : item.AnimId;
                     bool isCover = elAnim == AnimType.Rotate;
-                    string elName = isCover ? "" : (el.Text.Length > 0 ? el.Text : item.Name);
-                    string elSub = isCover ? "" : (el.SubText.Length > 0 ? el.SubText : item.SubText);
-                    string elIcon = isCover ? el.Icon : (el.Icon.Length > 0 ? el.Icon : item.IconKey);
-                    double elValue = isCover ? -1 : (el.Value >= 0 ? el.Value : item.Value);
+                    bool iconOnly = el.IconOnly;
+                    string elName = iconOnly || isCover ? "" : (el.Text.Length > 0 ? el.Text : item.Name);
+                    string elSub = iconOnly || isCover ? "" : (el.SubText.Length > 0 ? el.SubText : item.SubText);
+                    string elIcon = iconOnly ? el.Icon : (isCover ? el.Icon : (el.Icon.Length > 0 ? el.Icon : item.IconKey));
+                    double elValue = iconOnly || isCover ? -1 : (el.Value >= 0 ? el.Value : item.Value);
                     bool hasSub = elSub.Length > 0;
                     bool hasValue = elValue >= 0;
                     if (isCover)
@@ -661,7 +678,8 @@ internal sealed class WidgetRenderer : IDisposable
                     // 因此同一行内不同文本行数（1 行 / 2 行）的条目图标保持同一水平线；
                     // 文本高度由 FitCellContent 按剩余空间夹取，不超出单元格。
                     // 多行信息块元素（如封面旁的信息区）显式声明 center 时才做垂直居中。
-                    string elAnchor = item.CellAnchor ?? WidgetLayoutSpec.DefaultCellAnchor;
+                    string elAnchor = !string.IsNullOrWhiteSpace(el.CellAnchor)
+                        ? el.CellAnchor : (item.CellAnchor ?? WidgetLayoutSpec.DefaultCellAnchor);
                     var (contentX, contentY) = WidgetGridLayout.PlaceContent(
                         itemX, itemY, itemW, itemH, boxW, fit.ContentHeight, elAnchor, padX, padY);
                     float iconDraw = hasIcon ? fit.IconSize : 0f;
@@ -808,10 +826,10 @@ internal sealed class WidgetRenderer : IDisposable
                         DrawElement(item, el, ex, ey, ew, eh);
                         // 记录本条目内每个元素的矩形（含占位声明）+ 交互声明，
                         // 供「指针落在哪个（可交互）元素」的悬停高光判定使用。
-                        if (!elRectsByPlacement.TryGetValue(placement.Index, out var rects))
+                        if (!_elRects.TryGetValue(placement.Index, out var rects))
                         {
-                            rects = new List<(System.Drawing.RectangleF, bool)>(elements.Count);
-                            elRectsByPlacement[placement.Index] = rects;
+                            rects = new List<(System.Drawing.RectangleF, bool, string)>(elements.Count);
+                            _elRects[placement.Index] = rects;
                         }
                         // 元素交互口径：组件在该元素上声明了 CommandId；或单元素条目（1 格 1 元素）
                         // 本身可交互（带 target / Action / CommandId）——后者的可交互区就是整个合并矩形。
@@ -820,7 +838,7 @@ internal sealed class WidgetRenderer : IDisposable
                             || (elements.Count == 1
                                 && (item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId)
                                     || !string.IsNullOrWhiteSpace(item.Action)));
-                        rects.Add((new System.Drawing.RectangleF(ex, ey, ew, eh), elInteractive));
+                        rects.Add((new System.Drawing.RectangleF(ex, ey, ew, eh), elInteractive, el.CommandId));
                     }
                 }
 
@@ -829,7 +847,7 @@ internal sealed class WidgetRenderer : IDisposable
                 if (outline >= 0 && outline < total && outline < grid.Placements.Count
                     && (!dragging || outline != s.DragFromIndex))
                 {
-                    var picked = PickElementRect(elRectsByPlacement, outline, s.PointerX, s.PointerY,
+                    var picked = PickElementRect(_elRects, outline, s.PointerX, s.PointerY,
                         grid.Placements[outline], cellW, cellH, pLeft, pTop, s.ScrollOffset, out int elIdx);
                     if (picked.Width > 0.5f && picked.Height > 0.5f)
                     {

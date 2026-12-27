@@ -641,8 +641,6 @@ internal static unsafe class Win32
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_APP_SUBMIT = WM_APP + 40;
     public const uint WM_APP_EDIT_CHANGED = WM_APP + 41;
-    /// <summary>媒体源弹窗：后台会话集合变化通知 UI 线程刷新列表（DialogWindow MediaSource 模式）。</summary>
-    public const uint WM_APP_MEDIA_REFRESH = WM_APP + 42;
     public const int GWLP_WNDPROC = -4;
     public const int EM_SETSEL = 0x00B1;
     public const int EM_LIMITTEXT = 0x00C5;

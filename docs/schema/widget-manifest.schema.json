@@ -341,6 +341,13 @@
           "items": {
             "$ref": "#/$defs/frameElement"
           }
+        },
+        "overlay": {
+          "type": "array",
+          "description": "v2.5：叠加在原语产出条目之上的通用浮层元素（相对合并矩形定位）",
+          "items": {
+            "$ref": "#/$defs/primitiveOverlay"
+          }
         }
       },
       "allOf": [
@@ -1001,6 +1008,52 @@
         },
         "anim": {
           "$ref": "#/$defs/anim"
+        },
+        "iconOnly": {
+          "type": "boolean",
+          "description": "v2.5：仅绘制图标、不继承条目文本/副文本/数值"
+        },
+        "cellAnchor": {
+          "$ref": "#/$defs/cellAnchor"
+        }
+      }
+    },
+    "primitiveOverlay": {
+      "type": "object",
+      "description": "v2.5：原语浮层元素（units=cell 时 x/y/w/h 为 0..1 分数，否则为逻辑像素）",
+      "additionalProperties": false,
+      "properties": {
+        "icon": {
+          "$ref": "#/$defs/iconAlias"
+        },
+        "text": {
+          "type": "string"
+        },
+        "commandId": {
+          "type": "string",
+          "description": "非空表示该浮层元素可交互，命中回传此命令 id"
+        },
+        "cellAnchor": {
+          "$ref": "#/$defs/cellAnchor"
+        },
+        "units": {
+          "type": "string",
+          "enum": [
+            "cell",
+            "px"
+          ]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
         }
       }
     }

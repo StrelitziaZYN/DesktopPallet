@@ -51,9 +51,6 @@ internal sealed class ResidentHost : IDisposable
             RejectedCount = () => _registry?.LoadErrors.Count ?? 0,
             Log = WriteLog,
             Reload = Reload,
-            ApplyMediaSource = ApplyMediaSource,
-            MediaKick = () => MediaProbe.Kick(),
-            DialogSpecFor = FindDialogSpec,
         };
         // MediaProbe 的控制/快照日志接进 host.log（此前事件无人订阅，控制目标不可诊断）。
         MediaProbe.Log += WriteLog;
@@ -312,22 +309,6 @@ internal sealed class ResidentHost : IDisposable
 
     /// <summary>规范 v2.0 已移除脚本宿主子进程，无跨实例共享运行时的资源摘要。</summary>
     private static string GetRuntimeSummary() => "";
-
-    /// <summary>
-    /// 规范 v2.1：按 id 在已加载的插件包清单中查找 dialogs[] 声明，编译为宿主 DialogSpec。
-    /// 未声明或注册表未注入时返回 null，弹窗回退内置文案（不改变窗口外壳与生命周期）。
-    /// </summary>
-    private DialogSpec? FindDialogSpec(string id)
-    {
-        if (_registry == null) return null;
-        foreach (var m in _registry.GetPackageManifests())
-        {
-            var spec = DialogSpec.FromManifest(m, id);
-            if (spec != null) return spec;
-        }
-        return null;
-    }
-
 
     private static string FormatBytes(long bytes)
     {
@@ -718,50 +699,6 @@ internal sealed class ResidentHost : IDisposable
             {
                 WriteLog($"stop-worker-fail {external.Descriptor.Id}: {ex.Message}");
             }
-        }
-    }
-
-    /// <summary>
-    /// 弹窗选中媒体源后写回实例私有存储 selectedApp：若该实例的托盘窗口仍在运行，
-    /// 复用同一窗口即时刷新（重读存储 + 取新帧 + 重绘），不整机 Reload 重建全部托盘；
-    /// 窗口未运行时才回退到 Reload 让窗口按新配置启动。
-    /// </summary>
-    private void ApplyMediaSource(string instanceId, string appId)
-    {
-        try
-        {
-            var cfg = _store.Load();
-            var w = cfg.Widgets.FirstOrDefault(x => string.Equals(x.Id, instanceId, StringComparison.OrdinalIgnoreCase));
-            if (w == null || string.IsNullOrWhiteSpace(w.WidgetId))
-            {
-                WriteLog($"media-source: instance not found ({instanceId})");
-                return;
-            }
-            string path = ConfigPaths.WidgetConfigFile(w.WidgetId, w.Id);
-            // 与脚本/声明式组件共用唯一实例存储实现（限额、原子落盘、JSON 表示一致）。
-            var store = new InstanceStore(path, WriteLog);
-            if (!store.SetString("selectedApp", appId))
-            {
-                WriteLog($"media-source: store rejected ({store.LastRejectReason})");
-                return;
-            }
-            WriteLog($"media-source selected: {instanceId} -> {appId}");
-            if (_windows.TryGetValue(instanceId, out var win))
-            {
-                // 运行中的实例即时切换：组件从同一存储文件重新读取 selectedApp，
-                // RequestRefresh 投递到窗口线程完成取帧 + 重绘。
-                win.RequestRefresh();
-                WriteLog($"media-source refresh: {instanceId} (live window)");
-            }
-            else
-            {
-                Reload();
-                WriteLog($"media-source reload: {instanceId} (window not running)");
-            }
-        }
-        catch (Exception ex)
-        {
-            WriteLog("media-source-apply-fail: " + ex.Message);
         }
     }
 

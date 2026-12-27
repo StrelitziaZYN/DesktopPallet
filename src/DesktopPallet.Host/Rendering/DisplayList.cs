@@ -63,8 +63,6 @@ internal static class DisplayIds
     public const int ManagerActionBase = 240000;
     /// <summary>声明式对话框 dialogs[] 元素的基准 Id（+ 元素索引）。</summary>
     public const int DialogElementBase = 400000;
-    /// <summary>媒体源自绘弹窗的基准 Id（+ 行/按钮索引）。</summary>
-    public const int MediaSourceBase = 500000;
     /// <summary>托盘内容条目的基准 Id（+ 条目索引），与 WidgetWindow.HitTestItem 同源。</summary>
     public const int TrayItemBase = 600000;
     /// <summary>托盘右侧滚动条命中带 Id（独立于按钮/内容条目段）。</summary>

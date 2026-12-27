@@ -18,8 +18,6 @@ internal enum DialogMode
     ChangePath,
     /// <summary>组件管理：列出已检测到的组件，双击启用 / 关闭对应桌面托盘。</summary>
     WidgetManager,
-    /// <summary>媒体源选择：界面完全由插件 manifest dialogs["mediaSource"] 声明，走统一声明式对话框渲染管线。</summary>
-    MediaSource,
 }
 
 /// <summary>
@@ -58,9 +56,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private int _managerInstanceHover = -1;
     private int _managerHoverControl = WidgetManagerScene.ControlNone;
     private int _managerHoverControlIndex = -1;
-    // ---- MediaSource 模式（统一声明式对话框管线）：spec 来自插件 manifest dialogs["mediaSource"] ----
-    private DialogSpec? _mediaSpec;
-    private MediaSourceDialogHost? _mediaHost;
     private readonly IntPtr _hwnd;
     private uint _dpi;
     private DesktopMetrics _metrics;
@@ -97,7 +92,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     }
 
     /// <summary>最近打开过的某模式对话框（Current 被其它模式覆盖时仍能同模式复用）。</summary>
-    private static DialogWindow? _lastMediaWindow;
     private static DialogWindow? _lastEditWindow;
 
     /* ---------------- 静态入口 ---------------- */
@@ -107,7 +101,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     public static DialogWindow Open(DialogMode mode, string? changeId, bool quitOnDestroy, Action? onSaved,
         WidgetManagerContext? manager = null)
     {
-        // 同模式才复用已打开窗口；不同模式（如媒体源弹窗打开时点更改路径）各开各的，避免误把别模式窗口置前。
+        // 同模式才复用已打开窗口；不同模式各开各的，避免误把别模式窗口置前。
         DialogWindow? existing = FindOpen(mode);
         if (existing == null && mode is DialogMode.CreateTray or DialogMode.ChangePath)
             existing = _lastEditWindow;
@@ -116,42 +110,19 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             existing.BringToFront();
             return existing;
         }
-        var win = new DialogWindow(mode, changeId, quitOnDestroy, onSaved, manager, null, null);
+        var win = new DialogWindow(mode, changeId, quitOnDestroy, onSaved, manager);
         if (mode is DialogMode.CreateTray or DialogMode.ChangePath) _lastEditWindow = win;
         Current = win;
         return win;
     }
 
-    /// <summary>
-    /// 打开媒体源选择对话框（统一声明式管线）：界面完全来自插件 manifest dialogs["mediaSource"]
-    /// （<paramref name="spec"/>），数据与回调由 <paramref name="host"/> 注入；未声明 spec 时返回 null。
-    /// </summary>
-    public static DialogWindow? OpenMediaSource(DialogSpec? spec, MediaSourceDialogHost host)
-    {
-        if (spec == null) return null;
-        if ((FindOpen(DialogMode.MediaSource) ?? _lastMediaWindow) is { } open
-            && !open._disposed && Win32.IsWindow(open._hwnd))
-        {
-            // 复用已打开窗口：宿主数据（实例/回调/源列表）与 spec 整体替换为新上下文，再刷新绘制。
-            open.ReplaceMediaHost(host, spec);
-            open.BringToFront();
-            return open;
-        }
-        var win = new DialogWindow(DialogMode.MediaSource, null, false, null, null, spec, host);
-        _lastMediaWindow = win;
-        Current = win;
-        return win;
-    }
-
     private DialogWindow(DialogMode mode, string? changeId, bool quitOnDestroy, Action? onSaved,
-        WidgetManagerContext? manager = null, DialogSpec? mediaSpec = null, MediaSourceDialogHost? mediaHost = null)
+        WidgetManagerContext? manager = null)
     {
         _mode = mode;
         _changeId = changeId;
         _quitOnDestroy = quitOnDestroy;
         _manager = manager;
-        _mediaSpec = mediaSpec;
-        _mediaHost = mediaHost;
         if (onSaved != null) Saved += onSaved;
 
         EnsureClass();
@@ -165,7 +136,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         // 主题解析唯一来源：ThemeService 统一给出深浅色与强调色快照。
         var theme = ThemeService.Shared.Resolve(themeMode);
         _scene.IsLight = theme.IsLight;
-        _scene.ShowChromeActions = mode == DialogMode.MediaSource;
         _scene.AccentR = theme.AccentR;
         _scene.AccentG = theme.AccentG;
         _scene.AccentB = theme.AccentB;
@@ -175,14 +145,10 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         // 8 区外延模型：窗口 = 整数个标准格的功能区 + 四边各 2/5 格外延；无标题栏。
         int clientW = mode == DialogMode.WidgetManager
             ? WidgetManagerLayoutCalc.LogicalWidth(_metrics)
-            : mode == DialogMode.MediaSource && mediaSpec != null
-                ? ExtWindowLayout.FrameWidth(_metrics, mediaSpec.Columns)
-                : DialogLayoutCalculator.LogicalWidth(_metrics);
+            : DialogLayoutCalculator.LogicalWidth(_metrics);
         int clientH = mode == DialogMode.WidgetManager
             ? WidgetManagerLayoutCalc.LogicalHeight(_metrics)
-            : mode == DialogMode.MediaSource && mediaSpec != null
-                ? ExtWindowLayout.FrameHeight(_metrics, mediaSpec.Rows)
-                : DialogLayoutCalculator.LogicalHeight(_metrics);
+            : DialogLayoutCalculator.LogicalHeight(_metrics);
         // 顶部外延带兼作拖动区（无独立标题栏）；外延为物理像素，不再二次缩放。
         _titleBarH = WidgetGeometry.ExtY(_metrics);
         // 只用 WS_POPUP：不加 WS_THICKFRAME（WM_NCCALCSIZE 返回 0 时边框扩张会凭空放大窗口 14px），
@@ -211,14 +177,13 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         {
             DialogMode.CreateTray => FolderText("folder.title.create", "Create tray"),
             DialogMode.WidgetManager => "组件管理",
-            DialogMode.MediaSource => mediaSpec?.Title ?? "",
             _ => FolderText("folder.title.change", "Change path"),
         };
         _scene.Title = title;
         _scene.TextsManifest = WidgetFolderScope.Manifest;
         _scene.Label = FolderText("folder.label", "Folder");
         _scene.Placeholder = FolderText("folder.placeholder", "Enter folder path");
-        if (mode != DialogMode.WidgetManager && mode != DialogMode.MediaSource)
+        if (mode != DialogMode.WidgetManager)
         {
             _scene.PrimaryText = mode == DialogMode.CreateTray
                 ? FolderText("folder.primary.create", "Create tray")
@@ -281,11 +246,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             Win32.SetTimer(_hwnd, (UIntPtr)ManagerTimerId, ManagerTimerIntervalMs, IntPtr.Zero);
             Win32.SetFocus(_hwnd);
         }
-        else if (mode == DialogMode.MediaSource)
-        {
-            Win32.SetFocus(_hwnd);
-            MediaProbe.SnapshotChanged += OnMediaSnapshotChanged;
-        }
         else
         {
             _editFocused = true;
@@ -335,17 +295,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 _managerInstanceHover = -1;
                 _managerHoverControl = WidgetManagerScene.ControlNone;
                 _managerHoverControlIndex = -1;
-                Invalidate();
-            }
-            return;
-        }
-        if (_mode == DialogMode.MediaSource)
-        {
-            if (_mediaHost != null && (_mediaHost.HoverIndex != -1 || _mediaHost.HoveredAction.Length > 0))
-            {
-                _mediaHost.HoverIndex = -1;
-                _mediaHost.HoveredAction = "";
-                _mediaHost.PressedAction = "";
                 Invalidate();
             }
             return;
@@ -424,11 +373,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             _managerScene.Layout = WidgetManagerLayoutCalc.Compute(width, height, _scale, _metrics);
             ClampManagerScroll();
             return;
-        }
-        if (_mode == DialogMode.MediaSource && _mediaSpec != null)
-        {
-            var fn = ExtWindowLayout.FunctionRect(width, height, _metrics);
-            _mediaSpec.Layout(_metrics.CellWidth, _metrics.CellHeight, fn.X, fn.Y, _scale);
         }
     }
 
@@ -672,196 +616,9 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         }
     }
 
-    // ---------------- MediaSource 模式：统一声明式对话框（dialogs["mediaSource"] → DrawSpec） ----------------
-
-    private static int MediaListVisibleRows(System.Drawing.RectangleF rect, int total, float sc)
-        => Rendering.DialogControlPainter.VisibleRows(Rendering.DialogControlPainter.ListBox(rect, sc), sc);
-
-    /// <summary>当前 MediaSource 声明式对话框的计算数据（矩形由 DialogSpec.Layout 给出，绘制与命中共源）。</summary>
-    private DialogControlData BuildMediaData()
-    {
-        var host = _mediaHost!;
-        var spec = _mediaSpec!;
-        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
-        spec.Layout(_metrics.CellWidth, _metrics.CellHeight, fn.X, fn.Y, _scale);
-        var list = spec.Elements.Find(e => e.Type == "list");
-        var items = new List<string>(host.Sources.Count);
-        var labels = new List<string>(host.Sources.Count);
-        var data = new DialogControlData
-        {
-            Text = "",
-            ListItems = items,
-            ListLabels = labels,
-            SelectedIndex = host.SelectedIndex,
-            HoverIndex = host.HoverIndex,
-            ScrollRow = host.ScrollRow,
-            RowHeight = 32f,
-            EmptyText = host.Sources.Count == 0
-                ? _mediaSpec!.Manifest.Text("mediaSource.empty", "(No media sources detected; click OK to retry)") : "",
-            HoveredAction = host.HoveredAction,
-            PressedAction = host.PressedAction,
-        };
-        for (int i = 0; i < host.Sources.Count; i++)
-        {
-            items.Add(host.Sources[i].AppId);
-            labels.Add(host.Sources[i].Label);
-        }
-        if (list != null)
-        {
-            // 统一内容块布局（与 DrawSpec 同一函数）：先确定提示/列表在合并区域内的最终矩形，
-            // 再用最终列表高度求可见行数（布局确定性：与 data.ScrollRow 无关，无循环依赖）。
-            Rendering.DialogRenderer.LayoutUnifiedBlock(spec, data, fn, _scale);
-            float sc = Math.Max(0.5f, _scale);
-            int visible = MediaListVisibleRows(list.Rect, host.Sources.Count, sc);
-            host.ClampScroll(visible, 32);
-            data.ScrollRow = host.ScrollRow;
-        }
-        return data;
-    }
-
-    /// <summary>绘制 MediaSource 一帧：面板 + 外延 chrome + 插件声明控件（全走 DialogRenderer.DrawSpec）。</summary>
-    private void DrawMediaSpec()
-    {
-        if (_mediaSpec == null || _mediaHost == null) return;
-        var data = BuildMediaData();
-        var spec = _mediaSpec;
-        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
-        // 需要标题/状态栏文案由 spec 驱动；DrawExtChrome 使用 _scene.Title（已在 ctor 按 spec.Title 设置）。
-        _scene.Metrics = _metrics;
-        _scene.CloseHover = _closeHover;
-        _scene.ClosePressed = _closePressed;
-        var theme = ThemeService.Shared.Current;
-        _scene.AccentR = theme.AccentR;
-        _scene.AccentG = theme.AccentG;
-        _scene.AccentB = theme.AccentB;
-        _scene.IsLight = theme.IsLight;
-        // 规范 v2.1 对话框的外延动作（与「更改路径」对话框一致）：区 1 取消 / 区 5 保存。
-        _scene.HoverButton = _mediaHost.HoveredAction == "ok" ? DialogButton.Primary : DialogButton.None;
-        _scene.PressedButton = _mediaHost.PressedAction == "ok" ? DialogButton.Primary : DialogButton.None;
-        _renderer.DrawSpec(spec, _scene, data, fn, _scale);
-    }
-
-    /// <summary>MediaSource 命中：返回点击的 DisplayList 条目（按钮 action 或列表行索引）。</summary>
-    private DisplayEntry? HitMediaEntry(int x, int y)
-    {
-        if (_mediaSpec == null || _mediaHost == null) return null;
-        var data = BuildMediaData();
-        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
-        // 与 DrawSpec 共用同一条目构建：控件、列表行、区 5 保存按钮几何 100% 同源。
-        _renderer.BuildSpecEntries(_mediaSpec, _scene, data, fn, _scale);
-        return _renderer.Display.TryHit(x, y, out var hit) ? hit : null;
-    }
-
-    private void SyncMediaHover(int x, int y)
-    {
-        if (_mediaSpec == null || _mediaHost == null) return;
-        var host = _mediaHost;
-        string hoveredAction = "";
-        int hoverRow = -1;
-        var hit = HitMediaEntry(x, y);
-        if (hit is { } e)
-        {
-            if (e.Kind == DisplayEntryKind.Button && e.CommandId is { Length: > 0 } cmd) hoveredAction = cmd;
-            else if (e.Kind == DisplayEntryKind.ListRow && e.Index >= 0) hoverRow = e.Index;
-        }
-        _scene.PointerX = x;
-        _scene.PointerY = y;
-        bool changed = host.HoveredAction != hoveredAction || host.HoverIndex != hoverRow
-            || _scene.PointerX != x || _scene.PointerY != y;
-        host.HoveredAction = hoveredAction;
-        host.HoverIndex = hoverRow;
-        if (changed) Invalidate();
-    }
-
-    /// <summary>MediaSource 键盘：Esc 关闭、回车确认、上下/Home/End 移动选中并保证可见、滚轮滚动。</summary>
-    private void OnMediaKeyDown(int vk)
-    {
-        if (_mediaHost == null || _mediaSpec == null) return;
-        var host = _mediaHost;
-        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
-        var spec = _mediaSpec;
-        spec.Layout(_metrics.CellWidth, _metrics.CellHeight, fn.X, fn.Y, _scale);
-        var list = spec.Elements.Find(e => e.Type == "list");
-        int visible = 1;
-        if (list != null)
-        {
-            float sc = Math.Max(0.5f, _scale);
-            visible = MediaListVisibleRows(list.Rect, host.Sources.Count, sc);
-        }
-        switch (vk)
-        {
-            case Win32.VK_ESCAPE:
-                Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                break;
-            case Win32.VK_RETURN:
-                CommitMediaSource();
-                break;
-            case Win32.VK_UP:
-                host.MoveSelection(-1, visible);
-                Invalidate();
-                break;
-            case Win32.VK_DOWN:
-                host.MoveSelection(1, visible);
-                Invalidate();
-                break;
-            case Win32.VK_HOME:
-                host.MoveSelection(-host.Sources.Count, visible);
-                Invalidate();
-                break;
-            case Win32.VK_END:
-                host.MoveSelection(host.Sources.Count, visible);
-                Invalidate();
-                break;
-        }
-    }
-
-    private void OnMediaWheel(int delta, int x, int y)
-    {
-        if (_mediaHost == null || _mediaSpec == null || _mediaHost.Sources.Count == 0) return;
-        var host = _mediaHost;
-        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
-        var spec = _mediaSpec;
-        spec.Layout(_metrics.CellWidth, _metrics.CellHeight, fn.X, fn.Y, _scale);
-        var list = spec.Elements.Find(e => e.Type == "list");
-        if (list == null) return;
-        float sc = Math.Max(0.5f, _scale);
-        int visible = MediaListVisibleRows(list.Rect, host.Sources.Count, sc);
-        int before = host.ScrollRow;
-        host.ScrollRow += delta > 0 ? -3 : 3;
-        host.ClampScroll(visible, 32);
-        if (host.ScrollRow != before) Invalidate();
-    }
-
-    /// <summary>复用时替换宿主数据（同模式再次打开指向另一个实例/回调）与 spec 并重绘。</summary>
-    private void ReplaceMediaHost(MediaSourceDialogHost host, DialogSpec spec)
-    {
-        _mediaHost = host;
-        _mediaSpec = spec;
-        Invalidate();
-    }
-
-    private void CommitMediaSource()
-    {
-        if (_mediaHost == null) return;
-        var host = _mediaHost;
-        bool hadSources = host.Sources.Count > 0;
-        string appId = host.SelectedIndex >= 0 && host.SelectedIndex < host.Sources.Count
-            ? host.Sources[host.SelectedIndex].AppId : "";
-        // 关闭当前弹窗（WM_CLOSE 走 DestroyWindow → Cleanup），再触发回调。
-        Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-        if (!hadSources)
-        {
-            try { host.OnRetry?.Invoke(); } catch (Exception ex) { host.Log?.Invoke("media-source-retry-fail: " + ex.Message); }
-            return;
-        }
-        if (appId.Length == 0) return;
-        try { host.OnSelected(appId); }
-        catch (Exception ex) { host.Log?.Invoke("media-source-select-fail: " + ex.Message); }
-    }
-
     private int HitButton(int x, int y)
     {
-        if (_mode == DialogMode.WidgetManager || _mode == DialogMode.MediaSource) return DialogButton.None;
+        if (_mode == DialogMode.WidgetManager) return DialogButton.None;
         var l = _scene.Layout;
         if (l.Browse.Contains(x, y)) return DialogButton.Browse;
         if (l.Cancel.Contains(x, y)) return DialogButton.Cancel;
@@ -887,10 +644,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     {
                         SyncManagerScene();
                         _renderer.DrawManager(_scene, _managerScene);
-                    }
-                    else if (_mode == DialogMode.MediaSource && _mediaSpec != null && _mediaHost != null)
-                    {
-                        DrawMediaSpec();
                     }
                     else
                     {
@@ -943,15 +696,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     EnsureMouseLeaveTracking(hWnd);
                     return IntPtr.Zero;
                 }
-                if (_mode == DialogMode.MediaSource)
-                {
-                    SyncMediaHover(x, y);
-                    var mhit = HitMediaEntry(x, y);
-                    bool handM = closeHover || (mhit is { } me && (me.Kind == DisplayEntryKind.Button || me.Kind == DisplayEntryKind.ListRow));
-                    Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(handM ? Win32.IDC_HAND : Win32.IDC_ARROW)));
-                    EnsureMouseLeaveTracking(hWnd);
-                    return IntPtr.Zero;
-                }
                 if (_scene.PressedButton != DialogButton.None)
                 {
                     break;
@@ -979,27 +723,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     _scene.ClosePressed = true;
                     Win32.SetCapture(_hwnd);
                     Invalidate();
-                    return IntPtr.Zero;
-                }
-                if (_mode == DialogMode.MediaSource)
-                {
-                    var mhit = HitMediaEntry(x, y);
-                    if (mhit is { } me)
-                    {
-                        if (me.Kind == DisplayEntryKind.ListRow && me.Index >= 0 && _mediaHost != null)
-                        {
-                            _mediaHost.SelectedIndex = me.Index;
-                            _mediaHost.HoverIndex = me.Index;
-                            Invalidate();
-                        }
-                        else if (me.Kind == DisplayEntryKind.Button && me.CommandId is { Length: > 0 } cmd && _mediaHost != null)
-                        {
-                            _mediaHost.PressedAction = cmd;
-                            _mediaHost.HoveredAction = cmd;
-                            Win32.SetCapture(_hwnd);
-                            Invalidate();
-                        }
-                    }
                     return IntPtr.Zero;
                 }
                 if (_mode == DialogMode.WidgetManager)
@@ -1064,27 +787,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     return IntPtr.Zero;
                 }
                 if (_mode == DialogMode.WidgetManager) return IntPtr.Zero;
-                if (_mode == DialogMode.MediaSource)
-                {
-                    if (_mediaHost != null && _mediaHost.PressedAction.Length > 0)
-                    {
-                        string pressedAction = _mediaHost.PressedAction;
-                        _mediaHost.PressedAction = "";
-                        Win32.ReleaseCapture();
-                        var (mx, my) = ClientXY(lParam);
-                        var mhit = HitMediaEntry(mx, my);
-                        string hitAction = mhit is { Kind: DisplayEntryKind.Button } mb ? mb.CommandId ?? "" : "";
-                        _mediaHost.HoveredAction = hitAction;
-                        Invalidate();
-                        if (hitAction == pressedAction)
-                        {
-                            if (pressedAction.Equals("ok", StringComparison.OrdinalIgnoreCase)) CommitMediaSource();
-                            else if (pressedAction.Equals("cancel", StringComparison.OrdinalIgnoreCase))
-                                Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
-                        }
-                    }
-                    return IntPtr.Zero;
-                }
                 int pressed = _scene.PressedButton;
                 _scene.PressedButton = DialogButton.None;
                 if (pressed != DialogButton.None)
@@ -1100,17 +802,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             }
             case Win32.WM_LBUTTONDBLCLK:
             {
-                if (_mode == DialogMode.MediaSource)
-                {
-                    var (dx, dy) = ClientXY(lParam);
-                    var mhit = HitMediaEntry(dx, dy);
-                    if (mhit is { } me && me.Kind == DisplayEntryKind.ListRow && me.Index >= 0 && _mediaHost != null)
-                    {
-                        _mediaHost.SelectedIndex = me.Index;
-                        CommitMediaSource();
-                    }
-                    return IntPtr.Zero;
-                }
                 if (_mode == DialogMode.WidgetManager)
                 {
                     var (x, y) = ClientXY(lParam);
@@ -1132,25 +823,19 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     OnManagerKeyDown(vk);
                     return IntPtr.Zero;
                 }
-                if (_mode == DialogMode.MediaSource)
-                {
-                    OnMediaKeyDown(vk);
-                    return IntPtr.Zero;
-                }
                 OnEditKeyDown(vk);
                 return IntPtr.Zero;
             }
             case Win32.WM_CHAR:
             case Win32.WM_IME_CHAR:
             {
-                if (_mode == DialogMode.WidgetManager || _mode == DialogMode.MediaSource) break;
+                if (_mode == DialogMode.WidgetManager) break;
                 int code = (int)wParam.ToInt64();
                 if (code >= 32 && code != 127) InsertEditText(((char)code).ToString());
                 return IntPtr.Zero;
             }
             case Win32.WM_SETFOCUS:
             {
-                if (_mode == DialogMode.MediaSource) return IntPtr.Zero;
                 if (_mode != DialogMode.WidgetManager)
                 {
                     _editFocused = true;
@@ -1162,7 +847,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             }
             case Win32.WM_KILLFOCUS:
             {
-                if (_mode == DialogMode.MediaSource) return IntPtr.Zero;
                 if (_mode != DialogMode.WidgetManager)
                 {
                     _editFocused = false;
@@ -1174,19 +858,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             }
             case Win32.WM_MOUSEWHEEL:
             {
-                if (_mode == DialogMode.MediaSource)
-                {
-                    long wp = wParam.ToInt64();
-                    int delta = (short)((wp >> 16) & 0xFFFF);
-                    var pt = new Win32.POINT
-                    {
-                        X = (short)(lParam.ToInt64() & 0xFFFF),
-                        Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
-                    };
-                    Win32.ScreenToClient(_hwnd, ref pt);
-                    OnMediaWheel(delta, pt.X, pt.Y);
-                    return IntPtr.Zero;
-                }
                 if (_mode == DialogMode.WidgetManager)
                 {
                     long wp = wParam.ToInt64();
@@ -1249,11 +920,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 }
                 break;
             case Win32.WM_CAPTURECHANGED:
-                if (_mediaHost != null && _mediaHost.PressedAction.Length > 0)
-                {
-                    _mediaHost.PressedAction = "";
-                    Invalidate();
-                }
                 if (_scene.PressedButton != DialogButton.None)
                 {
                     _scene.PressedButton = DialogButton.None;
@@ -1268,13 +934,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 return IntPtr.Zero;
             case Win32.WM_APP_SUBMIT:
                 Submit();
-                return IntPtr.Zero;
-            case Win32.WM_APP_MEDIA_REFRESH:
-                if (_mode == DialogMode.MediaSource && _mediaHost != null)
-                {
-                    _mediaHost.Refresh();
-                    Invalidate();
-                }
                 return IntPtr.Zero;
             case Win32.WM_CLOSE:
                 Win32.DestroyWindow(_hwnd);
@@ -1802,27 +1461,13 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         Invalidate();
     }
 
-    private long _lastMediaRefreshTick;
-
-    /// <summary>MediaProbe 后台线程：会话集合变化时投递 UI 线程刷新（节流 400ms）。</summary>
-    private void OnMediaSnapshotChanged()
-    {
-        if (_mode != DialogMode.MediaSource || _mediaHost == null || _hwnd == IntPtr.Zero) return;
-        long now = Environment.TickCount64;
-        if (now - _lastMediaRefreshTick < 400) return;
-        _lastMediaRefreshTick = now;
-        Win32.PostMessageW(_hwnd, Win32.WM_APP_MEDIA_REFRESH, IntPtr.Zero, IntPtr.Zero);
-    }
-
     private void Cleanup()
     {
         if (_disposed) return;
         _disposed = true;
         ThemeService.Shared.Changed -= OnThemeChanged;
-        if (_mode == DialogMode.MediaSource) MediaProbe.SnapshotChanged -= OnMediaSnapshotChanged;
         Instances.Remove(_hwnd);
         if (ReferenceEquals(Current, this)) Current = null;
-        if (ReferenceEquals(_lastMediaWindow, this)) _lastMediaWindow = null;
         if (ReferenceEquals(_lastEditWindow, this)) _lastEditWindow = null;
         SyncCaretTimer(false);
         try { _renderer.Dispose(); } catch { }

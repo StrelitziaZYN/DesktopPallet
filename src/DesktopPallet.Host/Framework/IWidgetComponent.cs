@@ -3,8 +3,9 @@ using DesktopPallet.Core.Widgets;
 namespace DesktopPallet.Host.Framework;
 
 /// <summary>
-/// 宿主内部统一看到的组件视图。内置组件（文件夹托盘）与外部原生 widget
-/// 都实现该接口，使宿主可以一致地注册、取帧、分发命令与释放。
+/// 宿主内部统一看到的组件视图，是 <see cref="IWidgetProvider"/> 契约的薄适配层
+/// （见 <see cref="WidgetProviderAdapter"/>）：舞台可以一致地注册、取帧、分发命令与释放，
+/// 不认识任何具体业务能力。
 /// </summary>
 internal interface IWidgetComponent : IDisposable
 {

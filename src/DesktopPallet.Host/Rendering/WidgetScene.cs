@@ -72,6 +72,10 @@ internal sealed class WidgetSceneElement
     public int AnimId { get; init; } = -1;
     /// <summary>元素级交互声明：非空表示该元素可交互（命中回传此命令 id、悬停高光只落在它上面）。</summary>
     public string CommandId { get; init; } = "";
+    /// <summary>仅绘制图标、不继承条目文本/副文本/数值。</summary>
+    public bool IconOnly { get; init; }
+    /// <summary>元素内容在自身矩形内的九宫格锚点；空时沿用所在条目。</summary>
+    public string CellAnchor { get; init; } = "";
 }
 
 /// <summary>插件开放区槽位（8 区模型 2/5/8）：由 widget 通过 frame.Slots 声明，宿主绘制并回传命令。</summary>

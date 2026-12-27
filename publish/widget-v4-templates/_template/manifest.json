@@ -1,0 +1,35 @@
+{
+  "_comment": "widget-evo 插件模板：复制本目录到 publish/widget-v4/<id>/，修改 id/name/version/ui 后执行 --lint 与 --pack。字段说明见 docs/plugin-spec-v1.md；命令命名空间见 §6.1。",
+  "id": "dp.template",
+  "name": "插件模板",
+  "description": "复制本目录并替换 id/name/version/ui 后开始编写插件",
+  "author": "Your Name",
+  "version": "1.0.0",
+  "kind": "declarative",
+  "icon": "folder",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 55,
+  "columns": 3,
+  "rows": 2,
+  "intervalMs": 1000,
+  "ui": {
+    "_comment": "title/status/emptyText 可选；primitives 至少声明一项，type 见 §4.1。capabilities 55 = Render|Interact|Timer|LocalStorage|Theme（兼容字段，运行时不做门控）。",
+    "title": "插件模板",
+    "status": "在这里写状态栏提示",
+    "emptyText": "暂无内容",
+    "primitives": [
+      {
+        "_comment": "示例：静态文本行。可替换为 items / media / media-control / button / value / progress；items.static 支持 items[].commandId，shell.open:<https?://|ms-settings:|explorer.exe> 由宿主舞台通用执行。",
+        "type": "text",
+        "text": "Hello, DesktopPallet",
+        "spanCols": 3,
+        "spanRows": 1,
+        "cellAnchor": "center"
+      }
+    ]
+  },
+  "settings": {
+    "fields": []
+  }
+}

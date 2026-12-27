@@ -108,6 +108,9 @@ media-control.zip
 > 悬停透镜（透镜按「指针所在的可交互元素矩形」计算，跨格条目只描那一个元素）。
 > **v0.4.0**：媒体控制的封面与信息条为**纯展示元素**（不声明 `commandId`），功能区不响应
 > 点击与悬停高光；播放控制只通过顶部 `zones.top.buttons`（上一首 / 播放暂停 / 下一首）进行。
+> **v2.5（widget-evo）**：媒体源切换改为功能区左中 / 右中两个箭头浮层按钮（`ui.primitives[].overlay`），
+> 命令 `media.cycle:prev` / `media.cycle:next`，到首尾回绕；仅 0/1 个会话时无效果且不报错。
+> 媒体源弹窗（`dialogs["mediaSource"]`）与 `selectMediaSource` 效果已下线。
 
 单个原语即生成完整媒体控制界面，宿主按实例实际 `columns × rows` 决定布局，无需脚本：
 
@@ -115,7 +118,7 @@ media-control.zip
 - **音视频封面**：正方形占格（`spanCols == spanRows`，至少 1×1，网格足够大时为 2×2），采用**黑胶唱片式缓慢旋转**效果 —— 圆形裁剪 + 同心纹路 + 中心标签孔，封面取 GSMTC 缩略图；**播放时旋转，暂停时停止**。封面缓存文件由宿主统一图标管线加载。
 - **歌曲信息（名称、作者）**：正常至少占**一行三列**（`spanCols=3, spanRows=1`），与**进度条共享该单元格**（名称 + 作者 + 0..1 进度条，数据来自 GSMTC TimelineProperties）。
 - **空间不足时的退化**：当三列信息区无法放入可见网格时，歌曲信息移入**封面悬停提示**（鼠标悬停封面显示名称与作者），进度条改为**显示在封面下方**（挂在封面条目的 `Value` 上）。
-- **媒体源选择**：实例私有存储键 `selectedApp` 记录用户选定的媒体源；未设置时自动跟随正在播放的应用。存在多个媒体源时，点击左下角设置按钮（区 7）由宿主**弹出窗口**供用户选择，选中后写回 `selectedApp` 并重载托盘。
+- **媒体源选择**：实例私有存储键 `selectedApp` 记录用户选定的媒体源；未设置时自动跟随正在播放的应用。存在多个媒体源时，点击功能区**左中 / 右中箭头浮层按钮**（`media.cycle:prev` / `media.cycle:next`，由 `ui.primitives[].overlay` 声明，图标别名 `prev` / `next`）在媒体源之间循环切换并写回 `selectedApp`；到首尾回绕，0/1 会话时无效果不报错。
 
 宿主落位使用与 §4.2 相同的标准单元格 `Pack` 判定，保证封面、信息区与外延工具区不重叠、不溢出。
 
@@ -232,6 +235,25 @@ media-control.zip
 | 13 | 8192 | `Media` | 系统媒体会话枚举与播放控制（GSMTC） |
 
 声明式媒体插件的最小组合：`Render|Interact|Timer|LocalStorage|Theme|Media` = `1+2+4+16+32+8192 = 8247`。
+
+> **widget-evo 口径**：`capabilities` 位掩码降级为**旧 manifest 兼容字段 + `--lint` 字段联动校验**，不再做运行时门控；
+> 新能力一律由插件自带 provider 实现，见附录 A。
+
+### 6.1 命令命名空间（EV-03）
+
+命令 id 由「处理方」路由，宿主只分发舞台级通用动作，不认识插件业务语义。
+
+| 命名空间 / 命令 | 示例 | 处理方 | 说明 |
+| --- | --- | --- | --- |
+| `back` / `settings` / `openFolder` / `pickFolder` / `shell.pickFolder` | `settings` | 宿主舞台 | 8 区 chrome、设置表单与文件夹选择对话框 |
+| `setting:*` | `setting:toggle:showHidden` | 宿主舞台 | 设置字段读写（toggle / cycle / multi / pick） |
+| `reorder:<from>:<to>` | `reorder:0:2` | 宿主舞台 | 设置页 `perfItems` 拖拽排序 |
+| `shell.open:<target>` | `shell.open:ms-settings:network-wifi` | 宿主舞台 | 通用动作原语，形式校验仅允许 `https?://`、`ms-settings:`、`explorer.exe`；**不检查 `Shell` 能力位** |
+| `media.*` | `media.toggle`、`media.cycle:prev` / `media.cycle:next` | 插件 provider | 由声明该命名空间的插件处理（当前为 `dp.media-control`） |
+| `timer.*` | `timer.toggle` / `timer.reset` | 插件 provider | 预留给计时类效率插件 |
+| `notes.*` | `notes.toggle:<id>` | 插件 provider | 预留给待办/便签类插件 |
+
+> `--lint` 对 `shell.open:` 的 target 做形式校验，其余前缀只做字段合法性校验；未知命令在运行时记录 `widget-invoke` 日志，不再静默落空。
 
 ## 7. 图标别名
 
@@ -396,7 +418,7 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| `id` | string | 同一 manifest 内唯一，如 `settings` / `mediaSource` |
+| `id` | string | 同一 manifest 内唯一，如 `settings` / `confirm` |
 | `title` / `status` | string | 对话框标题与状态栏文案 |
 | `columns` / `rows` | int | 功能区格数（`[1,12]` / `[1,16]`） |
 | `elements[]` | array | 元素声明（至少一项），字段见下 |
@@ -422,7 +444,7 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 ### 12.4 官方插件接入
 
 - `dp.folder-tray`：`dialogs["settings"]`（4×3）声明 `text` / `button`（`setting:folder:folderPath`）/ `toggle`（`showHidden`）；`showDialogSpec: "settings"`。设置页状态栏文案与字段顺序由声明驱动，命令 id 与 `InstanceStore` 语义不变。
-- `dp.media-control`：`dialogs["mediaSource"]`（**4 列 × 2 行**）声明 `text`（提示）/ `list`（`bind: media.sessions`）；`showDialogSpec: "mediaSource"`。功能区只放提示与列表，取消/保存在外延 chrome（区 1 / 区 5），窗口 538×412；媒体源弹窗已并入统一声明式对话框管线（`DialogWindow` 的 `MediaSource` 模式 + `DialogRenderer.DrawSpec`，无 `MediaSourceDialog` 手写窗口）。
+- `dp.media-control`：媒体源切换已由弹窗改为功能区左中 / 右中箭头浮层按钮（`ui.primitives[0].overlay`，`media.cycle:prev` / `media.cycle:next`）；`dialogs` / `showDialogSpec` 与宿主 `DialogWindow.MediaSource` 模式同步下线。`dialogs[]` 机制本身保留，供其它插件使用。
 - 组件管理（宿主编辑器）不声明化；`WidgetFrame` / ABI v4 字段不变（只增）。
 
 ### 12.5 校验与打包
@@ -435,10 +457,44 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 
 - **格式**：`"texts": { "<key>": "<text>" }`，值为字符串；支持 `{var}` 占位符，由宿主按 key 语义替换。
 - **读取**：`WidgetPackageManifest.Text(key, fallback[, args])`；缺键或空串回退 `fallback`。未声明 `texts` 的旧 manifest 行为不变（仅回退英文兜底）。
-- **key 分组**：`perf.*`（系统指标，`PerfPresenter`）、`media.*`（媒体状态/降级/应用别名，`DeclarativeWidgetComponent` + `MediaProbe`）、`mediaSource.*`（媒体源弹窗）、`settings.*`（设置页状态词与字段提示）、`folder.*`（文件夹托盘宿主壳对话框的标签/占位/标题/按钮/选文件夹标题/校验错误）、`tray.empty`（内置文件夹兜底空态）。
+- **key 分组**：`perf.*`（系统指标，`PerfPresenter`）、`media.*`（媒体状态/降级/应用别名，`DeclarativeWidgetComponent` + `MediaProbe`）、`mediaSource.*`（媒体源切换箭头按钮文案）、`settings.*`（设置页状态词与字段提示）、`folder.*`（文件夹托盘宿主壳对话框的标签/占位/标题/按钮/选文件夹标题/校验错误）、`tray.empty`（内置文件夹兜底空态）。
 - **应用别名**：`media.app.<小写匹配片段>` 由 `WidgetRegistry` 加载 manifest 时注入 `MediaProbe`（最长片段优先）；`media.short.edge` / `media.short.chrome` 覆盖短名；`media.app.unknown` 覆盖未知应用名。
 - **文件夹作用域契约**：manifest 声明 `"kind": "folder-tray"` 且具备 `File | Shell | FileOps` 能力位即接管文件夹托盘；核心不绑定具体插件 id。创建托盘实例的默认列/行数也取自该 manifest。
 - **自声明字形**：`icon` 字段除规范别名外，支持 `"glyph:E8B7"`（4–6 位十六进制 Segoe MDL2 码点），插件无需扩充核心别名表。
 - **自声明图标角标**：`ui.iconBadges` 以图标别名为键声明 `{ "glyph": "E950", "textKey": "perf.gpu.label" }`（或 `"text": "GPU"`），宿主按表在图标中央叠加字形与角标文字；核心不内置任何插件专属图标绘制分支。`textKey` 优先于 `text`，字形省略时沿用图标别名解析。
 - **自声明动画（v2.3）**：原语/条目级 `anim` 声明 `{ "type": "rotate" | "marquee" | "pulse", "speed": <每拍推进量>, "running": <bool> }`；宿主 `AnimClock` 统一维护相位并按 `type` 套用通用几何变换（rotate 绕中心、marquee 横向循环、pulse 呼吸），**不识别任何插件语义**。`rotate` 默认 `0.6` 度/拍，`marquee`/`pulse` 默认 `1/240` 相位/拍。原 `ui.animations` 的专属速率键已废除。
 - 三个官方插件已在 `publish/widget-v3/*/manifest.json` 中声明各自 `texts` 与视觉参数，实现「插件内容归插件、核心零插件专属内容」。
+
+## 13. 原语浮层元素与元素级命令（v2.5，只增不改）
+
+`ui.primitives[].overlay[]` 在原语产出条目之上叠加通用浮层元素；宿主只做通用落位与命令回传，不识别插件语义。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `icon` | string | 图标别名（§7）或 `glyph:XXXX` |
+| `text` | string | 可选文本；为空时为纯图标元素（`iconOnly`，不继承条目文本/副文本/数值） |
+| `commandId` | string | 非空表示可交互；命中回传此命令，悬停高光只落在声明交互的元素上 |
+| `cellAnchor` | string | 自身矩形内的九宫格锚点（默认 `center`） |
+| `units` | string | `cell`（相对条目合并矩形 0..1 分数，默认）或 `px`（逻辑像素） |
+| `x` / `y` / `w` / `h` | number | 元素矩形；`w/h <= 0` 表示占满剩余 |
+
+元素按声明顺序绘制，命中按逆序（最上层优先）；未命中任何浮层元素时回退条目自身 `commandId`。
+
+## 附录 A · provider 契约（EV-17，冻结只增不改）
+
+宿主只保留舞台与冻结契约；业务能力实现全部下放插件包，官方插件与第三方同构、走同一加载路径。
+
+```csharp
+internal interface IWidgetProvider
+{
+    string Kind { get; }                       // "declarative" | "native" | "script"
+    WidgetFrame GetFrame(ProviderContext ctx); // 画面：只返回条目/元素，不绘制
+    WidgetResult Invoke(string command);       // 交互：插件声明的动作在此执行
+    void OnTick();                             // 定时：周期由插件声明
+    string GetConfig();                        // 数据：实例存储键值
+}
+```
+
+`IWidgetComponent` 是该契约在宿主内的薄适配层；`WidgetFrame` / `WidgetCommand` / `WidgetResult` / `WidgetEffect`（ABI v4 字段）只增不改。
+
+四条铁律：① 宿主核心与契约文档不出现任何具体业务能力名；② 官方插件不享有内核特权，与第三方同从 `widgets/` 加载；③ 新增功能 = 改插件或写新插件，不改宿主；④ 接口只增不改，开放分发、无审核、无审计、无 consent 门控，仅保留 `--lint` 规范校验。

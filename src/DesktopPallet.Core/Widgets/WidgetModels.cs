@@ -204,6 +204,10 @@ public sealed class WidgetFrameElement
     public float Y { get; set; }
     public float W { get; set; }
     public float H { get; set; }
+    /// <summary>仅绘制图标、不继承条目文本/副文本/数值（通用浮层按钮元素）。</summary>
+    public bool IconOnly { get; set; }
+    /// <summary>元素内容在自身矩形内的九宫格锚点；空时沿用所在条目。</summary>
+    public string CellAnchor { get; set; } = "";
 }
 
 /// <summary>

@@ -776,6 +776,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                             Anim = eAnimType,
                             AnimId = eAnimId,
                             CommandId = fe.CommandId ?? "",
+                            IconOnly = fe.IconOnly,
+                            CellAnchor = fe.CellAnchor ?? "",
                         });
                     }
                 }
@@ -1305,11 +1307,12 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         else RefreshFolder();
     }
 
-    /// <summary>外部组件条目点击：把 CommandId 作为交互命令回传组件（能力门要求 Interact）。</summary>
-    private void InvokeWidgetItem(int index)
+    /// <summary>外部组件条目点击：优先回传命中的可交互元素 CommandId，否则回退条目 CommandId。</summary>
+    private void InvokeWidgetItem(int index, float canvasX = -1f, float canvasY = -1f)
     {
         if (_external == null || index < 0 || index >= _scene.Items.Count) return;
-        InvokeWidgetCommand(_scene.Items[index].CommandId);
+        string? elementCmd = canvasX >= 0f ? _renderer?.HitElementCommand(index, canvasX, canvasY) : null;
+        InvokeWidgetCommand(!string.IsNullOrWhiteSpace(elementCmd) ? elementCmd : _scene.Items[index].CommandId);
     }
 
     /// <summary>向外部组件回传交互命令（display-list 条目与 canvas 热点共用；能力门要求 Interact）。</summary>
@@ -2662,7 +2665,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                     var (wpx, wpy) = ElemToCanvas(px, py);
                     if (widx >= 0 && widx < _scene.Items.Count && HitTestItem(wpx, wpy) == widx)
                     {
-                        InvokeWidgetItem(widx);
+                        InvokeWidgetItem(widx, wpx, wpy);
                     }
                     else
                     {
@@ -2794,8 +2797,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                     ShellOpen(item.Path);
                     return;
                 }
+                var (dcx, dcy) = ElemToCanvas(x, y);
                 Log($"widget-dblclick: {idx}");
-                InvokeWidgetItem(idx);
+                InvokeWidgetItem(idx, dcx, dcy);
             }
             return;
         }
