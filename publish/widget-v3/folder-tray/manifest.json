@@ -3,7 +3,7 @@
   "name": "文件夹托盘",
   "description": "把指定文件夹的内容按桌面标准单元格网格显示在桌面托盘；设置页可更改文件夹路径与显示/隐藏隐藏文件。",
   "author": "DesktopPallet",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "kind": "folder-tray",
   "icon": "folder",
   "entry": "",

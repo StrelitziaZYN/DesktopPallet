@@ -11,9 +11,21 @@
 | `z` | patch | UI 小改动、修复问题 |
 
 - 提交标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前 main 为 `V0.4.1`；由 `V0.4.0` 推进版本（封面改纯内存缓存并在托盘启动时一次性清理旧缓存）。
+- 当前 main 为 `V0.4.1`；widget-evo 分支为 `V0.5.0`（provider 化架构更新：宿主退为纯舞台，能力全部下放插件包 provider）。
 
 ## 更新日志
+
+### V0.5.0（2026-12-27）
+
+- **宿主退为纯舞台（provider 化重构）**：能力全部下放插件包自带 provider 进程，宿主不再内建业务能力、不再做能力位门控（`capabilities` 仅作组件管理的能力预览）。官方三插件与第三方走同一条 `widgets/` 加载路径（`provider: { kind: "native", file: "provider.exe" }` + 命名管道长度前缀 JSON 协议，含二进制附件通道）；新增 native 样例 provider 模板，script 形态预留不启用。
+  - **媒体控制插件**（dp.media-control）：`MediaProbe` / NPSM 探测迁入插件包；新增 `media.cycle:*` 切源与外延区左中/右中单尖括号箭头（`‹`/`›`）；源选择改为**内存登记顺序 + 三段式展示**（空源：空黑胶 +「没有正在播放的媒体」+ 空进度条；单源正常显示；多源显示箭头按登记顺序在后台虚拟清单切换、不落盘）；来源含暂停/停止会话。
+  - **文件夹托盘插件**（dp.folder-tray）：fs 投影 + `openFolder` 下放插件 provider。
+  - **系统资源插件**（sample.system-resource）：`SystemPerformanceProbe` / `PerfPresenter` 下放插件 provider；交互面不变；修复设置页显隐/排序不生效（enabled/order JSON 对象格式 + 字段透传）。
+- **命令路由与命令命名空间**：`shell.open:` 等命令统一路由；未匹配命令记录 `widget-invoke-unknown` 并返回 `handled=false`；`plugin-spec-v1.md` 同步 provider 模型与命令命名空间附录。
+- **组件管理统一到统一渲染/交互管线**：新增内置声明式组件 `WidgetManagerComponent`（宿主 AOT 本体内，代码构造 manifest，随启动默认加载）；保留对话框外观，组件管理窗口独占一个绘制表面（消除同 hwnd 双 DComp 表面冲突导致的空白窗）；新增通用控件原语 `control`（`toggle`/`button`/`status`）与场景构建器 `WidgetSceneBuilder`；内容改用「声明合并单元格区域 + 区域内自由排布元素」模型（左 3×3 / 右 3×4 合并区域为清单容器），行高 68px、标题下偏移一个标题行、每页 6 行，栏目标题左对齐；右栏改为汇总**全部正在运行的实例**，实例行「运行中」在上、「关闭」在下右对齐（左栏组件行「增加托盘」在下、「开关」在上右对齐，移除详情图标与左栏「运行中」）；无面板透明清单记忆保留白色面板基底，滚轮滚动 / PageUp·PageDown 翻页 + 页码指示。
+- **媒体探测健壮性**：`MediaProbe` 刷新改为单飞（同一时刻只允许一个读取任务在飞，GSMTC 无响应时不重复堆积、保留旧快照）；控制操作同样单飞；仅挂起超过 60s 才允许替换一次；避免系统媒体服务被淹后无法恢复。
+- **移除探针与诊断程序**：删除宿主 `--probe` / `--probe-grid` / `--spike` / `--screenshot` 诊断分支与 `Probe/` 目录（保留运行期 `WidgetDiag` 数据对象）；删除媒体 provider 的 `--probe-media` / `--probe-media-deep` 诊断入口与 `NpsmProbe` / `DeepProbe` / `BuildJson` 等诊断实现。
+- **其他**：`Docs/CONFIGURATION.md` 命令行表同步；`docs/WIDGET_EVO_PLAN.md` 进展更新（EV-01/03/04/17/18/19/20/21 已落地）。
 
 ### V0.4.1（2026-12-26）
 

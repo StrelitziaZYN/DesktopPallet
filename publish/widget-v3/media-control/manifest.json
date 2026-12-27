@@ -3,7 +3,7 @@
   "name": "媒体控制",
   "description": "黑胶唱片式音视频封面（播放时缓慢旋转）+ 顶部中央播放控制 + 歌曲信息与进度条；无媒体源时显示空黑胶唱片与空进度条，仅多个媒体源时显示外延区左中/右中切换箭头。",
   "author": "DesktopPallet",
-  "version": "2.0.0",
+  "version": "2.1.0",
   "kind": "media-control",
   "icon": "media",
   "entry": "",
