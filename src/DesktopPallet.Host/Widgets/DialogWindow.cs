@@ -282,28 +282,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
 
     private static uint ColorRef(uint rgb) => (rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 0xFF);
 
-    /// <summary>
-    /// 组件管理外延按钮命中：右下角外延区（区 5）= 加载插件；底部标题胶囊左侧 = 卸载插件（垃圾桶）。
-    /// 返回 TrayButton 值（BottomRight / TitleLeading）或 TrayButton.None。
-    /// </summary>
+    /// <summary>组件管理外延按钮命中：右下角外延区（区 5）= 加载插件（点击弹系统原生文件选择框）。</summary>
     private int HitManagerButton(int x, int y)
     {
         if (_mode != DialogMode.WidgetManager) return TrayButton.None;
         var chrome = CurrentChrome;
         if (chrome.BottomRight.Width > 1f && chrome.BottomRight.Contains(x, y))
             return TrayButton.BottomRight;
-        // 标题前垃圾桶：与渲染器一致的几何（紧贴标题胶囊左侧，同高）。
-        if (chrome.Title.Width > 4f * _scale)
-        {
-            float lbtnW = chrome.Title.Height, gapTitle = 2f * _scale;
-            var leadRect = new System.Drawing.RectangleF(chrome.Title.X - gapTitle - lbtnW, chrome.Title.Y, lbtnW, lbtnW);
-            if (leadRect.Contains(x, y)) return TrayButton.TitleLeading;
-        }
         return TrayButton.None;
     }
-
-    /// <summary>NCHITTEST 钩子：组件管理外延按钮区域返回 HTCLIENT（否则被 HTCAPTION 吞掉点击）。</summary>
-    protected override bool IsClientChromeAt(int x, int y) => HitManagerButton(x, y) != TrayButton.None;
 
     /// <summary>区 3 右上关闭按钮矩形：与托盘同源的 8 区外延几何（TrayChrome.Compute）。</summary>
     private System.Drawing.RectangleF CloseRect =>
@@ -818,6 +805,11 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                         if (comp >= 0) AddManagerInstance(comp);
                         return IntPtr.Zero;
                     }
+                    if (ctrl == WidgetManagerScene.ControlUnload)
+                    {
+                        if (comp >= 0) UnloadManagerItem(comp);
+                        return IntPtr.Zero;
+                    }
                     if (ctrl == WidgetManagerScene.ControlInstanceAction)
                     {
                         if (inst >= 0 && inst < _managerInstances.Count)
@@ -1190,12 +1182,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             CommandId = "mgr:loadPlugin",
             Tooltip = "加载插件（选择 .zip 安装）",
         };
-        ms.TitleLeadingButton = new WidgetSceneSlot
-        {
-            Icon = "glyph:E74D", // 垃圾桶：卸载插件
-            CommandId = "mgr:unloadPlugin",
-            Tooltip = "卸载插件（删除悬停/选中的插件包）",
-        };
         // 外延 chrome 的悬停/按下反馈走与托盘同源的 TrayButton 常量。
         ms.HoverButton = _closeHover ? TrayButton.Close : _managerBtnHover;
         ms.PressedButton = _closePressed ? TrayButton.Close : _managerBtnPressed;
@@ -1244,6 +1230,11 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         {
             int i = FindManagerItem(cmd, "mgr:add:");
             return (i, -1, WidgetManagerScene.ControlAdd, i);
+        }
+        if (cmd.StartsWith("mgr:unload:", StringComparison.Ordinal))
+        {
+            int i = FindManagerItem(cmd, "mgr:unload:");
+            return (i, -1, WidgetManagerScene.ControlUnload, i);
         }
         return (-1, -1, WidgetManagerScene.ControlNone, -1);
     }
@@ -1550,10 +1541,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         catch { return ""; }
     }
 
-    /// <summary>
-    /// 组件管理外延按钮动作：右下角（TrayButton.BottomRight）= 加载插件（系统文件选择框选 zip 安装并热重载）；
-    /// 标题前垃圾桶（TrayButton.TitleLeading）= 卸载悬停/选中的插件。
-    /// </summary>
+    /// <summary>组件管理外延按钮动作：右下角（TrayButton.BottomRight）= 加载插件（系统文件选择框选 zip 安装并热重载）。</summary>
     private void PerformManagerButton(int trayButton)
     {
         if (_manager == null) return;
@@ -1566,27 +1554,20 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             ReloadManager(_managerSelected);
             ShowManagerHint(ok ? "插件已加载" : "加载失败（包无效或校验未通过）");
             Invalidate();
-            return;
         }
-        if (trayButton == TrayButton.TitleLeading)
-        {
-            int target = _managerHover >= 0 && _managerHover < _managerItems.Count
-                ? _managerHover
-                : (_managerSelected >= 0 && _managerSelected < _managerItems.Count ? _managerSelected : -1);
-            if (target < 0)
-            {
-                ShowManagerHint("请先悬停或选择一个插件再卸载");
-                Invalidate();
-                return;
-            }
-            string id = _managerItems[target].Id;
-            string name = _managerItems[target].Name;
-            bool ok = false;
-            try { ok = _manager.UnloadPlugin(id); } catch { }
-            ReloadManager(Math.Min(target, Math.Max(0, _managerItems.Count - 1)));
-            ShowManagerHint(ok ? $"已卸载：{name}" : $"卸载失败：{name}");
-            Invalidate();
-        }
+    }
+
+    /// <summary>组件行前的垃圾桶按钮：删除该插件（停实例 + 删包 + 重扫）。</summary>
+    private void UnloadManagerItem(int index)
+    {
+        if (_manager == null || index < 0 || index >= _managerItems.Count) return;
+        string id = _managerItems[index].Id;
+        string name = _managerItems[index].Name;
+        bool ok = false;
+        try { ok = _manager.UnloadPlugin(id); } catch { }
+        ReloadManager(Math.Min(index, Math.Max(0, _managerItems.Count - 1)));
+        ShowManagerHint(ok ? $"已卸载：{name}" : $"卸载失败：{name}");
+        Invalidate();
     }
 
     /// <summary>组件管理窗口底部标题胶囊处的临时提示（3.5 秒后恢复为「组件管理」）。</summary>

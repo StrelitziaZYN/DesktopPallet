@@ -35,9 +35,6 @@ internal abstract class ShellWindow
     /// virtual：元素化后托盘窗口的 chrome 是画布坐标，命中坐标需换算后再查表。</summary>
     protected virtual int HitChromeButton(int x, int y) => FilterChromeButton(TrayChrome.HitButton(CurrentChrome, x, y));
 
-    /// <summary>外延带内可交互控件区域（按钮等）：命中测试返回 HTCLIENT 而不是 HTCAPTION。</summary>
-    protected virtual bool IsClientChromeAt(int x, int y) => false;
-
     /// <summary>子类按插件槽位声明过滤命中结果。</summary>
     protected virtual int FilterChromeButton(int button) => button;
 
@@ -70,7 +67,6 @@ internal abstract class ShellWindow
                 };
                 Win32.ScreenToClient(hWnd, ref pt);
                 if (CloseButtonRect.Contains(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
-                if (IsClientChromeAt(pt.X, pt.Y)) return new IntPtr(Win32.HTCLIENT);
                 if (pt.Y >= 0 && pt.Y < CaptionHeight) return new IntPtr(Win32.HTCAPTION);
                 return new IntPtr(Win32.HTCLIENT);
             }

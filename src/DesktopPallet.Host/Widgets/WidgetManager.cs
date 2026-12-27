@@ -131,6 +131,8 @@ internal sealed class WidgetManagerScene
     public const int ControlSwitch = 1;
     public const int ControlAdd = 2;
     public const int ControlInstanceAction = 3;
+    /// <summary>组件行前的「删除插件」垃圾桶按钮。</summary>
+    public const int ControlUnload = 4;
 
     public WidgetManagerLayout Layout { get; set; }
     public List<WidgetManagerItem> Items { get; set; } = new();

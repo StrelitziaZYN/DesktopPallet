@@ -47,8 +47,6 @@ internal static class TrayButton
     /// <summary>上外延区按钮组：TopGroupBase + 组内序号（与 8 区编号错开）。</summary>
     public const int TopGroupBase = 100;
     public const int TopGroupMax = 5;
-    /// <summary>底部标题胶囊左侧前置按钮（组件管理的「删除插件」垃圾桶）。</summary>
-    public const int TitleLeading = 110;
 }
 
 internal readonly record struct ChromeLayout(

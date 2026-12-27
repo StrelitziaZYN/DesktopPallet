@@ -176,11 +176,21 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
     {
         float y = HeaderH + row * RowH;
         float rightEdge = areaW - PadX;
-        float textW = Math.Max(40f, rightEdge - 76f - 10f - PadX);
+        // 每个插件行前放一个垃圾桶按钮（删除该插件）；文本块右移让位。
+        const float trashSize = 18f;
+        const float trashGap = 6f;
+        els.Add(new WidgetFrameElement
+        {
+            Units = "px", IconOnly = true, Icon = "glyph:E74D", // 垃圾桶
+            CommandId = "mgr:unload:" + it.Id,
+            X = PadX, Y = y + 22f, W = trashSize, H = trashSize,
+        });
+        float textX = PadX + trashSize + trashGap;
+        float textW = Math.Max(40f, rightEdge - 76f - 10f - textX);
         els.Add(new WidgetFrameElement
         {
             Units = "px", Text = it.Name, SubText = RowSubText(it), CellAnchor = "centerLeft",
-            X = PadX, Y = y + 4f, W = textW, H = 60f,
+            X = textX, Y = y + 4f, W = textW, H = 60f,
         });
         els.Add(new WidgetFrameElement
         {
