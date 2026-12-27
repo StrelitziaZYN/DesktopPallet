@@ -1058,6 +1058,8 @@ internal sealed class WidgetRenderer : IDisposable
                 return false;
             if (id == TrayButton.Path && !s.SettingsButtonVisible)
                 return false;
+            if (id == TrayButton.TitleLeading && (s.TitleLeadingButton == null || string.IsNullOrWhiteSpace(s.TitleLeadingButton.CommandId)))
+                return false;
             return true;
         }
 
@@ -1105,6 +1107,17 @@ internal sealed class WidgetRenderer : IDisposable
                 float textX = startX + iconBox + gap, textW = tw + 1f * scale;
                 glyphs.Add(() => dc.DrawText(s.Title, _titleFormat!, new Rect(textX, chrome.Title.Y, textW, chrome.Title.Height), textBrush));
             }
+        }
+        // 标题前置按钮（删除插件垃圾桶）：紧挨标题胶囊左侧，与标题同高，登记进 DisplayList 命中。
+        if (s.TitleLeadingButton != null && !string.IsNullOrWhiteSpace(s.TitleLeadingButton.CommandId)
+            && chrome.Title.Width > 4f * scale)
+        {
+            float lbtnW = chrome.Title.Height, gapTitle = 2f * scale;
+            var leadRect = new System.Drawing.RectangleF(chrome.Title.X - gapTitle - lbtnW, chrome.Title.Y, lbtnW, lbtnW);
+            DrawButtonBg(leadRect, TrayButton.TitleLeading);
+            string lg = s.TitleLeadingButton.Icon.Length > 0 ? GlyphForIcon(s.TitleLeadingButton.Icon) : "\uE74D";
+            var lr = leadRect;
+            glyphs.Add(() => dc.DrawText(lg, _btnGlyphFormat!, new Rect(lr.X, lr.Y, lr.Width, lr.Height), iconBrush));
         }
 
         DrawButtonBg(chrome.Close, TrayButton.Close);
@@ -1209,6 +1222,20 @@ internal sealed class WidgetRenderer : IDisposable
                     tipCx = zoneRect.X + zoneRect.Width / 2f;
                     tipTop = zoneRect.Y;
                     tipBottom = zoneRect.Y + zoneRect.Height;
+                }
+            }
+            else if (s.HoverButton == TrayButton.TitleLeading
+                     && s.TitleLeadingButton != null && !string.IsNullOrEmpty(s.TitleLeadingButton.Tooltip)
+                     && chrome.Title.Width > 4f * scale)
+            {
+                float lbtnW = chrome.Title.Height, gapTitle = 2f * scale;
+                var leadRect = new System.Drawing.RectangleF(chrome.Title.X - gapTitle - lbtnW, chrome.Title.Y, lbtnW, lbtnW);
+                if (leadRect.Width > 1f)
+                {
+                    tip = s.TitleLeadingButton.Tooltip;
+                    tipCx = leadRect.X + leadRect.Width / 2f;
+                    tipTop = leadRect.Y;
+                    tipBottom = leadRect.Y + leadRect.Height;
                 }
             }
             else if (s.HoverButton >= TrayButton.TopGroupBase

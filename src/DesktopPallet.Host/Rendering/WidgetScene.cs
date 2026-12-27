@@ -124,6 +124,8 @@ internal sealed class WidgetScene
     public Dictionary<int, WidgetSceneSlot> PluginSlots { get; } = new();
     /// <summary>上外延区按钮组（播放控制）：按列表顺序水平居中固定在上外延带顶部中央。</summary>
     public List<WidgetSceneSlot> TopButtons { get; } = new();
+    /// <summary>底部标题胶囊左侧的前置按钮（如组件管理的「删除插件」垃圾桶）；null 表示无。</summary>
+    public WidgetSceneSlot? TitleLeadingButton { get; set; }
     /// <summary>外部组件状态摘要（可选）；文件夹托盘为空。</summary>
     public string Status { get; set; } = "";
 

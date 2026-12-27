@@ -31,8 +31,6 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private const string ClassName = "DesktopPalletDialogWindow";
     private const uint ManagerTimerId = 1;
     private const int ManagerTimerIntervalMs = 1000;
-    /// <summary>组件管理上外延按钮组数量：加载插件 / 卸载插件。</summary>
-    private const int ManagerTopButtonCount = 2;
     private const uint HoverTimerId = 2;
     private const int HoverTimerIntervalMs = 15;
     private const uint CaretTimerId = 3;
@@ -64,9 +62,9 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private int _managerHoverControl = WidgetManagerScene.ControlNone;
     private int _managerHoverControlIndex = -1;
     private int _managerHoverDetail = -1;
-    /// <summary>组件管理上外延按钮组（0=加载插件, 1=卸载插件）的悬停/按下索引；-1 无。</summary>
-    private int _managerTopHover = -1;
-    private int _managerTopPressed = -1;
+    /// <summary>组件管理外延按钮（右下加载插件 / 标题前卸载垃圾桶）的悬停/按下 TrayButton 值；None 表示无。</summary>
+    private int _managerBtnHover = TrayButton.None;
+    private int _managerBtnPressed = TrayButton.None;
     /// <summary>组件管理底部标题胶囊的临时提示（加载/卸载结果），到时清零。</summary>
     private string _managerHintText = "";
     private long _managerHintUntil;
@@ -284,15 +282,28 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
 
     private static uint ColorRef(uint rgb) => (rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 0xFF);
 
-    /// <summary>组件管理上外延按钮组（0=加载插件, 1=卸载插件）命中；-1 无。</summary>
-    private int HitManagerTopButton(int x, int y)
+    /// <summary>
+    /// 组件管理外延按钮命中：右下角外延区（区 5）= 加载插件；底部标题胶囊左侧 = 卸载插件（垃圾桶）。
+    /// 返回 TrayButton 值（BottomRight / TitleLeading）或 TrayButton.None。
+    /// </summary>
+    private int HitManagerButton(int x, int y)
     {
-        if (_mode != DialogMode.WidgetManager) return -1;
+        if (_mode != DialogMode.WidgetManager) return TrayButton.None;
         var chrome = CurrentChrome;
-        for (int i = 0; i < chrome.TopButtonRects.Length && i < ManagerTopButtonCount; i++)
-            if (chrome.TopButtonRects[i].Contains(x, y)) return i;
-        return -1;
+        if (chrome.BottomRight.Width > 1f && chrome.BottomRight.Contains(x, y))
+            return TrayButton.BottomRight;
+        // 标题前垃圾桶：与渲染器一致的几何（紧贴标题胶囊左侧，同高）。
+        if (chrome.Title.Width > 4f * _scale)
+        {
+            float lbtnW = chrome.Title.Height, gapTitle = 2f * _scale;
+            var leadRect = new System.Drawing.RectangleF(chrome.Title.X - gapTitle - lbtnW, chrome.Title.Y, lbtnW, lbtnW);
+            if (leadRect.Contains(x, y)) return TrayButton.TitleLeading;
+        }
+        return TrayButton.None;
     }
+
+    /// <summary>NCHITTEST 钩子：组件管理外延按钮区域返回 HTCLIENT（否则被 HTCAPTION 吞掉点击）。</summary>
+    protected override bool IsClientChromeAt(int x, int y) => HitManagerButton(x, y) != TrayButton.None;
 
     /// <summary>区 3 右上关闭按钮矩形：与托盘同源的 8 区外延几何（TrayChrome.Compute）。</summary>
     private System.Drawing.RectangleF CloseRect =>
@@ -304,8 +315,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     protected override System.Drawing.RectangleF CloseButtonRect => CloseRect;
     protected override float CaptionHeight => _titleBarH;
     protected override ChromeLayout CurrentChrome =>
-        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f,
-            _mode == DialogMode.WidgetManager ? ManagerTopButtonCount : 0);
+        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f);
 
     /// <summary>指针离开：回退光向、清除关闭按钮与所有控件悬停态。</summary>
     protected override void OnPointerLeave()
@@ -327,14 +337,14 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         {
             if (_managerHover != -1 || _managerInstanceHover != -1
                 || _managerHoverControl != WidgetManagerScene.ControlNone || _managerHoverDetail != -1
-                || _managerTopHover != -1)
+                || _managerBtnHover != TrayButton.None)
             {
                 _managerHover = -1;
                 _managerInstanceHover = -1;
                 _managerHoverControl = WidgetManagerScene.ControlNone;
                 _managerHoverControlIndex = -1;
                 _managerHoverDetail = -1;
-                _managerTopHover = -1;
+                _managerBtnHover = TrayButton.None;
                 Invalidate();
             }
             return;
@@ -744,15 +754,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 if (_mode == DialogMode.WidgetManager)
                 {
                     SyncManagerHover(x, y);
-                    int topHover = HitManagerTopButton(x, y);
-                    if (topHover != _managerTopHover)
+                    int btnHover = HitManagerButton(x, y);
+                    if (btnHover != _managerBtnHover)
                     {
-                        _managerTopHover = topHover;
+                        _managerBtnHover = btnHover;
                         Invalidate();
                     }
                     bool handCursor = _managerHover >= 0 || _managerInstanceHover >= 0
                         || _managerHoverControl != WidgetManagerScene.ControlNone || closeHover
-                        || _managerTopHover >= 0;
+                        || _managerBtnHover != TrayButton.None;
                     Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(handCursor ? Win32.IDC_HAND : Win32.IDC_ARROW)));
                     EnsureMouseLeaveTracking(hWnd);
                     return IntPtr.Zero;
@@ -777,11 +787,11 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             case Win32.WM_LBUTTONDOWN:
             {
                 var (x, y) = ClientXY(lParam);
-                // 上外延按钮组（加载插件 / 卸载插件）：按下给出 pressed 反馈并捕获鼠标
-                int topDown = HitManagerTopButton(x, y);
-                if (topDown >= 0)
+                // 组件管理外延按钮（右下加载插件 / 标题前卸载垃圾桶）：按下反馈并捕获鼠标
+                int mgrBtnDown = HitManagerButton(x, y);
+                if (mgrBtnDown != TrayButton.None)
                 {
-                    _managerTopPressed = topDown;
+                    _managerBtnPressed = mgrBtnDown;
                     Win32.SetCapture(_hwnd);
                     Invalidate();
                     return IntPtr.Zero;
@@ -850,15 +860,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     if (CloseRect.Contains(cx, cy)) Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                     return IntPtr.Zero;
                 }
-                if (_managerTopPressed >= 0)
+                if (_managerBtnPressed != TrayButton.None)
                 {
-                    int pressedTop = _managerTopPressed;
-                    _managerTopPressed = -1;
+                    int pressedBtn = _managerBtnPressed;
+                    _managerBtnPressed = TrayButton.None;
                     Win32.ReleaseCapture();
                     var (tx, ty) = ClientXY(lParam);
-                    _managerTopHover = HitManagerTopButton(tx, ty);
+                    _managerBtnHover = HitManagerButton(tx, ty);
                     Invalidate();
-                    if (HitManagerTopButton(tx, ty) == pressedTop) PerformManagerTopButton(pressedTop);
+                    if (HitManagerButton(tx, ty) == pressedBtn) PerformManagerButton(pressedBtn);
                     return IntPtr.Zero;
                 }
                 if (_mode == DialogMode.WidgetManager) return IntPtr.Zero;
@@ -1171,28 +1181,24 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         ms.PointerY = _scene.PointerY;
         // 组件管理不再有「详情」图标，不显示条目级 tooltip。
         ms.HoverIndex = -1;
-        // 上外延按钮组：加载插件（+）/ 卸载插件（−）——即插即用/热插拔入口。
+        // 外延槽位：右下角（区 5）= 加载插件（打开系统文件选择框选 .zip）；标题胶囊左侧 = 卸载插件（垃圾桶）。
         ms.TopButtons.Clear();
-        ms.TopButtons.Add(new WidgetSceneSlot
+        ms.PluginSlots.Clear();
+        ms.PluginSlots[TrayZone.BottomRight] = new WidgetSceneSlot
         {
-            Icon = "glyph:E710", // Add / 加号
+            Icon = "glyph:E710", // 加号：加载插件
             CommandId = "mgr:loadPlugin",
-            Tooltip = "加载插件（选择 .zip 安装到 widgets/）",
-        });
-        ms.TopButtons.Add(new WidgetSceneSlot
+            Tooltip = "加载插件（选择 .zip 安装）",
+        };
+        ms.TitleLeadingButton = new WidgetSceneSlot
         {
-            Icon = "glyph:E738", // Remove / 减号
+            Icon = "glyph:E74D", // 垃圾桶：卸载插件
             CommandId = "mgr:unloadPlugin",
-            Tooltip = "卸载插件（删除选中/悬停插件的包）",
-        });
-        // 外延 chrome 的悬停/按下反馈走与托盘同源的 TrayButton 常量（区 3 关闭按钮 + 上外延按钮组）。
-        int pressedTopG = _managerTopPressed >= 0
-            ? TrayButton.TopGroupBase + _managerTopPressed
-            : TrayButton.None;
-        ms.HoverButton = _closeHover ? TrayButton.Close : _managerTopHover >= 0
-            ? TrayButton.TopGroupBase + _managerTopHover
-            : TrayButton.None;
-        ms.PressedButton = _closePressed ? TrayButton.Close : pressedTopG;
+            Tooltip = "卸载插件（删除悬停/选中的插件包）",
+        };
+        // 外延 chrome 的悬停/按下反馈走与托盘同源的 TrayButton 常量。
+        ms.HoverButton = _closeHover ? TrayButton.Close : _managerBtnHover;
+        ms.PressedButton = _closePressed ? TrayButton.Close : _managerBtnPressed;
         _managerRenderer.Draw(ms);
     }
 
@@ -1544,11 +1550,14 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         catch { return ""; }
     }
 
-    /// <summary>组件管理上外延按钮动作：0=加载插件（选 zip 安装并热重载），1=卸载选中/悬停插件。</summary>
-    private void PerformManagerTopButton(int index)
+    /// <summary>
+    /// 组件管理外延按钮动作：右下角（TrayButton.BottomRight）= 加载插件（系统文件选择框选 zip 安装并热重载）；
+    /// 标题前垃圾桶（TrayButton.TitleLeading）= 卸载悬停/选中的插件。
+    /// </summary>
+    private void PerformManagerButton(int trayButton)
     {
         if (_manager == null) return;
-        if (index == 0)
+        if (trayButton == TrayButton.BottomRight)
         {
             string zip = PickPluginZipPath(_hwnd, "选择插件包 (.zip)");
             if (zip.Length == 0) return;
@@ -1559,7 +1568,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             Invalidate();
             return;
         }
-        if (index == 1)
+        if (trayButton == TrayButton.TitleLeading)
         {
             int target = _managerHover >= 0 && _managerHover < _managerItems.Count
                 ? _managerHover
