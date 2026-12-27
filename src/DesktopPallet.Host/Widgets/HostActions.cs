@@ -28,6 +28,12 @@ internal sealed class HostActions
     public Action<string> Log { get; init; } = _ => { };
     public Action Reload { get; init; } = () => { };
 
+    // ---- 插件即插即用/热插拔（组件管理「加载插件 / 卸载插件」）----
+    /// <summary>从 zip 加载插件包；返回是否成功。</summary>
+    public Func<string, bool> LoadPlugin { get; init; } = _ => false;
+    /// <summary>按插件 id 卸载并删除包；返回是否成功。</summary>
+    public Func<string, bool> UnloadPlugin { get; init; } = _ => false;
+
     /// <summary>组件管理上下文只是本门面的一个视图，不再单独定义操作实现。</summary>
     public WidgetManagerContext AsManagerView() => new()
     {
@@ -39,6 +45,8 @@ internal sealed class HostActions
         StartInstance = StartInstance,
         RuntimeSummary = RuntimeSummary,
         RejectedCount = RejectedCount,
+        LoadPlugin = LoadPlugin,
+        UnloadPlugin = UnloadPlugin,
     };
 
     /// <summary>对话框保存后的统一动作（原 ResidentHost.OnDialogSaved）。</summary>

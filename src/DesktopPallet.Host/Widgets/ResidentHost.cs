@@ -24,6 +24,8 @@ internal sealed class ResidentHost : IDisposable
     private readonly WidgetDiag _diag = new();
     private TrayIcon? _tray;
     private FileSystemWatcher? _configWatcher;
+    private FileSystemWatcher? _widgetsWatcher;
+    private int _widgetsScanGen;
     private System.Threading.Timer? _metricsPoll;
     private readonly object _iconSigGate = new();
     private string _iconSig = "";
@@ -51,6 +53,8 @@ internal sealed class ResidentHost : IDisposable
             RejectedCount = () => _registry?.LoadErrors.Count ?? 0,
             Log = WriteLog,
             Reload = Reload,
+            LoadPlugin = LoadPluginZip,
+            UnloadPlugin = UnloadPluginById,
         };
         try
         {
@@ -68,6 +72,7 @@ internal sealed class ResidentHost : IDisposable
 
         MigrateFolderTraysToWidget();
         StartConfigWatcher();
+        StartWidgetsWatcher();
         StartMetricsPoll();
         Reload();
     }
@@ -489,6 +494,108 @@ internal sealed class ResidentHost : IDisposable
         catch { }
     }
 
+    /// <summary>
+    /// 监视 widgets/ 目录（即插即用/热插拔）：新放入或删除插件 zip（或开发目录）后防抖重扫注册表并重载窗口。
+    /// 仅监听 zip 与目录名变化；重扫会清空模板并重新 DiscoverAndLoad。
+    /// </summary>
+    private void StartWidgetsWatcher()
+    {
+        try
+        {
+            string dir = ConfigPaths.WidgetsDirectory;
+            Directory.CreateDirectory(dir);
+            _widgetsWatcher = new FileSystemWatcher(dir)
+            {
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
+                IncludeSubdirectories = false,
+                Filter = "",
+            };
+            _widgetsWatcher.Changed += OnWidgetsDirEvent;
+            _widgetsWatcher.Created += OnWidgetsDirEvent;
+            _widgetsWatcher.Deleted += OnWidgetsDirEvent;
+            _widgetsWatcher.Renamed += OnWidgetsDirRenamed;
+            _widgetsWatcher.EnableRaisingEvents = true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("widgets-watcher: " + ex.Message);
+        }
+    }
+
+    private void OnWidgetsDirEvent(object sender, FileSystemEventArgs e)
+    {
+        if (_disposed) return;
+        // 只对 .zip 包与开发目录 manifest 变化做出反应（忽略 config 目录与临时文件）
+        string name = e.Name ?? "";
+        if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)
+            && !name.EndsWith("manifest.json", StringComparison.OrdinalIgnoreCase)
+            && !string.IsNullOrEmpty(Path.GetExtension(name))) return;
+        ScheduleWidgetsRescan();
+    }
+
+    private void OnWidgetsDirRenamed(object sender, RenamedEventArgs e) => OnWidgetsDirEvent(sender, e);
+
+    private void ScheduleWidgetsRescan()
+    {
+        if (_disposed) return;
+        int gen = ++_widgetsScanGen;
+        // 防抖 700ms 后经托盘消息（UI 线程）触发配置重载路径：ReloadCore 会按最新注册表重建窗口。
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(700).ConfigureAwait(false);
+            if (_disposed || Volatile.Read(ref _widgetsScanGen) != gen) return;
+            _tray?.PostConfigReload();
+        });
+    }
+
+    /// <summary>加载插件包（即插即用）：校验 zip → 安装到 widgets/ → 重扫注册表 → 重载窗口。</summary>
+    private bool LoadPluginZip(string zipPath)
+    {
+        try
+        {
+            if (_registry == null) { WriteLog("plugin-load: registry missing"); return false; }
+            var (ok, msg, id) = _registry.InstallPackage(zipPath);
+            WriteLog($"plugin-load {Path.GetFileName(zipPath)} -> id={id} ok={ok} msg={msg}");
+            if (!ok) return false;
+            _registry.Rescan();
+            Reload();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("plugin-load-fail: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>卸载插件包：先停掉该插件的所有窗口/实例，再删除 widgets/ 下的包并重扫。</summary>
+    private bool UnloadPluginById(string id)
+    {
+        try
+        {
+            if (_registry == null) { WriteLog("plugin-unload: registry missing"); return false; }
+            // 停掉该插件的所有实例窗口（释放 provider 进程与文件占用）
+            var cfg = _store.Load();
+            foreach (var w in cfg.Widgets.Where(w => !w.IsFolder && string.Equals(w.WidgetId, id, StringComparison.OrdinalIgnoreCase)).ToList())
+            {
+                if (_windows.ContainsKey(w.Id)) RemoveWindow(w.Id);
+                if (w.Visible) { w.Visible = false; }
+            }
+            _store.Save(cfg);
+            var (ok, msg, removed) = _registry.UninstallPackage(id);
+            WriteLog($"plugin-unload {id} ok={ok} msg={msg} removed={removed.Count}");
+            if (!ok) return false;
+            _registry.Rescan();
+            Reload();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("plugin-unload-fail: " + ex.Message);
+            return false;
+        }
+    }
+
     private void StartConfigWatcher()
     {
         try
@@ -823,6 +930,15 @@ internal sealed class ResidentHost : IDisposable
             {
                 _configWatcher.EnableRaisingEvents = false;
                 _configWatcher.Dispose();
+            }
+        }
+        catch { }
+        try
+        {
+            if (_widgetsWatcher != null)
+            {
+                _widgetsWatcher.EnableRaisingEvents = false;
+                _widgetsWatcher.Dispose();
             }
         }
         catch { }

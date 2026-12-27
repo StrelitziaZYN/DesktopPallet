@@ -9,6 +9,7 @@ using DesktopPallet.Host.Services;
 using Windows.Win32;
 using Windows.Win32.Foundation;
 using Windows.Win32.UI.Shell;
+using Windows.Win32.UI.Shell.Common;
 
 namespace DesktopPallet.Host.Widgets;
 
@@ -30,6 +31,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private const string ClassName = "DesktopPalletDialogWindow";
     private const uint ManagerTimerId = 1;
     private const int ManagerTimerIntervalMs = 1000;
+    /// <summary>组件管理上外延按钮组数量：加载插件 / 卸载插件。</summary>
+    private const int ManagerTopButtonCount = 2;
     private const uint HoverTimerId = 2;
     private const int HoverTimerIntervalMs = 15;
     private const uint CaretTimerId = 3;
@@ -61,6 +64,13 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private int _managerHoverControl = WidgetManagerScene.ControlNone;
     private int _managerHoverControlIndex = -1;
     private int _managerHoverDetail = -1;
+    /// <summary>组件管理上外延按钮组（0=加载插件, 1=卸载插件）的悬停/按下索引；-1 无。</summary>
+    private int _managerTopHover = -1;
+    private int _managerTopPressed = -1;
+    /// <summary>组件管理底部标题胶囊的临时提示（加载/卸载结果），到时清零。</summary>
+    private string _managerHintText = "";
+    private long _managerHintUntil;
+    private System.Threading.Timer? _managerHintTimer;
     private readonly IntPtr _hwnd;
     private uint _dpi;
     private DesktopMetrics _metrics;
@@ -274,6 +284,16 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
 
     private static uint ColorRef(uint rgb) => (rgb & 0xFF) << 16 | (rgb & 0xFF00) | (rgb >> 16 & 0xFF);
 
+    /// <summary>组件管理上外延按钮组（0=加载插件, 1=卸载插件）命中；-1 无。</summary>
+    private int HitManagerTopButton(int x, int y)
+    {
+        if (_mode != DialogMode.WidgetManager) return -1;
+        var chrome = CurrentChrome;
+        for (int i = 0; i < chrome.TopButtonRects.Length && i < ManagerTopButtonCount; i++)
+            if (chrome.TopButtonRects[i].Contains(x, y)) return i;
+        return -1;
+    }
+
     /// <summary>区 3 右上关闭按钮矩形：与托盘同源的 8 区外延几何（TrayChrome.Compute）。</summary>
     private System.Drawing.RectangleF CloseRect =>
         ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f).Close;
@@ -284,7 +304,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     protected override System.Drawing.RectangleF CloseButtonRect => CloseRect;
     protected override float CaptionHeight => _titleBarH;
     protected override ChromeLayout CurrentChrome =>
-        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f);
+        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f,
+            _mode == DialogMode.WidgetManager ? ManagerTopButtonCount : 0);
 
     /// <summary>指针离开：回退光向、清除关闭按钮与所有控件悬停态。</summary>
     protected override void OnPointerLeave()
@@ -305,13 +326,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         if (_mode == DialogMode.WidgetManager)
         {
             if (_managerHover != -1 || _managerInstanceHover != -1
-                || _managerHoverControl != WidgetManagerScene.ControlNone || _managerHoverDetail != -1)
+                || _managerHoverControl != WidgetManagerScene.ControlNone || _managerHoverDetail != -1
+                || _managerTopHover != -1)
             {
                 _managerHover = -1;
                 _managerInstanceHover = -1;
                 _managerHoverControl = WidgetManagerScene.ControlNone;
                 _managerHoverControlIndex = -1;
                 _managerHoverDetail = -1;
+                _managerTopHover = -1;
                 Invalidate();
             }
             return;
@@ -721,8 +744,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 if (_mode == DialogMode.WidgetManager)
                 {
                     SyncManagerHover(x, y);
+                    int topHover = HitManagerTopButton(x, y);
+                    if (topHover != _managerTopHover)
+                    {
+                        _managerTopHover = topHover;
+                        Invalidate();
+                    }
                     bool handCursor = _managerHover >= 0 || _managerInstanceHover >= 0
-                        || _managerHoverControl != WidgetManagerScene.ControlNone || closeHover;
+                        || _managerHoverControl != WidgetManagerScene.ControlNone || closeHover
+                        || _managerTopHover >= 0;
                     Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(handCursor ? Win32.IDC_HAND : Win32.IDC_ARROW)));
                     EnsureMouseLeaveTracking(hWnd);
                     return IntPtr.Zero;
@@ -747,6 +777,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             case Win32.WM_LBUTTONDOWN:
             {
                 var (x, y) = ClientXY(lParam);
+                // 上外延按钮组（加载插件 / 卸载插件）：按下给出 pressed 反馈并捕获鼠标
+                int topDown = HitManagerTopButton(x, y);
+                if (topDown >= 0)
+                {
+                    _managerTopPressed = topDown;
+                    Win32.SetCapture(_hwnd);
+                    Invalidate();
+                    return IntPtr.Zero;
+                }
                 // 区 3 关闭按钮：按下给出 pressed 反馈
                 if (CloseRect.Contains(x, y))
                 {
@@ -809,6 +848,17 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     var (cx, cy) = ClientXY(lParam);
                     Invalidate();
                     if (CloseRect.Contains(cx, cy)) Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
+                    return IntPtr.Zero;
+                }
+                if (_managerTopPressed >= 0)
+                {
+                    int pressedTop = _managerTopPressed;
+                    _managerTopPressed = -1;
+                    Win32.ReleaseCapture();
+                    var (tx, ty) = ClientXY(lParam);
+                    _managerTopHover = HitManagerTopButton(tx, ty);
+                    Invalidate();
+                    if (HitManagerTopButton(tx, ty) == pressedTop) PerformManagerTopButton(pressedTop);
                     return IntPtr.Zero;
                 }
                 if (_mode == DialogMode.WidgetManager) return IntPtr.Zero;
@@ -1088,7 +1138,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         ms.AccentR = _scene.AccentR;
         ms.AccentG = _scene.AccentG;
         ms.AccentB = _scene.AccentB;
-        ms.Title = frame.Title;
+        if (_managerHintText.Length > 0 && Environment.TickCount64 < _managerHintUntil)
+        {
+            ms.Title = _managerHintText;
+        }
+        else
+        {
+            _managerHintText = "";
+            ms.Title = frame.Title;
+        }
         ms.TitleIcon = frame.Icon;
         ms.Status = frame.Status;
         ms.IsExternal = true;
@@ -1113,9 +1171,28 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         ms.PointerY = _scene.PointerY;
         // 组件管理不再有「详情」图标，不显示条目级 tooltip。
         ms.HoverIndex = -1;
-        // 外延 chrome 的悬停/按下反馈走与托盘同源的 TrayButton 常量（区 3 关闭按钮）。
-        ms.HoverButton = _closeHover ? TrayButton.Close : TrayButton.None;
-        ms.PressedButton = _closePressed ? TrayButton.Close : TrayButton.None;
+        // 上外延按钮组：加载插件（+）/ 卸载插件（−）——即插即用/热插拔入口。
+        ms.TopButtons.Clear();
+        ms.TopButtons.Add(new WidgetSceneSlot
+        {
+            Icon = "glyph:E710", // Add / 加号
+            CommandId = "mgr:loadPlugin",
+            Tooltip = "加载插件（选择 .zip 安装到 widgets/）",
+        });
+        ms.TopButtons.Add(new WidgetSceneSlot
+        {
+            Icon = "glyph:E738", // Remove / 减号
+            CommandId = "mgr:unloadPlugin",
+            Tooltip = "卸载插件（删除选中/悬停插件的包）",
+        });
+        // 外延 chrome 的悬停/按下反馈走与托盘同源的 TrayButton 常量（区 3 关闭按钮 + 上外延按钮组）。
+        int pressedTopG = _managerTopPressed >= 0
+            ? TrayButton.TopGroupBase + _managerTopPressed
+            : TrayButton.None;
+        ms.HoverButton = _closeHover ? TrayButton.Close : _managerTopHover >= 0
+            ? TrayButton.TopGroupBase + _managerTopHover
+            : TrayButton.None;
+        ms.PressedButton = _closePressed ? TrayButton.Close : pressedTopG;
         _managerRenderer.Draw(ms);
     }
 
@@ -1423,6 +1500,113 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         {
             return "";
         }
+    }
+
+    /// <summary>打开系统文件选择器（IFileOpenDialog，选单个 .zip 插件包）；取消/失败返回空串。</summary>
+    private static unsafe string PickPluginZipPath(IntPtr owner, string title)
+    {
+        try
+        {
+            var clsid = new Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7");
+            var iid = typeof(IFileOpenDialog).GUID;
+            int hr = Win32.CoCreateInstance(ref clsid, IntPtr.Zero, 1 /*CLSCTX_INPROC_SERVER*/, ref iid, out var pDlg);
+            if (hr < 0 || pDlg == IntPtr.Zero) return "";
+            var dlg = (IFileOpenDialog*)pDlg;
+            try
+            {
+                FILEOPENDIALOGOPTIONS opts;
+                dlg->GetOptions(&opts);
+                dlg->SetOptions(opts | FILEOPENDIALOGOPTIONS.FOS_FORCEFILESYSTEM | FILEOPENDIALOGOPTIONS.FOS_FILEMUSTEXIST | FILEOPENDIALOGOPTIONS.FOS_PATHMUSTEXIST);
+                fixed (char* pTitle = title)
+                {
+                    dlg->SetTitle(pTitle);
+                }
+                // 过滤器：插件包 (*.zip)
+                fixed (char* pName = "插件包 (*.zip)")
+                fixed (char* pSpec = "*.zip")
+                {
+                    var filter = new COMDLG_FILTERSPEC { pszName = pName, pszSpec = pSpec };
+                    dlg->SetFileTypes(1, &filter);
+                }
+                if (dlg->Show(new HWND(owner)).Failed) return "";
+                IShellItem* item = null;
+                if (dlg->GetResult(&item).Failed || item == null) return "";
+                try
+                {
+                    var hrName = item->GetDisplayName(SIGDN.SIGDN_FILESYSPATH, out var pszPath);
+                    if (hrName.Succeeded && pszPath.Value != null) return pszPath.ToString() ?? "";
+                    return "";
+                }
+                finally { item->Release(); }
+            }
+            finally { dlg->Release(); }
+        }
+        catch { return ""; }
+    }
+
+    /// <summary>组件管理上外延按钮动作：0=加载插件（选 zip 安装并热重载），1=卸载选中/悬停插件。</summary>
+    private void PerformManagerTopButton(int index)
+    {
+        if (_manager == null) return;
+        if (index == 0)
+        {
+            string zip = PickPluginZipPath(_hwnd, "选择插件包 (.zip)");
+            if (zip.Length == 0) return;
+            bool ok = false;
+            try { ok = _manager.LoadPlugin(zip); } catch { }
+            ReloadManager(_managerSelected);
+            ShowManagerHint(ok ? "插件已加载" : "加载失败（包无效或校验未通过）");
+            Invalidate();
+            return;
+        }
+        if (index == 1)
+        {
+            int target = _managerHover >= 0 && _managerHover < _managerItems.Count
+                ? _managerHover
+                : (_managerSelected >= 0 && _managerSelected < _managerItems.Count ? _managerSelected : -1);
+            if (target < 0)
+            {
+                ShowManagerHint("请先悬停或选择一个插件再卸载");
+                Invalidate();
+                return;
+            }
+            string id = _managerItems[target].Id;
+            string name = _managerItems[target].Name;
+            bool ok = false;
+            try { ok = _manager.UnloadPlugin(id); } catch { }
+            ReloadManager(Math.Min(target, Math.Max(0, _managerItems.Count - 1)));
+            ShowManagerHint(ok ? $"已卸载：{name}" : $"卸载失败：{name}");
+            Invalidate();
+        }
+    }
+
+    /// <summary>组件管理窗口底部标题胶囊处的临时提示（3.5 秒后恢复为「组件管理」）。</summary>
+    private void ShowManagerHint(string text)
+    {
+        _managerHintText = text;
+        _managerHintUntil = Environment.TickCount64 + 3500;
+        SyncManagerHintTimer();
+    }
+
+    private void SyncManagerHintTimer()
+    {
+        if (_managerHintText.Length == 0) return;
+        long remain = _managerHintUntil - Environment.TickCount64;
+        if (remain <= 0)
+        {
+            _managerHintText = "";
+            return;
+        }
+        try
+        {
+            _managerHintTimer?.Dispose();
+            _managerHintTimer = new System.Threading.Timer(_ =>
+            {
+                _managerHintTimer?.Dispose();
+                _managerHintTimer = null;
+            }, null, (int)remain + 50, Timeout.Infinite);
+        }
+        catch { }
     }
 
     private void ShowError(string message)
