@@ -31,8 +31,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     private bool _disposed;
     private long _sequence;
     private int _hiddenSkipped;
-    // perf 指标条目：单击条目时把详情（tooltip）作为状态栏文案短暂展示（对齐旧系统资源脚本行为）。
-    private readonly Dictionary<string, string> _perfTooltips = new(StringComparer.Ordinal);
     private string _statusOverride = "";
     private long _statusOverrideAt;
     /// <summary>宿主实时下发的托盘网格尺寸（resize 后更新；0 = 未下发，回退创建时配置）。</summary>
@@ -191,19 +189,11 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         AppendZoneSlots(frame);
         if (ui == null) return frame;
 
-        using var perfDoc = (ui.Primitives.Any(p => p != null && (p.Type == "items" && p.Source == "perf"
-                || p.Type == "value" || p.Type == "progress"))
-                && (_descriptor.Capabilities & WidgetCapability.Performance) != 0)
-            ? JsonDocument.Parse(SystemPerformanceProbe.Shared.TryGetSnapshot(500))
-            : null;
-        var perfRoot = perfDoc?.RootElement ?? default;
-
         _hiddenSkipped = 0;
-        _perfTooltips.Clear();
         foreach (var p in ui.Primitives)
         {
             if (p == null) continue;
-            AppendPrimitive(frame.Items, p, perfRoot);
+            AppendPrimitive(frame.Items, p);
         }
         // 条目全部被隐藏过滤跳过时使用专用占位文案（如「此文件夹仅包含隐藏项目」）。
         if (frame.Items.Count == 0 && _hiddenSkipped > 0 && !string.IsNullOrWhiteSpace(ui.EmptyTextHidden))
@@ -300,14 +290,14 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         if (!string.IsNullOrWhiteSpace(it.CellAnchor)) item.CellAnchor = it.CellAnchor;
     }
 
-    private void AppendPrimitive(List<WidgetFrameItem> items, WidgetPrimitiveDef p, JsonElement perfRoot)
+    private void AppendPrimitive(List<WidgetFrameItem> items, WidgetPrimitiveDef p)
     {
         string type = (p.Type ?? "").Trim().ToLowerInvariant();
         int start = items.Count;
         switch (type)
         {
             case "items":
-                AppendItemsSource(items, p, perfRoot);
+                AppendItemsSource(items, p);
                 break;
             case "media":
                 AppendMediaItems(items);
@@ -325,41 +315,23 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 });
                 break;
             case "value":
-                if (TryGetPerfValue(perfRoot, p.Field, out double vv))
-                {
-                    items.Add(new WidgetFrameItem
-                    {
-                        Text = string.IsNullOrWhiteSpace(p.Text) ? p.Field : p.Text,
-                        SubText = FormatPerfValue(vv, p),
-                        Icon = p.Icon ?? "",
-                        Tooltip = p.Tooltip ?? "",
-                    });
-                }
-                else
-                {
-                    items.Add(new WidgetFrameItem
-                    {
-                        Text = string.IsNullOrWhiteSpace(p.Text) ? p.Field : p.Text,
-                        SubText = "--",
-                        Icon = p.Icon ?? "",
-                        Tooltip = p.Tooltip ?? "",
-                    });
-                }
-                break;
             case "progress":
-                if (TryGetPerfValue(perfRoot, p.Field, out double pv))
+            {
+                // 通用数值/进度原语：数值来自实例存储（任何 provider 均可写回），宿主不内置任何数据源。
+                string raw = _store.GetString(p.Field ?? "", "");
+                bool has = double.TryParse(raw, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out double v);
+                string sub = has ? v.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + (p.Unit ?? "") : "--";
+                items.Add(new WidgetFrameItem
                 {
-                    double norm = NormalizeProgress(pv, p);
-                    items.Add(new WidgetFrameItem
-                    {
-                        Text = string.IsNullOrWhiteSpace(p.Text) ? p.Field : p.Text,
-                        SubText = FormatPerfValue(pv, p),
-                        Icon = p.Icon ?? "",
-                        Value = norm,
-                        Tooltip = p.Tooltip ?? "",
-                    });
-                }
+                    Text = string.IsNullOrWhiteSpace(p.Text) ? (p.Field ?? "") : p.Text,
+                    SubText = sub,
+                    Icon = p.Icon ?? "",
+                    Value = type == "progress" && has ? NormalizeProgress(v, p) : -1,
+                    Tooltip = p.Tooltip ?? "",
+                });
                 break;
+            }
             case "text":
                 items.Add(new WidgetFrameItem
                 {
@@ -427,7 +399,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         item.Elements = elements;
     }
 
-    private void AppendItemsSource(List<WidgetFrameItem> items, WidgetPrimitiveDef p, JsonElement perfRoot)
+    private void AppendItemsSource(List<WidgetFrameItem> items, WidgetPrimitiveDef p)
     {
         string src = (p.Source ?? "").Trim().ToLowerInvariant();
         switch (src)
@@ -466,9 +438,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                     });
                 }
                 break;
-            case "perf":
-                AppendPerfItems(items, p, perfRoot);
-                break;
             case "media":
                 AppendMediaItems(items);
                 break;
@@ -492,115 +461,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     }
 
     /// <summary>
-    /// items.source=perf：由 PerfPresenter 生成完整指标条目后，按 orderField（存储的 id 数组）
-    /// 合并排序（未知/新指标按默认顺序追加到末尾），并按 enabledField（存储的 { id: bool } 对象）
-    /// 跳过显式关闭的指标；默认全部显示。
-    /// </summary>
-    private void AppendPerfItems(List<WidgetFrameItem> output, WidgetPrimitiveDef p, JsonElement perfRoot)
-    {
-        var raw = new List<WidgetFrameItem>();
-        PerfPresenter.BuildItems(raw, perfRoot, _manifest);
-        foreach (var it in raw)
-        {
-            if (!string.IsNullOrEmpty(it.CommandId)) _perfTooltips[it.CommandId] = it.Tooltip;
-        }
-        var ordered = OrderPerfItems(raw, p.OrderField ?? "");
-        Dictionary<string, bool>? enabled = string.IsNullOrWhiteSpace(p.EnabledField)
-            ? null
-            : ReadEnabledMap(p.EnabledField!);
-        foreach (var it in ordered)
-        {
-            if (enabled != null && enabled.TryGetValue(it.CommandId, out bool on) && !on) continue;
-            output.Add(it);
-        }
-    }
-
-    private List<WidgetFrameItem> OrderPerfItems(List<WidgetFrameItem> raw, string orderKey)
-    {
-        if (string.IsNullOrWhiteSpace(orderKey)) return raw;
-        var ids = MergePerfOrder(raw, orderKey);
-        var map = new Dictionary<string, WidgetFrameItem>(StringComparer.Ordinal);
-        foreach (var it in raw)
-            if (!string.IsNullOrEmpty(it.CommandId) && !map.ContainsKey(it.CommandId)) map[it.CommandId] = it;
-        var result = new List<WidgetFrameItem>(ids.Count);
-        foreach (var id in ids)
-            if (map.TryGetValue(id, out var it)) result.Add(it);
-        return result;
-    }
-
-    /// <summary>合并保存顺序与默认顺序：保留已保存的相对顺序（丢弃已不存在的指标），新指标按默认顺序追加。</summary>
-    private List<string> MergePerfOrder(List<WidgetFrameItem> raw, string orderKey)
-    {
-        var defaults = new List<string>(raw.Count);
-        foreach (var it in raw)
-            if (!string.IsNullOrEmpty(it.CommandId) && !defaults.Contains(it.CommandId)) defaults.Add(it.CommandId);
-        var merged = new List<string>();
-        if (!string.IsNullOrWhiteSpace(orderKey))
-        {
-            foreach (var id in _store.GetStringList(orderKey))
-                if (defaults.Contains(id) && !merged.Contains(id)) merged.Add(id);
-        }
-        foreach (var id in defaults)
-            if (!merged.Contains(id)) merged.Add(id);
-        return merged;
-    }
-
-    private Dictionary<string, bool> ReadEnabledMap(string key)
-    {
-        var map = new Dictionary<string, bool>(StringComparer.Ordinal);
-        var raw = _store.GetRaw(key);
-        if (string.IsNullOrWhiteSpace(raw)) return map;
-        try
-        {
-            using var doc = JsonDocument.Parse(raw);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object)
-            {
-                foreach (var prop in doc.RootElement.EnumerateObject())
-                {
-                    if (prop.Value.ValueKind == JsonValueKind.True || prop.Value.ValueKind == JsonValueKind.False)
-                        map[prop.Name] = prop.Value.GetBoolean();
-                }
-            }
-        }
-        catch { }
-        return map;
-    }
-
-    private void WriteEnabledMap(string key, Dictionary<string, bool> map)
-    {
-        var sb = new StringBuilder(64);
-        sb.Append('{');
-        bool first = true;
-        foreach (var kv in map)
-        {
-            if (!first) sb.Append(',');
-            first = false;
-            JsonText.AppendString(sb, kv.Key);
-            sb.Append(':').Append(kv.Value ? "true" : "false");
-        }
-        sb.Append('}');
-        _store.SetRaw(key, sb.ToString());
-    }
-
-    private List<WidgetFrameItem> BuildPerfRawItems()
-    {
-        var raw = new List<WidgetFrameItem>();
-        if ((_descriptor.Capabilities & WidgetCapability.Performance) == 0) return raw;
-        using var perfDoc = JsonDocument.Parse(SystemPerformanceProbe.Shared.TryGetSnapshot(500));
-        PerfPresenter.BuildItems(raw, perfDoc.RootElement, _manifest);
-        return raw;
-    }
-
-    private WidgetSettingField? FindPerfItemsField()
-    {
-        var fields = _manifest.Settings?.Fields;
-        if (fields == null) return null;
-        foreach (var f in fields)
-            if (f != null && string.Equals((f.Type ?? "").Trim(), "perfItems", StringComparison.OrdinalIgnoreCase))
-                return f;
-        return null;
-    }
-
     private void AppendMediaItems(List<WidgetFrameItem> items)
     {
         if ((_descriptor.Capabilities & WidgetCapability.Media) == 0) return;
@@ -919,31 +779,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                     }
                     break;
                 }
-                case "perfitems":
-                {
-                    // 系统指标逐项显隐 + 拖拽排序（v2.0）：列表来自 PerfPresenter 与 orderField/enabledField 合并结果。
-                    var raw = BuildPerfRawItems();
-                    var ordered = OrderPerfItems(raw, f.OrderField ?? "");
-                    var enabledMap = string.IsNullOrWhiteSpace(f.EnabledField)
-                        ? new Dictionary<string, bool>(StringComparer.Ordinal)
-                        : ReadEnabledMap(f.EnabledField!);
-                    foreach (var it in ordered)
-                    {
-                        string id = it.CommandId;
-                        if (id.Length == 0) continue;
-                        bool on = !(enabledMap.TryGetValue(id, out bool v) && !v);
-                        frame.Items.Add(new WidgetFrameItem
-                        {
-                            Text = it.Text,
-                            SubText = _manifest.Text(on ? "settings.shown" : "settings.hidden", on ? "Shown" : "Hidden"),
-                            Icon = it.Icon,
-                            CommandId = "setting:perf-toggle:" + id,
-                            Tooltip = _manifest.Text(on ? "settings.clickHide" : "settings.clickShow",
-                                on ? "Click to hide" : "Click to show") + " · " + _manifest.Text("settings.dragSort", "Drag to sort"),
-                        });
-                    }
-                    break;
-                }
                 case "folder":
                 {
                     // 实例文件夹路径（v1.3）：显示当前 folderPath，点击由宿主弹出更改路径对话框。
@@ -1074,11 +909,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         if ((_descriptor.Capabilities & WidgetCapability.Interact) == 0) return new WidgetResult { Handled = false };
         lock (_gate)
         {
-            if (id.StartsWith("reorder:", StringComparison.Ordinal))
-            {
-                HandlePerfReorder(id);
-                return new WidgetResult { Handled = true };
-            }
             if (id == "settings")
             {
                 _settingsMode = true;
@@ -1133,34 +963,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 catch (Exception ex) { Log("pick-folder-fail: " + ex.Message); }
                 return new WidgetResult { Handled = true };
             }
-            // 指标条目单击：退出设置并将该项详情作为状态栏文案短暂展示。
-            if (_perfTooltips.TryGetValue(id, out string? tip))
-            {
-                _settingsMode = false;
-                _statusOverride = tip;
-                _statusOverrideAt = Environment.TickCount64;
-                return new WidgetResult { Handled = true };
-            }
         }
         return new WidgetResult { Handled = true };
-    }
-
-    /// <summary>perfItems 设置页拖拽排序：reorder:&lt;from&gt;:&lt;to&gt; 作用于合并后的完整指标顺序并写回 orderField。</summary>
-    private void HandlePerfReorder(string id)
-    {
-        if (!_settingsMode) return;
-        var f = FindPerfItemsField();
-        if (f == null || string.IsNullOrWhiteSpace(f.OrderField)) return;
-        var parts = id.Split(':');
-        if (parts.Length != 3) return;
-        if (!int.TryParse(parts[1], out int from) || !int.TryParse(parts[2], out int to)) return;
-        var raw = BuildPerfRawItems();
-        var order = MergePerfOrder(raw, f.OrderField);
-        if (from < 0 || to < 0 || from >= order.Count || to >= order.Count || from == to) return;
-        string moved = order[from];
-        order.RemoveAt(from);
-        order.Insert(to, moved);
-        _store.SetStringList(f.OrderField, order);
     }
 
     private void HandleSettingCommand(string id)
@@ -1184,17 +988,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             int idx = f.Options.IndexOf(current);
             int next = (idx + 1) % f.Options.Count;
             _store.SetString(key, f.Options[next]);
-            return;
-        }
-        if (rest.StartsWith("perf-toggle:", StringComparison.Ordinal))
-        {
-            string metricId = rest.Substring("perf-toggle:".Length);
-            var pf = FindPerfItemsField();
-            if (pf == null || string.IsNullOrWhiteSpace(pf.EnabledField)) return;
-            var map = ReadEnabledMap(pf.EnabledField);
-            bool on = !(map.TryGetValue(metricId, out bool v) && !v);
-            map[metricId] = !on;
-            WriteEnabledMap(pf.EnabledField, map);
             return;
         }
         if (rest.StartsWith("multi-all:", StringComparison.Ordinal))
@@ -1283,35 +1076,14 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
 
     // ---------------- 小工具 ----------------
 
-    private static bool TryGetPerfValue(JsonElement root, string field, out double value)
-    {
-        value = 0;
-        if (root.ValueKind != JsonValueKind.Object || string.IsNullOrWhiteSpace(field)) return false;
-        JsonElement cur = root;
-        foreach (var part in field.Split('.'))
-        {
-            if (cur.ValueKind != JsonValueKind.Object || !cur.TryGetProperty(part, out cur)) return false;
-        }
-        return cur.ValueKind == JsonValueKind.Number && cur.TryGetDouble(out value);
-    }
-
     private static double NormalizeProgress(double value, WidgetPrimitiveDef p)
     {
         if (value < 0) return 0;
+        string field = p.Field ?? "";
         bool percent = string.Equals(p.Unit, "%", StringComparison.Ordinal)
-            || p.Field.EndsWith("Percent", StringComparison.OrdinalIgnoreCase)
-            || p.Field.Contains("percent", StringComparison.OrdinalIgnoreCase);
-        double norm = percent ? value / 100.0 : value;
-        return Math.Clamp(norm, 0, 1);
-    }
-
-    private static string FormatPerfValue(double value, WidgetPrimitiveDef p)
-    {
-        string unit = p.Unit ?? "";
-        bool percent = unit == "%" || p.Field.EndsWith("Percent", StringComparison.OrdinalIgnoreCase)
-            || p.Field.Contains("percent", StringComparison.OrdinalIgnoreCase);
-        if (percent) return PerfPresenter.Fmt(value) + "%";
-        return PerfPresenter.Fmt(value) + unit;
+            || field.EndsWith("Percent", StringComparison.OrdinalIgnoreCase)
+            || field.Contains("percent", StringComparison.OrdinalIgnoreCase);
+        return Math.Clamp(percent ? value / 100.0 : value, 0, 1);
     }
 
     public void Dispose()

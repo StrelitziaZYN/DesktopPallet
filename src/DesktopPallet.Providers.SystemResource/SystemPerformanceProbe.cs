@@ -3,7 +3,7 @@ using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using DesktopPallet.Host.Framework;
 
-namespace DesktopPallet.Host.Interop;
+namespace DesktopPallet.Providers.SystemResource;
 
 /// <summary>
 /// 系统级性能快照采集器（Core 侧执行）。

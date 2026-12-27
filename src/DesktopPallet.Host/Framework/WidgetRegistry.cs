@@ -1,6 +1,9 @@
+using System.IO.Compression;
+using System.Text.Json;
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Interop;
+using DesktopPallet.Host.Providers;
 
 namespace DesktopPallet.Host.Framework;
 
@@ -20,6 +23,8 @@ internal sealed class WidgetRegistry : IDisposable
     private sealed class PackageTemplate
     {
         public required WidgetPackageManifest Manifest { get; init; }
+        /// <summary>自带 provider 的实现文件路径（native）；为空表示进程内声明式路径。</summary>
+        public string? ProviderExePath { get; init; }
     }
 
     private readonly Dictionary<string, IWidgetComponent> _components = new(StringComparer.OrdinalIgnoreCase);
@@ -98,7 +103,8 @@ internal sealed class WidgetRegistry : IDisposable
             if (RejectLintErrors(manifest, name)) return;
 
             MediaProbe.ApplyManifestAliases(manifest);
-            _templates[manifest.Id] = new PackageTemplate { Manifest = manifest };
+            string? providerExe = ExtractProviderExe(manifest, zipEntry => ReadZipEntry(packagePath, zipEntry));
+            _templates[manifest.Id] = new PackageTemplate { Manifest = manifest, ProviderExePath = providerExe };
             var component = DeclarativeWidgetComponent.TryCreate(manifest, _hostContext, _log);
             if (component == null)
             {
@@ -140,7 +146,9 @@ internal sealed class WidgetRegistry : IDisposable
             if (RejectLintErrors(manifest, dirName)) return;
 
             MediaProbe.ApplyManifestAliases(manifest);
-            _templates[manifest.Id] = new PackageTemplate { Manifest = manifest };
+            string? providerExe = ExtractProviderExe(manifest,
+                rel => File.Exists(Path.Combine(dir, rel)) ? File.ReadAllBytes(Path.Combine(dir, rel)) : null);
+            _templates[manifest.Id] = new PackageTemplate { Manifest = manifest, ProviderExePath = providerExe };
             var component = DeclarativeWidgetComponent.TryCreate(manifest, _hostContext, _log);
             if (component != null) RegisterComponent(component, manifestPath);
         }
@@ -163,15 +171,72 @@ internal sealed class WidgetRegistry : IDisposable
             Columns = cfg.Columns,
             Rows = cfg.Rows,
         };
-        var cmp = DeclarativeWidgetComponent.TryCreateInstance(tpl.Manifest, _hostContext, instance, log);
-        if (cmp != null && (tpl.Manifest.Capabilities & WidgetCapability.Media) != 0)
+        IWidgetComponent? cmp;
+        if (tpl.ProviderExePath != null)
         {
-            // 使用媒体能力的插件（media-control）在托盘实例初始化时清理一次旧封面缓存；
-            // 进程级守卫保证仅本次进程首次初始化时执行，运行期间不再清理。
-            MediaProbe.CleanupCoverCacheOnce();
+            // 插件自带 provider：宿主只启动进程并转发冻结契约，不认识任何具体能力。
+            var descriptor = new WidgetDescriptor
+            {
+                Id = tpl.Manifest.Id,
+                DisplayName = string.IsNullOrWhiteSpace(tpl.Manifest.Name) ? tpl.Manifest.Id : tpl.Manifest.Name,
+                Kind = string.IsNullOrWhiteSpace(tpl.Manifest.Kind) ? "generic" : tpl.Manifest.Kind,
+                AbiVersion = WidgetAbi.Version,
+                Capabilities = tpl.Manifest.Capabilities,
+                Columns = tpl.Manifest.Columns,
+                Rows = tpl.Manifest.Rows,
+                IntervalMs = tpl.Manifest.IntervalMs,
+            }.Normalize();
+            var ext = new ExternalProvider(tpl.ProviderExePath,
+                JsonSerializer.Serialize(tpl.Manifest, PackageJsonContext.Default.WidgetPackageManifest),
+                JsonSerializer.Serialize(instance, ExternalProviderJsonContext.Default.WidgetInstanceConfig),
+                tpl.Manifest.Version, "native-provider", _hostContext.DpiScale, _hostContext.Theme, log);
+            var adapter = new WidgetProviderAdapter(ext, descriptor, tpl.Manifest.Version, "native-provider",
+                cfg.Columns, cfg.Rows, _hostContext.DpiScale, _hostContext.Theme);
+            ext.EffectRequested += e => { e.InstanceId = cfg.Id; adapter.RequestEffect(e); };
+            cmp = adapter;
+            log($"external provider started: {descriptor.Id} instance={cfg.Id}");
+        }
+        else
+        {
+            cmp = DeclarativeWidgetComponent.TryCreateInstance(tpl.Manifest, _hostContext, instance, log);
+            if (cmp != null && (tpl.Manifest.Capabilities & WidgetCapability.Media) != 0)
+            {
+                // 使用媒体能力的插件（media-control）在托盘实例初始化时清理一次旧封面缓存；
+                // 进程级守卫保证仅本次进程首次初始化时执行，运行期间不再清理。
+                MediaProbe.CleanupCoverCacheOnce();
+            }
         }
         if (cmp != null && onEffect != null) cmp.EffectRequested += onEffect;
         return cmp;
+    }
+
+    /// <summary>按 manifest.provider 声明提取包内实现文件；未声明或 declarative 时返回 null。</summary>
+    private static string? ExtractProviderExe(WidgetPackageManifest manifest, Func<string, byte[]?> readFile)
+    {
+        var spec = manifest.Provider;
+        if (spec == null || !string.Equals(spec.Kind, "native", StringComparison.OrdinalIgnoreCase)) return null;
+        string rel = (spec.File ?? "").Replace('\\', '/').TrimStart('/');
+        if (rel.Length == 0) return null;
+        byte[]? bytes = readFile(rel);
+        if (bytes == null) return null;
+        string dir = Path.Combine(ConfigPaths.RootDirectory, "providers", ConfigPaths.SafeDirName(manifest.Id));
+        Directory.CreateDirectory(dir);
+        string path = Path.Combine(dir, Path.GetFileName(rel));
+        try { File.WriteAllBytes(path, bytes); }
+        catch { if (!File.Exists(path)) throw; } // 已运行的同名实现保持原文件
+        return path;
+    }
+
+    private static byte[]? ReadZipEntry(string packagePath, string rel)
+    {
+        using var fs = File.OpenRead(packagePath);
+        using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
+        var entry = zip.GetEntry(rel);
+        if (entry == null) return null;
+        using var s = entry.Open();
+        using var ms = new MemoryStream();
+        s.CopyTo(ms);
+        return ms.ToArray();
     }
 
     /// <summary>是否已登记（规范 v2.0 下所有已登记插件均为声明式）。</summary>

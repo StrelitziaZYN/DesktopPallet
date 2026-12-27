@@ -9,7 +9,7 @@ namespace DesktopPallet.Host.Services;
 /// <summary>
 /// 宿主数据的唯一只读目录：度量 / 主题 / 性能样本 / 媒体会话 / 配置 / 已装组件。
 /// 窗口与组件管理一律经此取快照，不再各自直调注册表、DPI 或探针；
-/// 复用 ThemeService、DesktopMetricsService、SystemPerformanceProbe、MediaProbe、ConfigStore、WidgetRegistry。
+/// 复用 ThemeService、DesktopMetricsService、ConfigStore、WidgetRegistry。
 /// UI 线程事件驱动（Changed 表示快照失效），不引入新线程模型。
 /// </summary>
 internal sealed class Catalog
@@ -36,10 +36,6 @@ internal sealed class Catalog
     public DesktopMetrics Metrics { get { EnsureMetrics(); return _metrics; } }
 
     public ThemeService.ThemeState Theme => ThemeService.Shared.Current;
-
-    public string PerfSamples(int minIntervalMs = 500) => SystemPerformanceProbe.Shared.TryGetSnapshot(minIntervalMs);
-
-    public IReadOnlyList<MediaProbe.Session> MediaSessions => MediaProbe.GetSessions();
 
     public AppConfig Config => new ConfigStore().Load();
 

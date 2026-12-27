@@ -59,6 +59,25 @@
       "minimum": 1,
       "maximum": 4
     },
+    "provider": {
+      "type": "object",
+      "description": "widget-evo / EV-20：插件自带 provider 声明；省略走默认声明式路径，官方与第三方同构",
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "declarative",
+            "native",
+            "script"
+          ]
+        },
+        "file": {
+          "type": "string",
+          "description": "包内实现文件相对路径（native 为 provider.exe）；kind 非 declarative 时必填"
+        }
+      }
+    },
     "capabilities": {
       "type": "integer",
       "minimum": 0,

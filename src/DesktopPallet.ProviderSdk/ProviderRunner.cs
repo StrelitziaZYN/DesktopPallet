@@ -1,0 +1,111 @@
+using System.IO.Pipes;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using DesktopPallet.Core.Widgets;
+using DesktopPallet.Host.Framework;
+using DesktopPallet.ProviderProtocol;
+
+namespace DesktopPallet.ProviderSdk;
+
+/// <summary>provider 实现可选择性实现该接口，向宿主回传舞台级效果与日志。</summary>
+public interface IProviderEvents
+{
+    event Action<ProviderEffect>? EffectRequested;
+    event Action<string>? Log;
+}
+
+/// <summary>
+/// 进程外 provider 的管道服务端：只负责协议帧与生命周期，不认识任何具体业务能力。
+/// provider 实现由包内 Program 构造并注入工厂。
+/// </summary>
+public static class ProviderRunner
+{
+    public static void Run(string[] args, Func<ProviderRequest, IWidgetProvider> factory)
+    {
+        string? pipeName = null;
+        for (int i = 0; i + 1 < args.Length; i++)
+            if (args[i] == "--pipe") pipeName = args[i + 1];
+        if (string.IsNullOrWhiteSpace(pipeName))
+            throw new InvalidOperationException("provider requires --pipe <name>");
+
+        using var server = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
+            PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        server.WaitForConnection();
+
+        IWidgetProvider? provider = null;
+        using var cts = new CancellationTokenSource();
+        while (true)
+        {
+            var req = ProviderPipe.ReadRequestAsync(server, cts.Token).GetAwaiter().GetResult();
+            if (req == null) break;
+            var resp = new ProviderResponse { Ok = true };
+            var effects = new List<ProviderEffect>();
+            var logs = new List<string>();
+            if (provider is IProviderEvents ev)
+            {
+                ev.EffectRequested += effects.Add;
+                ev.Log += logs.Add;
+            }
+            try
+            {
+                switch (req.Op)
+                {
+                    case "init":
+                        provider = factory(req);
+                        break;
+                    case "frame":
+                        if (provider == null) throw new InvalidOperationException("provider not initialized");
+                        var ctx = JsonSerializer.Deserialize(req.Context,
+                            SdkJsonContext.Default.ProviderContext) ?? new ProviderContext();
+                        resp.Frame = JsonSerializer.Serialize(provider.GetFrame(ctx),
+                            WidgetJsonContext.Default.WidgetFrame);
+                        break;
+                    case "invoke":
+                        if (provider == null) throw new InvalidOperationException("provider not initialized");
+                        resp.Result = JsonSerializer.Serialize(provider.Invoke(req.Command),
+                            WidgetJsonContext.Default.WidgetResult);
+                        break;
+                    case "tick":
+                        provider?.OnTick();
+                        break;
+                    case "config":
+                        resp.Config = provider?.GetConfig() ?? "";
+                        break;
+                    case "updateConfig":
+                        break; // 实例配置由宿主直接写盘，provider 经 InstanceStore 观察文件变化
+                    case "shutdown":
+                        (provider as IDisposable)?.Dispose();
+                        ProviderPipe.WriteResponseAsync(server, resp, cts.Token).GetAwaiter().GetResult();
+                        return;
+                    default:
+                        throw new InvalidOperationException($"unknown provider op '{req.Op}'");
+                }
+            }
+            catch (Exception ex)
+            {
+                resp.Ok = false;
+                resp.Error = ex.Message;
+            }
+            finally
+            {
+                if (provider is IProviderEvents ev2)
+                {
+                    ev2.EffectRequested -= effects.Add;
+                    ev2.Log -= logs.Add;
+                }
+            }
+            resp.Effects = effects;
+            resp.Logs = logs;
+            ProviderPipe.WriteResponseAsync(server, resp, cts.Token).GetAwaiter().GetResult();
+        }
+        (provider as IDisposable)?.Dispose();
+    }
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(ProviderContext))]
+[JsonSerializable(typeof(WidgetInstanceConfig))]
+public partial class SdkJsonContext : JsonSerializerContext
+{
+}

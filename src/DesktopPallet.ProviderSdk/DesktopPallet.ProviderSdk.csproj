@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <RootNamespace>DesktopPallet.ProviderSdk</RootNamespace>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DesktopPallet.Core\DesktopPallet.Core.csproj" />
+  </ItemGroup>
+
+  <!-- 契约与管道协议与宿主共享同一份源码，避免第二套实现 -->
+  <ItemGroup>
+    <Compile Include="..\DesktopPallet.Host\Framework\IWidgetProvider.cs" Link="Contract\IWidgetProvider.cs" />
+    <Compile Include="..\DesktopPallet.Host\Providers\ProviderProtocol.cs" Link="Protocol\ProviderProtocol.cs" />
+  </ItemGroup>
+
+</Project>

@@ -303,6 +303,7 @@ public static class WidgetSpecLinter
         if (m.Settings != null) ValidateSettings(m, errors);
         if (m.Zones != null && m.Zones.Count > 0) ValidateZones(m, errors);
         if (m.Dialogs != null && m.Dialogs.Count > 0) ValidateDialogs(m, errors);
+        ValidateProvider(m.Provider, errors);
         if (!string.IsNullOrWhiteSpace(m.ShowDialogSpec))
         {
             bool found = false;
@@ -621,6 +622,24 @@ public static class WidgetSpecLinter
         string target = cmd.Substring(ShellOpenPrefix.Length).Trim();
         if (!IsAllowedShellOpenTarget(target))
             errors.Add($"{at}: shell.open: 目标形式不合法 '{target}'（允许 https?://、ms-settings:、explorer.exe）");
+    }
+
+    /// <summary>provider 声明的形式校验（只增不改、零门控）：不做审核/能力位检查，仅校验 kind 与文件存在性形式。</summary>
+    private static void ValidateProvider(WidgetProviderSpec? p, List<string> errors)
+    {
+        if (p == null) return;
+        string kind = (p.Kind ?? "").Trim().ToLowerInvariant();
+        if (kind.Length == 0) return;
+        if (kind != "declarative" && kind != "native" && kind != "script")
+        {
+            errors.Add($"provider.kind: 未知实现形态 '{p.Kind}'（允许 declarative / native / script）");
+            return;
+        }
+        string file = (p.File ?? "").Trim();
+        if (kind != "declarative" && file.Length == 0)
+            errors.Add($"provider.file: {kind} provider 必须声明包内实现文件路径");
+        if (file.Length > 0 && (file.Contains("..", StringComparison.Ordinal) || Path.IsPathRooted(file)))
+            errors.Add($"provider.file: 必须是包内相对路径 '{file}'");
     }
 
     /// <summary>从路径（manifest.json / 插件目录 / .zip 包）加载并校验，返回错误列表。</summary>

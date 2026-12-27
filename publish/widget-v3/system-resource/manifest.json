@@ -7,6 +7,10 @@
   "kind": "system-resource",
   "entry": "",
   "minCoreAbi": 4,
+  "provider": {
+    "kind": "native",
+    "file": "provider.exe"
+  },
   "capabilities": 831,
   "columns": 3,
   "rows": 3,

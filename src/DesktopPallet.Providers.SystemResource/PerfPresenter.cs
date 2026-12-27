@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using DesktopPallet.Core.Widgets;
 
-namespace DesktopPallet.Host.Interop;
+namespace DesktopPallet.Providers.SystemResource;
 
 /// <summary>
 /// 系统性能快照（perfJson）→ 帧条目的唯一转换实现：CPU/内存/GPU/磁盘/网络/音量/电池/运行时间；

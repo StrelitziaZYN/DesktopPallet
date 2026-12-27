@@ -252,8 +252,8 @@ media-control.zip
 | 命名空间 / 命令 | 示例 | 处理方 | 说明 |
 | --- | --- | --- | --- |
 | `back` / `settings` / `openFolder` / `pickFolder` / `shell.pickFolder` | `settings` | 宿主舞台 | 8 区 chrome、设置表单与文件夹选择对话框 |
-| `setting:*` | `setting:toggle:showHidden` | 宿主舞台 | 设置字段读写（toggle / cycle / multi / pick） |
-| `reorder:<from>:<to>` | `reorder:0:2` | 宿主舞台 | 设置页 `perfItems` 拖拽排序 |
+| `setting:*` | `setting:toggle:showHidden` / `setting:perf-toggle:cpu` | 宿主舞台（通用字段）或插件 provider（业务字段） | 设置字段读写（toggle / cycle / multi / pick / perf-toggle） |
+| `reorder:<from>:<to>` | `reorder:0:2` | 插件 provider | 声明 `perfItems` 的 provider 处理设置页拖拽排序 |
 | `shell.open:<target>` | `shell.open:ms-settings:network-wifi` | 宿主舞台 | 通用动作原语，形式校验仅允许 `https?://`、`ms-settings:`、`explorer.exe`；**不检查 `Shell` 能力位** |
 | `media.*` | `media.toggle`、`media.cycle:prev` / `media.cycle:next` | 插件 provider | 由声明该命名空间的插件处理（当前为 `dp.media-control`） |
 | `timer.*` | `timer.toggle` / `timer.reset` | 插件 provider | 预留给计时类效率插件 |
@@ -503,5 +503,18 @@ internal interface IWidgetProvider
 ```
 
 `IWidgetComponent` 是该契约在宿主内的薄适配层；`WidgetFrame` / `WidgetCommand` / `WidgetResult` / `WidgetEffect`（ABI v4 字段）只增不改。
+
+### 自带 provider 声明与加载路径（EV-20）
+
+manifest 顶层可选 `provider` 字段（省略时按 `declarative` 处理，旧 manifest 零回归）：
+
+```json
+"provider": { "kind": "native", "file": "provider.exe" }
+```
+
+- `kind`: `declarative`（进程内通用声明式）| `native`（包内自带独立进程实现）| `script`（预留）；
+- `file`: 包内实现文件相对路径，`native` 必填；`--pack` 将它与 `manifest.json` 一并打进 zip，`WidgetRegistry` 按同一路径解包并启动；
+- 进程外桥：命名管道 + 4 字节小端长度前缀 UTF-8 JSON（`init` / `frame` / `invoke` / `tick` / `config` / `updateConfig` / `shutdown`），`IWidgetProvider` 四个方法逐帧转发，舞台级效果经响应回传宿主；
+- 官方插件与第三方同构：无 `builtin` 分支、无审核、无能力位门控、无审计与 consent，仅保留 `--lint` 形式校验。
 
 四条铁律：① 宿主核心与契约文档不出现任何具体业务能力名；② 官方插件不享有内核特权，与第三方同从 `widgets/` 加载；③ 新增功能 = 改插件或写新插件，不改宿主；④ 接口只增不改，开放分发、无审核、无审计、无 consent 门控，仅保留 `--lint` 规范校验。

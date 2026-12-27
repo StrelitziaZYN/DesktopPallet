@@ -52,6 +52,21 @@ public sealed class WidgetPackageManifest
     /// 核心只保留结构化 key 与中性兜底，按 key 读取（{var} 占位符由宿主替换）。
     /// </summary>
     public Dictionary<string, string>? Texts { get; set; }
+
+    /// <summary>
+    /// 自带 provider 声明（widget-evo / EV-20）：宿主不认识任何具体能力，
+    /// 只按 kind 选择加载路径（declarative 进程内 / native|script 独立进程 + IPC 桥）。
+    /// </summary>
+    public WidgetProviderSpec? Provider { get; set; }
+}
+
+/// <summary>插件自带 provider 的声明（无审核、无能力位门控，仅做形式校验）。</summary>
+public sealed class WidgetProviderSpec
+{
+    /// <summary>"declarative" | "native" | "script"；省略时按 declarative 处理（旧 manifest 兼容）。</summary>
+    public string Kind { get; set; } = "declarative";
+    /// <summary>包内实现文件相对路径（如 "provider.exe" / "logic.js"）；非 declarative 时必填。</summary>
+    public string File { get; set; } = "";
 }
 
 /// <summary>manifest 文案表读取助手：缺键时回退中性兜底，保证核心不内嵌插件专属文案。</summary>
@@ -140,8 +155,21 @@ public static class WidgetPackageReader
                     entries++;
                 }
             }
+
+            // 插件自带 provider 实现文件（与第三方同构、同一打包路径）。
+            string? providerFile = manifest.Provider?.File;
+            if (!string.IsNullOrWhiteSpace(providerFile))
+            {
+                string rel = providerFile.Replace('\\', '/').TrimStart('/');
+                string full = Path.GetFullPath(Path.Combine(inputDir, rel));
+                string root = Path.GetFullPath(inputDir) + Path.DirectorySeparatorChar;
+                if (!full.StartsWith(root, StringComparison.OrdinalIgnoreCase) || !File.Exists(full))
+                    throw new InvalidOperationException($"provider file missing or outside package: {providerFile}");
+                AddEntry(zip, rel, File.ReadAllBytes(full));
+                entries++;
+            }
         }
-        log?.Invoke($"packed {manifest.Id} {manifest.Version} -> {outputPath} ({entries} entries, declarative)");
+        log?.Invoke($"packed {manifest.Id} {manifest.Version} -> {outputPath} ({entries} entries, {manifest.Provider?.Kind ?? "declarative"})");
         return manifest;
     }
 
