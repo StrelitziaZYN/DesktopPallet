@@ -35,13 +35,12 @@ internal static class ExtWindowLayout
     /// 与托盘同一套外延工具区布局：返回区 6 标题胶囊（Title）与区 3 关闭按钮（Close）。
     /// titleTextWidth 为标题文字的实测物理宽度；其余宿主槽位在对话框中不启用。
     /// </summary>
-    public static ChromeLayout Chrome(int width, int height, float chromeScale, DesktopMetrics metrics, float titleTextWidth,
-        int topButtonCount = 0)
+    public static ChromeLayout Chrome(int width, int height, float chromeScale, DesktopMetrics metrics, float titleTextWidth)
     {
         float s = S(chromeScale);
         return TrayChrome.Compute(width, height, s,
             WidgetGeometry.ExtX(metrics), WidgetGeometry.ExtY(metrics),
-            Math.Max(1f, FunctionRect(width, height, metrics).Height), titleTextWidth, topButtonCount);
+            Math.Max(1f, FunctionRect(width, height, metrics).Height), titleTextWidth, 0);
     }
 
     /// <summary>窗口格数（功能区列×行）：组件管理 3 行×7 列（左 3×3 + 右 3×4），

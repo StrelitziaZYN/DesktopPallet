@@ -57,10 +57,6 @@ internal sealed class WidgetManagerContext
     /// <summary>共享宿主运行时资源摘要（v2.0 起无脚本宿主，通常为空）。</summary>
     public Func<string> RuntimeSummary { get; init; } = () => "";
     public Func<int> RejectedCount { get; init; } = () => 0;
-    /// <summary>从 zip 文件加载插件（即插即用）；返回是否成功。</summary>
-    public Func<string, bool> LoadPlugin { get; init; } = _ => false;
-    /// <summary>按插件 id 卸载插件（停实例 + 删包）；返回是否成功。</summary>
-    public Func<string, bool> UnloadPlugin { get; init; } = _ => false;
 }
 
 /// <summary>组件管理窗口布局（物理像素，全部按 DPI 缩放）：左侧组件列表 + 右侧实例管理区。</summary>
@@ -131,8 +127,6 @@ internal sealed class WidgetManagerScene
     public const int ControlSwitch = 1;
     public const int ControlAdd = 2;
     public const int ControlInstanceAction = 3;
-    /// <summary>组件行前的「删除插件」垃圾桶按钮。</summary>
-    public const int ControlUnload = 4;
 
     public WidgetManagerLayout Layout { get; set; }
     public List<WidgetManagerItem> Items { get; set; } = new();

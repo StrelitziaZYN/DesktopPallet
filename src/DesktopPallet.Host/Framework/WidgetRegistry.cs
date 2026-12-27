@@ -1,5 +1,4 @@
 using System.IO.Compression;
-using System.Security.Cryptography;
 using System.Text.Json;
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
@@ -72,120 +71,6 @@ internal sealed class WidgetRegistry : IDisposable
                 LoadDevDirectory(dir);
         }
         return _components.Count;
-    }
-
-    /// <summary>
-    /// 清理已登记的模板与进程内声明式组件后重新扫描 widgets/（热插拔：新包加载、删包移除、改包替换）。
-    /// 自带 provider 的插件实例由窗口持有并在窗口回收时释放，不在此处管理。
-    /// </summary>
-    public int Rescan()
-    {
-        if (_disposed) return 0;
-        foreach (var c in _components.Values) { try { c.Dispose(); } catch { } }
-        _components.Clear();
-        _templates.Clear();
-        return DiscoverAndLoad();
-    }
-
-    /// <summary>
-    /// 即插即用：校验并安装一个插件 zip 到 widgets/（文件名取清单 id，需通过 lint/ABI 检查），
-    /// 返回 (成功, 消息, 清单 id)。包若已存在则覆盖（同 id 更新包）。
-    /// </summary>
-    public (bool Ok, string Message, string Id) InstallPackage(string zipPath)
-    {
-        if (_disposed) return (false, "registry disposed", "");
-        try
-        {
-            if (!File.Exists(zipPath)) return (false, "file not found", "");
-            if (!string.Equals(Path.GetExtension(zipPath), WidgetPackageReader.Extension, StringComparison.OrdinalIgnoreCase))
-                return (false, "not a .zip package", "");
-            var contents = WidgetPackageReader.Read(zipPath);
-            var manifest = contents.Manifest;
-            if (string.IsNullOrWhiteSpace(manifest.Id)) return (false, "manifest missing id", "");
-            if (manifest.MinCoreAbi > WidgetAbi.Version)
-                return (false, $"requires core ABI {manifest.MinCoreAbi} > {WidgetAbi.Version}", manifest.Id);
-            var lint = WidgetSpecLinter.Validate(manifest);
-            if (lint.Count > 0) return (false, "lint: " + string.Join("; ", lint), manifest.Id);
-            if (manifest.Provider != null && !string.IsNullOrWhiteSpace(manifest.Provider.Kind)
-                && !string.Equals(manifest.Provider.Kind, "declarative", StringComparison.OrdinalIgnoreCase)
-                && !FolderHasProviderFile(zipPath, manifest))
-                return (false, $"provider file missing in package ({manifest.Provider.File})", manifest.Id);
-
-            Directory.CreateDirectory(_widgetsRoot);
-            string safeId = SafeFileName(manifest.Id);
-            string target = Path.Combine(_widgetsRoot, safeId + WidgetPackageReader.Extension);
-            // 先把包复制为临时文件再落位，避免半写文件被扫描到。
-            string tmp = target + ".installing";
-            File.Copy(zipPath, tmp, overwrite: true);
-            if (File.Exists(target)) File.Delete(target);
-            File.Move(tmp, target);
-            _log($"widget-install: {manifest.Id} {manifest.Version} -> {target}");
-            return (true, "ok", manifest.Id);
-        }
-        catch (Exception ex)
-        {
-            return (false, ex.Message, "");
-        }
-    }
-
-    private static bool FolderHasProviderFile(string zipPath, WidgetPackageManifest manifest)
-    {
-        try
-        {
-            string rel = (manifest.Provider?.File ?? "").Replace('\\', '/').TrimStart('/');
-            if (rel.Length == 0) return false;
-            using var fs = File.OpenRead(zipPath);
-            using var zip = new ZipArchive(fs, ZipArchiveMode.Read);
-            return zip.GetEntry(rel) != null;
-        }
-        catch { return false; }
-    }
-
-    /// <summary>
-    /// 卸载插件（运行时移除）：仅删除 widgets/ 下的开发目录（widgets/&lt;id&gt;/manifest.json）。
-    /// 不触碰任何 .zip 包（分发包由用户自行保管与处理），实例配置/data/provider 缓存由调用方清理。
-    /// 返回 (成功, 消息, 找到的开发目录路径列表)。
-    /// </summary>
-    public (bool Ok, string Message, List<string> Removed) UninstallPackage(string id)
-    {
-        var removed = new List<string>();
-        if (_disposed) return (false, "registry disposed", removed);
-        if (string.IsNullOrWhiteSpace(id)) return (false, "empty id", removed);
-        try
-        {
-            if (Directory.Exists(_widgetsRoot))
-            {
-                // 开发目录形态：widgets/<id>/manifest.json（开发目录不是 zip，卸载时移除）
-                foreach (var dir in Directory.EnumerateDirectories(_widgetsRoot))
-                {
-                    if (string.Equals(Path.GetFileName(dir), "config", StringComparison.OrdinalIgnoreCase)) continue;
-                    try
-                    {
-                        string mp = Path.Combine(dir, "manifest.json");
-                        if (!File.Exists(mp)) continue;
-                        var m = JsonSerializer.Deserialize(File.ReadAllText(mp), PackageJsonContext.Default.WidgetPackageManifest);
-                        if (m != null && string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))
-                        {
-                            Directory.Delete(dir, recursive: true);
-                            removed.Add(dir);
-                        }
-                    }
-                    catch { }
-                }
-            }
-            _log($"widget-uninstall: {id} devDir={removed.Count} (zip kept)");
-            return (true, "ok", removed);
-        }
-        catch (Exception ex)
-        {
-            return (false, ex.Message, removed);
-        }
-    }
-
-    private static string SafeFileName(string id)
-    {
-        var chars = id.Select(c => char.IsLetterOrDigit(c) || c == '.' || c == '-' || c == '_' ? c : '_').ToArray();
-        return new string(chars).Trim('.');
     }
 
     private bool RejectLintErrors(WidgetPackageManifest manifest, string name)
@@ -358,19 +243,11 @@ internal sealed class WidgetRegistry : IDisposable
         if (rel.Length == 0) return null;
         byte[]? bytes = readFile(rel);
         if (bytes == null) return null;
-        // 按内容哈希分目录：同一 id 新版本落到新目录，旧版本进程仍锁定旧 exe 也不影响热更新，
-        // 热插拔/升级只需切换目录，不需等待旧进程退出。
-        string hash = Convert.ToHexString(SHA256.HashData(bytes)).AsSpan(0, 16).ToString().ToLowerInvariant();
-        string dir = Path.Combine(ConfigPaths.RootDirectory, "providers", ConfigPaths.SafeDirName(manifest.Id), hash);
+        string dir = Path.Combine(ConfigPaths.RootDirectory, "providers", ConfigPaths.SafeDirName(manifest.Id));
         Directory.CreateDirectory(dir);
         string path = Path.Combine(dir, Path.GetFileName(rel));
-        if (!File.Exists(path))
-        {
-            string tmp = path + ".tmp";
-            File.WriteAllBytes(tmp, bytes);
-            try { File.Move(tmp, path); }
-            catch { try { File.Delete(tmp); } catch { } if (!File.Exists(path)) throw; }
-        }
+        try { File.WriteAllBytes(path, bytes); }
+        catch { if (!File.Exists(path)) throw; } // 已运行的同名实现保持原文件
         return path;
     }
 

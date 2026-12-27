@@ -44,7 +44,7 @@
 
 ## 组件包部署
 
-将官方插件包 `folder-tray.zip`、`media-control.zip`、`system-resource.zip` 放入 exe 同目录的 `widgets\` 即可启用；也可放入含 `manifest.json` 的开发目录。自 V0.3.0 起不做签名/信任校验，`widgets/` 目录即授权。组件管理中的「卸载插件」只清理运行时痕迹（实例与配置、`config/widgets/<id>/`、`widget-data/`、`widget-cache/`、`providers/<id>/` 开发目录），**不删除 `.zip` 包**，发布包由用户自行保管或删除。组件规范见 [官方插件规范 v2.1](plugin-spec-v1.md)。
+将官方插件包 `folder-tray.zip`、`media-control.zip`、`system-resource.zip` 放入 exe 同目录的 `widgets\` 即可启用；也可放入含 `manifest.json` 的开发目录。自 V0.3.0 起不做签名/信任校验，`widgets/` 目录即授权。组件规范见 [官方插件规范 v2.1](plugin-spec-v1.md)。
 
 ## 命令行
 
