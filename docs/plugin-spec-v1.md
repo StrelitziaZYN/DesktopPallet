@@ -416,6 +416,13 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 ```
 
 - 格坐标只表达占用与合并；元素坐标锚定到所占格合并矩形（不锚定窗口），随 DPI、桌面图标尺寸、滚动偏移、外延宽度走同一次变换。
+- **合并区域 = 自由画布**：一旦条目声明了占用的合并单元格区域（`spanCols × spanRows`，如「3 列 × 1 行」= 336×147），**区域内元素不必按格尺寸等分/拉伸**；可像普通列表行一样紧凑排布（行内容垂直居中、文本在左、状态与控件在右对齐成一列）。格只是占用与透镜单位，不是元素必须填满的容器。
+- **元素单位 `units`**（`elements[]` 可选字段，v2.7）：
+  - 省略 / `""`：逻辑像素，随 chrome `scale` 缩放（默认，兼容旧 manifest）；
+  - `"px"`：**物理像素**，相对合并区域左上角，**不随 `scale` 缩放**（适合合并区域内的固定尺寸列表行：按钮 76×22、开关 36×20、行内容带宽 66 等）；
+  - `"cell"`：合并区域的比例（0..1，宽/高各自归一化），随区域大小自适应。
+  > 注意：合并区域宽高本身已是物理像素（标准格 × DPI），若在该区域内用默认逻辑像素，会再乘一次 `scale`，在 125%/150% DPI 下易越出区域边界被裁剪——固定尺寸请用 `"px"`，随区域伸缩请用 `"cell"`。
+- **列表行排版范例**（组件管理内置组件即按此实现）：整栏声明为一个合并区域（左 3×3 列 = 336×441、右 4×3 列 = 448×441），区域内按清单行高 68px、栏目标题 30px 排布：标题右对齐（`cellAnchor: centerRight`）带分页指示（当前/总页，6 行一页，滚轮滚动 / PageUp·PageDown 翻页）；组件行 = 名称+副文本块（左，宽 225、高 60）+ 开关（右对齐、上 36×18）+ 增加托盘（右对齐、下 76×24）；实例行 = 名称+副文本块（左，宽 358、高 60）+ 运行中（右对齐、上）+ 关闭/启动（右对齐、下 56×24）。全部 `units: "px"`。行高须保证名称/副文本两行与右侧两行控件互不重叠。
 - 格级动画保持：悬停 / 拖动透镜仍按 `1×1` 逐格取 `HoverState`（`cell:index:dr:dcl`），跨格元素不合并格，透镜动画不丢。
 - `1 格 = 1 元素` 时退化为 v2.0 的 `ui.primitives` 条目（`spanCols/spanRows/cellAnchor` 映射），视觉零回归。
 - 对话框与托盘同模型：托盘入口 `ui.primitives[]`，对话框入口 `dialogs[]`；宿主只提供功能区画布，不决策插件内容。**窗口外壳、WndProc 与生命周期不合并**，共用 `GlassSurface` / `RenderDevicePool` / `LiquidGlass.DrawPanel` / `TrayChrome` / `DisplayList`（`RenderFrame`）。
@@ -519,7 +526,7 @@ manifest 顶层可选 `provider` 字段（省略时按 `declarative` 处理，�
 - `file`: 包内实现文件相对路径，`native` 必填；`--pack` 将它与 `manifest.json` 一并打进 zip，`WidgetRegistry` 按同一路径解包到 `<Root>/providers/<safeId>/` 并按需启动；
 - 进程外桥：命名管道 + 4 字节小端长度前缀 UTF-8 JSON（`init` / `frame` / `invoke` / `tick` / `config` / `updateConfig` / `shutdown`），`IWidgetProvider` 四个方法逐帧转发，舞台级效果经响应回传宿主；
 - 通用二进制附件：`frame` 响应可附带 `attachments[]`（`{key, bytes}`，HTTP 传输 Base64），宿主按内容键存入内存附件库供舞台绘制（如内存封面 `mem:…`）；不含业务语义；
-- 官方三插件与第三方同构：`dp.media-control`（`MediaProbe`/`NpsmProbe` 迁入）、`dp.folder-tray`（fs 投影与 `openFolder` 迁入）、`sample.system-resource`（`SystemPerformanceProbe`/`PerfPresenter` 迁入）全部为 `kind: native` 自带 provider，随包分发；无 `builtin` 分支、无审核、无能力位门控、无审计与 consent，仅保留 `--lint` 形式校验；
+- 官方三插件与第三方同构：`dp.media-control`（`MediaProbe` 迁入）、`dp.folder-tray`（fs 投影与 `openFolder` 迁入）、`sample.system-resource`（`SystemPerformanceProbe`/`PerfPresenter` 迁入）全部为 `kind: native` 自带 provider，随包分发；无 `builtin` 分支、无审核、无能力位门控、无审计与 consent，仅保留 `--lint` 形式校验；
 - 通用声明式引擎（`DeclarativeFrameEngine`）位于 ProviderSdk，宿主与各 provider 共用同一份实现；`DeclarativeWidgetComponent` 是宿主侧薄子类，不再含业务分支。
 
 四条铁律：① 宿主核心与契约文档不出现任何具体业务能力名；② 官方插件不享有内核特权，与第三方同从 `widgets/` 加载；③ 新增功能 = 改插件或写新插件，不改宿主；④ 接口只增不改，开放分发、无审核、无审计、无 consent 门控，仅保留 `--lint` 规范校验。

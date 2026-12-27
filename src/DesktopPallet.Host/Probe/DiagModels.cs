@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace DesktopPallet.Host.Probe;
 
 public sealed class WidgetDiag
@@ -58,10 +56,4 @@ public sealed class WidgetDiag
     public string HierarchySummary { get; set; } = "";
     public List<string> Events { get; set; } = new();
     public List<string> Errors { get; set; } = new();
-}
-
-[JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
-[JsonSerializable(typeof(WidgetDiag))]
-internal partial class DiagJsonContext : JsonSerializerContext
-{
 }

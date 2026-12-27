@@ -56,6 +56,7 @@ internal static class MediaProbe
     private static string _source = "gsm-tc";
     /// <summary>当前仍在执行的 GSMTC 读取任务；系统媒体服务无响应时保持挂起，后续刷新跳过而不堆叠新任务。</summary>
     private static Task<List<Session>>? _inflight;
+    private static Task<(bool, string)>? _controlInflight;
     private static long _inflightStartedTick;
     /// <summary>最近一次成功刷新后会话摘要（AppId|Title|Artist|Playing 排序），仅在变化时广播 SnapshotChanged。</summary>
     private static string _lastSignature = "";
@@ -163,204 +164,6 @@ internal static class MediaProbe
         _timer?.Change(0, 1200);
     }
 
-    /// <summary>构造注入脚本/声明式引擎的只读 JSON 快照。</summary>
-    public static string BuildJson()
-    {
-        var list = GetSessions();
-        var sb = new StringBuilder(256);
-        sb.Append('[');
-        for (int i = 0; i < list.Count; i++)
-        {
-            if (i > 0) sb.Append(',');
-            var s = list[i];
-            sb.Append("{\"appId\":");
-            JsonText.AppendString(sb, s.AppId);
-            sb.Append(",\"appName\":");
-            JsonText.AppendString(sb, s.AppName);
-            sb.Append(",\"title\":");
-            JsonText.AppendString(sb, s.Title);
-            sb.Append(",\"artist\":");
-            JsonText.AppendString(sb, s.Artist);
-            sb.Append(",\"playing\":").Append(s.Playing ? "true" : "false");
-            sb.Append(",\"canToggle\":").Append(s.CanToggle ? "true" : "false");
-            sb.Append(",\"canNext\":").Append(s.CanNext ? "true" : "false");
-            sb.Append(",\"canPrev\":").Append(s.CanPrev ? "true" : "false");
-            sb.Append(",\"position\":").Append(s.PositionSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
-            sb.Append(",\"duration\":").Append(s.DurationSec.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture));
-            sb.Append(",\"coverPath\":");
-            JsonText.AppendString(sb, s.CoverPath);
-            sb.Append('}');
-        }
-        sb.Append(']');
-        return sb.ToString();
-    }
-
-    /// <summary>分步诊断 GSMTC 枚举（仅供 --probe-media-deep），定位挂起发生在哪一层。</summary>
-    internal static void DeepProbe()
-    {
-        // 同时写 stderr 与文件：脱离会话（explorer/计划任务启动）时 stdout/stderr 不可见。
-        // 落盘优先级：DP_PROBE_OUT 环境变量 > exe 同目录 dp-probe-deep.log > %TEMP%。
-        string probeOut = Environment.GetEnvironmentVariable("DP_PROBE_OUT") ?? "";
-        if (probeOut.Length == 0)
-        {
-            string exeDir = System.IO.Path.GetDirectoryName(Environment.ProcessPath ?? "") ?? "";
-            probeOut = exeDir.Length > 0
-                ? System.IO.Path.Combine(exeDir, "dp-probe-deep.log")
-                : System.IO.Path.Combine(System.IO.Path.GetTempPath(), "dp-probe-deep.txt");
-        }
-        try { System.IO.File.WriteAllText(probeOut, ""); } catch { }
-        void L(string s)
-        {
-            Console.Error.WriteLine("[deep] " + s);
-            try { System.IO.File.AppendAllText(probeOut, "[deep] " + s + "\n"); } catch { }
-        }
-        L($"caller apartment={Thread.CurrentThread.GetApartmentState()}");
-
-        var t1 = Task.Run(() =>
-        {
-            var sw = Stopwatch.StartNew();
-            var op = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            L($"MTA RequestAsync returned {sw.ElapsedMilliseconds}ms status={op.Status}");
-            var mgr = op.AsTask().GetAwaiter().GetResult();
-            L($"MTA AsTask completed {sw.ElapsedMilliseconds}ms");
-            var ss = mgr.GetSessions();
-            return (ss, sw.ElapsedMilliseconds);
-        });
-        if (!t1.Wait(3000)) L("MTA AsTask TIMEOUT >3000ms");
-        else
-        {
-            var (ss, ms) = t1.Result;
-            L($"MTA AsTask mgr ok {ms}ms sessions={ss?.Count ?? -1}");
-        }
-
-        // 2) 轮询 IAsyncOperation.Status（完全不依赖 CsWinRT 回调调度）
-        string PollOnThread(ApartmentState apt)
-        {
-            string? outcome = null;
-            var th = new Thread(() =>
-            {
-                var sw = Stopwatch.StartNew();
-                var op = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-                while (op.Status == Windows.Foundation.AsyncStatus.Started && sw.ElapsedMilliseconds < 2500)
-                    Thread.Sleep(20);
-                if (op.Status != Windows.Foundation.AsyncStatus.Completed)
-                {
-                    outcome = $"{apt}-poll: status={op.Status} after {sw.ElapsedMilliseconds}ms";
-                    return;
-                }
-                var mgr = op.GetResults();
-                outcome = $"{apt}-poll: completed {sw.ElapsedMilliseconds}ms sessions={mgr.GetSessions().Count}";
-            });
-            th.SetApartmentState(apt);
-            th.IsBackground = true;
-            th.Start();
-            th.Join(3500);
-            return outcome ?? $"{apt}-poll: THREAD TIMEOUT";
-        }
-        L(PollOnThread(ApartmentState.MTA));
-        L(PollOnThread(ApartmentState.STA));
-
-        // 2b) STA 线程 + Win32 消息泵：验证 WinRT 完成回调是否需要泵送消息队列
-        string? pumpOutcome = null;
-        var pumpThread = new Thread(() =>
-        {
-            var sw = Stopwatch.StartNew();
-            var op = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            op.Completed = (o, status) =>
-                Console.Error.WriteLine($"[deep] pump-STA Completed handler: status={status} at {sw.ElapsedMilliseconds}ms");
-            while (op.Status == Windows.Foundation.AsyncStatus.Started && sw.ElapsedMilliseconds < 3500)
-            {
-                while (NativeMethods.PeekMessageW(out var msg, IntPtr.Zero, 0, 0, 1))
-                {
-                    NativeMethods.TranslateMessage(ref msg);
-                    NativeMethods.DispatchMessageW(ref msg);
-                }
-                Thread.Sleep(10);
-            }
-            pumpOutcome = op.Status == Windows.Foundation.AsyncStatus.Completed
-                ? $"STA-pump: completed {sw.ElapsedMilliseconds}ms sessions={op.GetResults().GetSessions().Count}"
-                : $"STA-pump: status={op.Status} after {sw.ElapsedMilliseconds}ms";
-        });
-        pumpThread.SetApartmentState(ApartmentState.STA);
-        pumpThread.IsBackground = true;
-        pumpThread.Start();
-        pumpThread.Join(4000);
-        L(pumpOutcome ?? "STA-pump: THREAD TIMEOUT");
-
-        // 2c) DispatcherQueue 专用线程：WinRT RemoteAsync 完成回调可能需要 DispatcherQueue 队列
-        try
-        {
-            string? dqOutcome = null;
-            var dq = Windows.System.DispatcherQueueController.CreateOnDedicatedThread();
-            using var done = new ManualResetEventSlim(false);
-            dq.DispatcherQueue.TryEnqueue(() =>
-            {
-                _ = RunAsync();
-                async Task RunAsync()
-                {
-                    var sw = Stopwatch.StartNew();
-                    try
-                    {
-                        var mgr = await Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-                        dqOutcome = $"DispatcherQueue: completed {sw.ElapsedMilliseconds}ms sessions={mgr.GetSessions().Count}";
-                    }
-                    catch (Exception ex) { dqOutcome = "DispatcherQueue: " + ex.GetType().Name + ": " + ex.Message; }
-                    finally { done.Set(); }
-                }
-            });
-            done.Wait(6000);
-            L(dqOutcome ?? "DispatcherQueue: TIMEOUT >6000ms");
-        }
-        catch (Exception ex) { L("DispatcherQueue setup fail: " + ex.GetType().Name + ": " + ex.Message); }
-
-        // 3) 用成功的路径枚举会话，逐项测属性读取
-        Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager? manager = null;
-        var t3 = Task.Run(() =>
-        {
-            var op = Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            var sw = Stopwatch.StartNew();
-            while (op.Status == Windows.Foundation.AsyncStatus.Started && sw.ElapsedMilliseconds < 2500)
-                Thread.Sleep(20);
-            return op.Status == Windows.Foundation.AsyncStatus.Completed ? op.GetResults() : null;
-        });
-        if (t3.Wait(3000)) manager = t3.Result;
-        if (manager == null) { L("no manager, skip session probe"); return; }
-        var sessions = manager.GetSessions();
-        L($"session probe: count={sessions.Count}");
-        int idx = 0;
-        foreach (var s in sessions)
-        {
-            if (idx >= 8) break;
-            idx++;
-            int n = idx;
-            var t2 = Task.Run(() =>
-            {
-                var sw = Stopwatch.StartNew();
-                string info;
-                try { info = "playbackInfo=" + (s.GetPlaybackInfo() != null ? "ok" : "null"); }
-                catch (Exception ex) { info = "playbackInfo-fail=" + ex.GetType().Name; }
-                var pop = s.TryGetMediaPropertiesAsync();
-                while (pop.Status == Windows.Foundation.AsyncStatus.Started && sw.ElapsedMilliseconds < 1200)
-                    Thread.Sleep(10);
-                string propInfo = pop.Status == Windows.Foundation.AsyncStatus.Completed
-                    ? $"props='{pop.GetResults()?.Title}' thumb={(pop.GetResults()?.Thumbnail != null ? "yes" : "no")}"
-                    : $"props-status={pop.Status}";
-                string tl;
-                try { tl = "timeline=" + (s.GetTimelineProperties() != null ? "ok" : "null"); }
-                catch (Exception ex) { tl = "timeline-fail=" + ex.GetType().Name; }
-                return $"  session#{n} {info} {propInfo} {tl} ({sw.ElapsedMilliseconds}ms)";
-            });
-            L(t2.Wait(2000) ? t2.Result : $"  session#{n} TIMEOUT >2000ms");
-        }
-    }
-
-    /// <summary>同步刷新一次（仅供 --probe-media 诊断）；有界等待，GSMTC 无响应时不无限阻塞。</summary>
-    public static void RefreshNow()
-    {
-        try { Refresh(4000); }
-        catch (Exception ex) { lock (Gate) { _lastError = ex.GetBaseException().GetType().Name + ": " + ex.GetBaseException().Message; } }
-    }
-
     /// <summary>
     /// 后台刷新实现：最多等待 waitMs 毫秒；若上一次读取仍未返回（GSMTC 无响应），
     /// 直接跳过并保留旧缓存，绝不阻塞调用方，也不重复堆积后台读取任务。
@@ -370,14 +173,18 @@ internal static class MediaProbe
         Task<List<Session>>? previous;
         lock (Gate)
         {
+            // 同一时刻只允许一个 GSMTC 读取任务在飞：上一次读取仍未返回（系统媒体服务无响应）时
+            // 直接跳过本次刷新并保留旧快照，绝不丢弃引用再发起新任务——否则每个 tick 都会再起一个
+            // 挂起的 WinRT 调用，把系统媒体服务彻底淹死（实测线程数持续增长、RequestAsync 永不完成）。
             if (_inflight != null && !_inflight.IsCompleted)
             {
-                if (Environment.TickCount64 - _inflightStartedTick < 10000)
+                long hung = Environment.TickCount64 - _inflightStartedTick;
+                if (hung < 60000)
                 {
-                    _lastError = "timeout: GSMTC service did not respond; keeping last snapshot";
+                    _lastError = $"timeout: GSMTC service did not respond ({hung}ms); keeping last snapshot";
                     return;
                 }
-                // 兜底：后台任务异常挂起超过 10s 时丢弃引用，允许重新发起读取
+                // 长时间（>60s）仍无响应：至多每分钟重新发起一次读取（旧任务无法中止，但单次替换不会洪泛）。
                 _inflight = null;
             }
             previous = _inflight;
@@ -607,8 +414,18 @@ internal static class MediaProbe
         if (action.Length == 0) { error = "empty-action"; return false; }
         try
         {
-            // 有界等待：GSMTC 无响应时不让宿主 UI 线程无限期卡住；读取结果由后台刷新循环异步更新
+            // 有界等待：GSMTC 无响应时不让宿主 UI 线程无限期卡住；
+            // 同一时刻只允许一个控制任务在飞（挂起的 WinRT 调用无法中止，重复点击不得堆积）。
+            lock (Gate)
+            {
+                if (_controlInflight != null && !_controlInflight.IsCompleted)
+                {
+                    error = "control-busy";
+                    return false;
+                }
+            }
             var task = Task.Run(() => ControlAsync(appId ?? "", action));
+            lock (Gate) _controlInflight = task;
             int wait = Math.Clamp(timeoutMs, 300, 3000);
             if (!task.Wait(wait))
             {
@@ -616,6 +433,7 @@ internal static class MediaProbe
                 error = "control-timeout";
                 return false;
             }
+            lock (Gate) { if (ReferenceEquals(_controlInflight, task)) _controlInflight = null; }
             var (ok, used) = task.GetAwaiter().GetResult();
             actualAppId = used;
             if (!ok && error.Length == 0) error = used.Length == 0 ? "no-session" : "control-rejected";

@@ -55,8 +55,7 @@
 | `--lint <manifest.json \| 插件目录 \| .zip>` | 按官方插件规范 v2.1 校验组件包（含 `dialogs[]` 格越界） |
 | `--pack --dir <dir> --out <x.zip> […]` | 打包组件为 `.zip`（读取 `--dir/manifest.json` 并先 lint） |
 | `--list-widgets` / `--purge-widget <id>` | 列出已加载组件 / 清理组件实例配置 |
-| `--probe` / `--probe-grid` / `--probe-media` | 诊断：桌面探针 / 网格核查（尺寸与对齐） / 媒体会话 |
-| `--screenshot <bmp>` / `--desktop-toggle` | 截屏 / 切换显示桌面（开发验证 Win+D 常驻） |
+| `--desktop-toggle` | 切换显示桌面（开发验证 Win+D 常驻） |
 
 ## 显示桌面常驻（Win+D）
 

@@ -126,12 +126,6 @@ internal static class Program
                 return DialogApp.Run(args);
             }
 
-            if (args.Length >= 1 && args[0] == "--probe")
-            {
-                var outDir = args.Length >= 2 ? args[1] : Path.Combine(AppContext.BaseDirectory, "probe-out");
-                return ProbeRunner.Run(outDir);
-            }
-
             if (args.Length >= 1 && args[0] == "--list-widgets")
             {
                 if (!TryEnsureConfigReady(showDialog: false)) return 4;
@@ -148,47 +142,6 @@ internal static class Program
                 Win32.keybd_event(0x44, 0, 2, UIntPtr.Zero);
                 Win32.keybd_event(0x5B, 0, 2, UIntPtr.Zero);
                 Thread.Sleep(700);
-                return 0;
-            }
-
-            if (args.Length >= 2 && args[0] == "--screenshot")
-            {
-                int x = args.Length >= 6 ? int.Parse(args[2]) : Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
-                int y = args.Length >= 6 ? int.Parse(args[3]) : Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
-                int w = args.Length >= 6 ? int.Parse(args[4]) : Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN);
-                int h = args.Length >= 6 ? int.Parse(args[5]) : Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN);
-                var err = ScreenCapture.Capture(args[1], x, y, w, h);
-                if (err.Length > 0)
-                {
-                    File.WriteAllText(args[1] + ".err.txt", err);
-                    return 1;
-                }
-                return 0;
-            }
-
-            if (args.Length >= 1 && args[0] == "--spike")
-            {
-                return RunSpike(args);
-            }
-
-            if (args.Length >= 1 && args[0] == "--probe-grid")
-            {
-                // 网格核查：工作区（显示区）网格尺寸/对齐 vs 桌面图标网格规范
-                var (gm, _, gdpi) = DesktopMetricsService.ResolveDesktop();
-                int gex = WidgetGeometry.ExtX(gm), gey = WidgetGeometry.ExtY(gm);
-                Console.WriteLine($"dpi={gdpi} source={gm.Source} snapToGrid={gm.SnapToGrid}");
-                Console.WriteLine($"desktop-grid: icon={gm.IconSize} spacing={gm.SpacingX}x{gm.SpacingY} cell={gm.CellWidth}x{gm.CellHeight} origin=({gm.GridOriginX},{gm.GridOriginY})");
-                Console.WriteLine($"tray-extension: extX={gex} extY={gey} (2/5 cell: {gm.CellWidth * 2.0 / 5.0:0.#}x{gm.CellHeight * 2.0 / 5.0:0.#})");
-                foreach (var (cols, rows) in new[] { (2, 2), (3, 2), (3, 4), (4, 4) })
-                {
-                    int pw = WidgetGeometry.PanelWidth(gm, cols), ph = WidgetGeometry.PanelHeight(gm, rows);
-                    int dispW = pw - 2 * gex, dispH = ph - 2 * gey;
-                    int expW = cols * gm.CellWidth, expH = rows * gm.CellHeight;
-                    var (sx, sy) = WidgetGeometry.SnapWindow(gm, 123, 77);
-                    int ddx = sx + gex - gm.GridOriginX, ddy = sy + gey - gm.GridOriginY;
-                    bool onGrid = ddx % gm.CellWidth == 0 && ddy % gm.CellHeight == 0;
-                    Console.WriteLine($"panel {cols}x{rows}: window={pw}x{ph} display={dispW}x{dispH} desktopGrid={expW}x{expH} sizeMatch={dispW == expW && dispH == expH} snap(123,77)=({sx},{sy}) displayOrigin=({sx + gex},{sy + gey}) onGrid={onGrid}");
-                }
                 return 0;
             }
 
@@ -218,144 +171,6 @@ internal static class Program
             }
         }
         return result;
-    }
-
-    private static string? DefaultFolder()
-    {
-        foreach (var folder in DesktopCatalog.ListDesktopFolders())
-        {
-            var items = FolderReader.Read(folder.FullPath);
-            if (items.Count > 0) return folder.FullPath;
-        }
-        return DesktopCatalog.ListDesktopFolders().FirstOrDefault()?.FullPath;
-    }
-
-    private static int RunSpike(string[] args)
-    {
-        var flags = ParseFlags(args, 1);
-        string flag(string name, string fallback) => flags.TryGetValue("--" + name, out var v) ? v : fallback;
-
-        var outDir = flag("out", Path.Combine(AppContext.BaseDirectory, "spike-out"));
-        Directory.CreateDirectory(outDir);
-
-        var folder = flag("folder", "");
-        if (folder.Length == 0) folder = DefaultFolder() ?? "";
-        if (folder.Length == 0 || !Directory.Exists(folder))
-        {
-            File.WriteAllText(Path.Combine(outDir, "widget-diag.json"), "{\"error\":\"folder not found: " + folder.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}");
-            return 2;
-        }
-
-        var seconds = int.TryParse(flag("seconds", "20"), out var s) ? s : 20;
-        var mode = flag("mode", "auto");
-        var columns = int.TryParse(flag("cols", WidgetLimits.DefaultColumns.ToString()), out var c) ? Math.Clamp(c, WidgetLimits.MinColumns, WidgetLimits.MaxColumns) : WidgetLimits.DefaultColumns;
-        var rows = int.TryParse(flag("rows", WidgetLimits.DefaultRows.ToString()), out var r) ? Math.Clamp(r, WidgetLimits.MinRows, WidgetLimits.MaxRows) : WidgetLimits.DefaultRows;
-        var x = int.TryParse(flag("x", "80"), out var px) ? px : 80;
-        var y = int.TryParse(flag("y", "80"), out var py) ? py : 80;
-        var title = flag("title", "");
-        var id = flag("id", "spike");
-        var noManager = flags.ContainsKey("--no-manager");
-        var diag = new WidgetDiag
-        {
-            StartUtc = DateTime.UtcNow.ToString("o"),
-            RequestedMode = mode,
-            WidgetId = id,
-        };
-
-        try
-        {
-            var (metrics, snap, dpi) = DesktopMetricsService.ResolveDesktop();
-            var widgetArgs = new WidgetArgs
-            {
-                Id = id,
-                FolderPath = folder,
-                Title = title.Length > 0 ? title : new DirectoryInfo(folder).Name,
-                Columns = columns,
-                Rows = rows,
-                X = x,
-                Y = y,
-                Metrics = metrics,
-                Dpi = dpi,
-                RequestedMode = mode,
-                Snap = snap,
-                EnableAcrylicProbe = !flags.ContainsKey("--no-acrylic"),
-            };
-
-            var widget = WidgetWindow.Create(widgetArgs, diag, ProcessWatch);
-            diag.StartupMs = Math.Round((DateTime.Now - _processStartTime).TotalMilliseconds, 1);
-            widget.ChangePathRequested += wid =>
-            {
-                if (!noManager)
-                {
-                    try { DialogWindow.Open(DialogMode.ChangePath, string.IsNullOrEmpty(wid) ? id : wid, false, null); }
-                    catch { }
-                }
-            };
-            widget.CloseRequested += wid =>
-            {
-                if (diag.Events.Count < 200) diag.Events.Add($"close-requested: {wid}");
-            };
-            widget.PositionCommitted += (wid, nx, ny) =>
-            {
-                if (diag.Events.Count < 200) diag.Events.Add($"position-committed: {nx},{ny}");
-            };
-            widget.GeometryCommitted += (wid, nx, ny, cols, rows) =>
-            {
-                if (diag.Events.Count < 200) diag.Events.Add($"geometry-committed: {nx},{ny} {cols}x{rows}");
-            };
-
-            TrayIcon? tray = null;
-            if (!flags.ContainsKey("--no-tray"))
-            {
-                try
-                {
-                    tray = new TrayIcon("Desktop Pallet");
-                    tray.BootToggleRequested += on => { if (diag.Events.Count < 200) diag.Events.Add($"boot-toggle: {on}"); };
-                    tray.ThemeRequested += mode => { if (diag.Events.Count < 200) diag.Events.Add($"theme-requested: {mode}"); };
-                    tray.ExitRequested += () => Win32.PostQuitMessage(0);
-                }
-                catch (Exception ex)
-                {
-                    diag.Errors.Add("tray: " + ex.Message);
-                }
-            }
-
-            if (seconds > 0)
-            {
-                Win32.SetTimer(widget.Handle, (UIntPtr)2, (uint)(seconds * 1000), IntPtr.Zero);
-            }
-
-            while (Win32.GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
-            {
-                Win32.TranslateMessage(ref msg);
-                Win32.DispatchMessageW(ref msg);
-            }
-
-            var proc = Process.GetCurrentProcess();
-            proc.Refresh();
-            diag.WorkingSetBytes = proc.WorkingSet64;
-            diag.PrivateBytes = proc.PrivateMemorySize64;
-            diag.PeakWorkingSetBytes = proc.PeakWorkingSet64;
-            diag.CpuTotalMs = Math.Round(proc.TotalProcessorTime.TotalMilliseconds, 1);
-            diag.ActiveSeconds = Math.Round(ProcessWatch.Elapsed.TotalSeconds, 2);
-            diag.AvgCpuPercent = diag.ActiveSeconds > 0 ? Math.Round(diag.CpuTotalMs / (diag.ActiveSeconds * 1000.0) * 100.0, 3) : 0;
-
-            widget.Dispose();
-            tray?.Dispose();
-            return WriteDiag(outDir, diag);
-        }
-        catch (Exception ex)
-        {
-            diag.Errors.Add("fatal: " + ex);
-            return WriteDiag(outDir, diag, 3);
-        }
-    }
-
-    private static int WriteDiag(string outDir, WidgetDiag diag, int exitCode = 0)
-    {
-        var json = JsonSerializer.Serialize(diag, DiagJsonContext.Default.WidgetDiag);
-        File.WriteAllText(Path.Combine(outDir, "widget-diag.json"), json);
-        return exitCode;
     }
 
     private static int RunResident()
