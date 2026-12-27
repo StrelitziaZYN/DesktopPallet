@@ -39,6 +39,7 @@ internal sealed class WidgetRenderer : IDisposable
     private IDWriteTextFormat? _glyphFormat;
     private IDWriteTextFormat? _hintFormat;
     private IDWriteTextFormat? _subFormat;
+    private IDWriteTextFormat? _buttonFormat;
     private IDWriteTextFormat? _labelLeftFormat;
     private IDWriteTextFormat? _subLeftFormat;
     private IDWriteTextFormat? _subRightFormat;
@@ -226,6 +227,13 @@ internal sealed class WidgetRenderer : IDisposable
         _subFormat.ParagraphAlignment = ParagraphAlignment.Near;
         _subFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
 
+        // 按钮标签（generic control "button"）：单行居中，超长省略
+        _buttonFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeCaption * scale);
+        _buttonFormat.WordWrapping = WordWrapping.NoWrap;
+        _buttonFormat.TextAlignment = TextAlignment.Center;
+        _buttonFormat.ParagraphAlignment = ParagraphAlignment.Center;
+        _buttonFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+
         // 左对齐文本（元素声明 centerLeft / topLeft / bottomLeft 等锚点时使用）
         _labelLeftFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBody * scale);
         _labelLeftFormat.WordWrapping = WordWrapping.NoWrap;
@@ -304,6 +312,7 @@ internal sealed class WidgetRenderer : IDisposable
         _glyphFormat?.Dispose(); _glyphFormat = null;
         _hintFormat?.Dispose(); _hintFormat = null;
         _subFormat?.Dispose(); _subFormat = null;
+        _buttonFormat?.Dispose(); _buttonFormat = null;
         _labelLeftFormat?.Dispose(); _labelLeftFormat = null;
         _subLeftFormat?.Dispose(); _subLeftFormat = null;
         _subRightFormat?.Dispose(); _subRightFormat = null;
@@ -530,8 +539,8 @@ internal sealed class WidgetRenderer : IDisposable
                 using var border = dc.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40));
                 dc.DrawRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), radius, radius), border, 1f);
                 string label = el.Text ?? "";
-                if (label.Length > 0 && _subFormat != null)
-                    dc.DrawText(label, _subFormat, new Rect(x, y, w, h), textBrush);
+                if (label.Length > 0 && _buttonFormat != null)
+                    dc.DrawText(label, _buttonFormat, new Rect(x, y, w, h), textBrush);
                 break;
             }
             case "status":

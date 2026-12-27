@@ -15,6 +15,10 @@
 
 ## 更新日志
 
+### 未发布
+
+- **组件管理：实例「清除缓存」+ 回退插件加载/卸载按钮**：此前组件管理的加载/卸载插件按钮与 widgets 热插拔已整体回退到 V0.5.0 基线；实例管理行的「关闭」改为**仅关闭托盘、实例挂起**（实例记录与本地设置保留，可再次启动），并在「关闭」左侧新增「清除缓存」按钮——点击后删除该实例记录（配置条目与窗口）并清除该实例的本地设置（`config/widgets/<widgetId>/<instanceId>.json`、`widget-data/<instanceId>/`、`widget-cache/<instanceId>*`）。通用控件 `button` 的标签改用独立的单行居中格式（超长省略）。
+
 ### V0.5.0（2026-12-27）
 
 - **宿主退为纯舞台（provider 化重构）**：能力全部下放插件包自带 provider 进程，宿主不再内建业务能力、不再做能力位门控（`capabilities` 仅作组件管理的能力预览）。官方三插件与第三方走同一条 `widgets/` 加载路径（`provider: { kind: "native", file: "provider.exe" }` + 命名管道长度前缀 JSON 协议，含二进制附件通道）；新增 native 样例 provider 模板，script 形态预留不启用。

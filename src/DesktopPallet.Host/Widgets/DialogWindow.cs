@@ -775,6 +775,12 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                             ToggleManagerInstance(inst, _managerInstances[inst].Running);
                         return IntPtr.Zero;
                     }
+                    if (ctrl == WidgetManagerScene.ControlInstanceClear)
+                    {
+                        if (inst >= 0 && inst < _managerInstances.Count)
+                            ClearManagerInstance(inst);
+                        return IntPtr.Zero;
+                    }
                     // 清单不再有「选中组件 → 切到右栏」语义：右栏固定展示全部正在运行的实例。
                     return IntPtr.Zero;
                 }
@@ -1146,6 +1152,12 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     area == 1 ? ManagerRowInstanceIndex(row) : -1,
                     WidgetManagerScene.ControlNone, -1);
         }
+        if (cmd.StartsWith("mgr:clear:", StringComparison.Ordinal))
+        {
+            int instIdx = _managerInstances.FindIndex(i => string.Equals("mgr:clear:" + i.Id, cmd, StringComparison.Ordinal));
+            if (instIdx < 0) return (-1, -1, WidgetManagerScene.ControlNone, -1);
+            return (-1, instIdx, WidgetManagerScene.ControlInstanceClear, instIdx);
+        }
         if (cmd.StartsWith("mgr:inst:", StringComparison.Ordinal))
         {
             int instIdx = _managerInstances.FindIndex(i => string.Equals("mgr:inst:" + i.Id, cmd, StringComparison.Ordinal));
@@ -1246,7 +1258,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         Invalidate();
     }
 
-    /// <summary>实例快速关闭 / 重新启动。</summary>
+    /// <summary>实例快速关闭 / 重新启动（关闭 = 挂起：保留实例记录与本地设置）。</summary>
     private void ToggleManagerInstance(int index, bool running)
     {
         if (_manager == null || index < 0 || index >= _managerInstances.Count) return;
@@ -1255,6 +1267,22 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             string id = _managerInstances[index].Id;
             if (running) _manager.CloseInstance(id);
             else _manager.StartInstance(id);
+        }
+        catch
+        {
+            // 失败保持当前界面
+        }
+        RefreshManagerLive();
+    }
+
+    /// <summary>清除缓存：删除该实例的记录并清除实例本地设置（实例文件、数据、缓存）。</summary>
+    private void ClearManagerInstance(int index)
+    {
+        if (_manager == null || index < 0 || index >= _managerInstances.Count) return;
+        try
+        {
+            string id = _managerInstances[index].Id;
+            _manager.ClearInstance(id);
         }
         catch
         {

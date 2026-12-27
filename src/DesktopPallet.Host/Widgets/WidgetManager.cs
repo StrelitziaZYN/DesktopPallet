@@ -36,6 +36,8 @@ internal sealed class WidgetManagerInstance
     public string Resource { get; init; } = "";
     /// <summary>true = 正在运行；false = 已关闭（配置保留，可再次启动）。</summary>
     public bool Running { get; init; }
+    /// <summary>所属插件 id（清除缓存时据此定位实例配置与数据目录）。</summary>
+    public string WidgetId { get; init; } = "";
 }
 
 /// <summary>
@@ -57,6 +59,8 @@ internal sealed class WidgetManagerContext
     /// <summary>共享宿主运行时资源摘要（v2.0 起无脚本宿主，通常为空）。</summary>
     public Func<string> RuntimeSummary { get; init; } = () => "";
     public Func<int> RejectedCount { get; init; } = () => 0;
+    /// <summary>清除实例缓存：删除该实例的记录并清除实例本地设置（实例文件、数据、缓存）。</summary>
+    public Func<string, bool> ClearInstance { get; init; } = _ => false;
 }
 
 /// <summary>组件管理窗口布局（物理像素，全部按 DPI 缩放）：左侧组件列表 + 右侧实例管理区。</summary>
@@ -127,6 +131,8 @@ internal sealed class WidgetManagerScene
     public const int ControlSwitch = 1;
     public const int ControlAdd = 2;
     public const int ControlInstanceAction = 3;
+    /// <summary>实例行「清除缓存」按钮。</summary>
+    public const int ControlInstanceClear = 4;
 
     public WidgetManagerLayout Layout { get; set; }
     public List<WidgetManagerItem> Items { get; set; } = new();

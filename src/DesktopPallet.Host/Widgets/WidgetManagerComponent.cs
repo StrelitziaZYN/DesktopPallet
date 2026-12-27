@@ -196,12 +196,16 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         });
     }
 
-    /// <summary>实例清单行（行高 56px）：名称+副文本在左；运行中在上、关闭/启动在下，右对齐。</summary>
+    /// <summary>实例清单行（行高 56px）：名称+副文本在左；运行中在上；关闭/启动与「清除缓存」在下并排右对齐。</summary>
     private static void AppendInstanceRow(List<WidgetFrameElement> els, WidgetManagerInstance inst, float areaW, int row)
     {
         float y = HeaderH + row * RowH;
         float rightEdge = areaW - PadX;
-        float textW = Math.Max(40f, rightEdge - 56f - 10f - PadX);
+        // 底部按钮组：清除缓存（宽 72）在左、关闭/启动（宽 56）在最右，间距 6px。
+        const float clearW = 72f;
+        const float actionW = 56f;
+        const float btnGap = 6f;
+        float textW = Math.Max(40f, rightEdge - clearW - btnGap - actionW - 10f - PadX);
         els.Add(new WidgetFrameElement
         {
             Units = "px", Text = inst.Name, SubText = inst.Detail + " · " + inst.Resource,
@@ -217,9 +221,15 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         });
         els.Add(new WidgetFrameElement
         {
+            Units = "px", Control = "button", Text = "清除缓存",
+            CommandId = "mgr:clear:" + inst.Id,
+            X = rightEdge - actionW - btnGap - clearW, Y = y + 34f, W = clearW, H = 24f,
+        });
+        els.Add(new WidgetFrameElement
+        {
             Units = "px", Control = "button", Text = inst.Running ? "关闭" : "启动",
             CommandId = "mgr:inst:" + inst.Id,
-            X = rightEdge - 56f, Y = y + 34f, W = 56f, H = 24f,
+            X = rightEdge - actionW, Y = y + 34f, W = actionW, H = 24f,
         });
     }
 

@@ -47,6 +47,7 @@ internal sealed class ResidentHost : IDisposable
             AddInstance = AddManagerInstance,
             CloseInstance = CloseManagerInstance,
             StartInstance = StartManagerInstance,
+            ClearInstance = ClearManagerInstance,
             RuntimeSummary = GetRuntimeSummary,
             RejectedCount = () => _registry?.LoadErrors.Count ?? 0,
             Log = WriteLog,
@@ -185,6 +186,7 @@ internal sealed class ResidentHost : IDisposable
                     Detail = detail,
                     Resource = resource,
                     Running = running,
+                    WidgetId = w.WidgetId,
                 });
             }
         }
@@ -255,7 +257,10 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    /// <summary>快速关闭实例：置 Visible=false 并移除窗口/实例 runtime（配置与实例存储文件保留，可再启动）。</summary>
+    /// <summary>
+    /// 关闭实例（挂起）：置 Visible=false 并移除窗口/实例 runtime，实例记录与本地设置（config 条目、
+    /// 实例存储文件、数据、缓存）全部保留，可再次启动。
+    /// </summary>
     private bool CloseManagerInstance(string instanceId)
     {
         try
@@ -273,6 +278,62 @@ internal sealed class ResidentHost : IDisposable
         catch (Exception ex)
         {
             WriteLog("widget-instance-close-fail: " + ex.Message);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 清除缓存：删除该实例记录（config 条目 + 窗口）并清除实例本地设置——
+    /// config/widgets/&lt;widgetId&gt;/&lt;instanceId&gt;.json、widget-data/&lt;instanceId&gt;/、widget-cache/&lt;instanceId&gt;*。
+    /// </summary>
+    private bool ClearManagerInstance(string instanceId)
+    {
+        try
+        {
+            var cfg = _store.Load();
+            var w = cfg.Widgets.FirstOrDefault(x => string.Equals(x.Id, instanceId, StringComparison.OrdinalIgnoreCase));
+            if (w == null) return false;
+            string widgetId = w.WidgetId;
+            if (cfg.Widgets.RemoveAll(x => string.Equals(x.Id, instanceId, StringComparison.OrdinalIgnoreCase)) > 0)
+                _store.Save(cfg);
+            RemoveWindow(instanceId);
+            // 实例本地设置：实例级配置文件 / 数据目录 / 缓存目录（仅针对该实例 id）
+            try
+            {
+                if (!string.IsNullOrWhiteSpace(widgetId))
+                {
+                    string file = ConfigPaths.WidgetConfigFile(widgetId, instanceId);
+                    if (File.Exists(file)) File.Delete(file);
+                }
+            }
+            catch (Exception ex) { WriteLog("instance-clear-config-fail: " + ex.Message); }
+            try
+            {
+                string dataDir = Path.Combine(ConfigPaths.RootDirectory, "widget-data", ConfigPaths.SafeDirName(instanceId));
+                if (Directory.Exists(dataDir)) Directory.Delete(dataDir, recursive: true);
+            }
+            catch (Exception ex) { WriteLog("instance-clear-data-fail: " + ex.Message); }
+            try
+            {
+                string cacheRoot = Path.Combine(ConfigPaths.RootDirectory, "widget-cache");
+                if (Directory.Exists(cacheRoot))
+                {
+                    foreach (var d in Directory.EnumerateDirectories(cacheRoot)
+                        .Where(d => Path.GetFileName(d).StartsWith(instanceId, StringComparison.OrdinalIgnoreCase)))
+                        Directory.Delete(d, recursive: true);
+                    foreach (var f in Directory.EnumerateFiles(cacheRoot)
+                        .Where(f => Path.GetFileName(f).StartsWith(instanceId, StringComparison.OrdinalIgnoreCase)))
+                        File.Delete(f);
+                }
+            }
+            catch (Exception ex) { WriteLog("instance-clear-cache-fail: " + ex.Message); }
+            WriteLog($"widget-instance-clear {instanceId} widget={widgetId}");
+            Reload();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            WriteLog("widget-instance-clear-fail: " + ex.Message);
             return false;
         }
     }

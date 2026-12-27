@@ -21,6 +21,7 @@ internal sealed class HostActions
     public required Func<WidgetManagerItem, string?, bool> AddInstance { get; init; }
     public required Func<string, bool> CloseInstance { get; init; }
     public required Func<string, bool> StartInstance { get; init; }
+    public Func<string, bool> ClearInstance { get; init; } = _ => false;
     public Func<string> RuntimeSummary { get; init; } = () => "";
     public Func<int> RejectedCount { get; init; } = () => 0;
 
@@ -39,6 +40,7 @@ internal sealed class HostActions
         StartInstance = StartInstance,
         RuntimeSummary = RuntimeSummary,
         RejectedCount = RejectedCount,
+        ClearInstance = ClearInstance,
     };
 
     /// <summary>对话框保存后的统一动作（原 ResidentHost.OnDialogSaved）。</summary>
