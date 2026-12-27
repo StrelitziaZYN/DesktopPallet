@@ -154,5 +154,4 @@ public sealed class WidgetHostContext
     public string DataDirectory { get; set; } = "";
     public string Theme { get; set; } = "system";
     public double DpiScale { get; set; } = 1.0;
-    public WidgetCapability GrantedCapabilities { get; set; } = WidgetCapability.Render;
 }

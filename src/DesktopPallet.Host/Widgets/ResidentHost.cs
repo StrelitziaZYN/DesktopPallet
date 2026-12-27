@@ -52,8 +52,6 @@ internal sealed class ResidentHost : IDisposable
             Log = WriteLog,
             Reload = Reload,
         };
-        // MediaProbe 的控制/快照日志接进 host.log（此前事件无人订阅，控制目标不可诊断）。
-        MediaProbe.Log += WriteLog;
         try
         {
             _tray = new TrayIcon("Desktop Pallet");
@@ -85,12 +83,6 @@ internal sealed class ResidentHost : IDisposable
             if (_registry == null) return;
             var folderWidget = _registry.FindByKind(WidgetFolderScope.Kind);
             if (folderWidget == null || !_registry.TryGet(folderWidget.Id, out var comp)) return;
-            var caps = comp.Descriptor.Capabilities;
-            if ((caps & WidgetFolderScope.RequiredCapabilities) != WidgetFolderScope.RequiredCapabilities)
-            {
-                WriteLog($"migrate-skip: folder-tray caps incomplete ({caps})");
-                return;
-            }
             var cfg = _store.Load();
             int migrated = 0;
             foreach (var w in cfg.Widgets)
@@ -330,25 +322,25 @@ internal sealed class ResidentHost : IDisposable
         var items = new List<WidgetManagerItem>();
         if (_registry == null) return items;
         var cfg = _store.Load();
-        foreach (var kv in _registry.Components)
+        foreach (var (d, version, tier) in _registry.GetTemplateDescriptors())
         {
-            var d = kv.Value.Descriptor;
             var entries = cfg.Widgets
-                .Where(w => !w.IsFolder && string.Equals(w.WidgetId, kv.Key, StringComparison.OrdinalIgnoreCase))
+                .Where(w => !w.IsFolder && string.Equals(w.WidgetId, d.Id, StringComparison.OrdinalIgnoreCase))
                 .ToList();
             var entry = entries.FirstOrDefault(w => w.Visible) ?? entries.FirstOrDefault();
             items.Add(new WidgetManagerItem
             {
-                Id = kv.Key,
-                Name = string.IsNullOrWhiteSpace(d.DisplayName) ? kv.Key : d.DisplayName,
+                Id = d.Id,
+                Name = string.IsNullOrWhiteSpace(d.DisplayName) ? d.Id : d.DisplayName,
                 Kind = d.Kind,
-                Version = kv.Value.Version,
-                IsolationTier = kv.Value.IsolationTier,
+                Version = version,
+                IsolationTier = tier,
                 Enabled = entries.Any(w => w.Visible),
                 Columns = entry?.Columns ?? (d.Columns > 0 ? d.Columns : WidgetLimits.DefaultColumns),
                 Rows = entry?.Rows ?? (d.Rows > 0 ? d.Rows : WidgetLimits.DefaultRows),
                 InstanceCount = entries.Count,
                 RunningCount = entries.Count(w => w.Visible && _windows.ContainsKey(w.Id)),
+                CapabilityText = WidgetCapabilityPolicy.Describe(d.Capabilities),
             });
         }
         return items
@@ -569,7 +561,7 @@ internal sealed class ResidentHost : IDisposable
                 {
                     // 外部组件托盘：按 Kind/WidgetId 从已加载组件注册表解析（不存在则跳过，不崩溃）；
                     // 文件夹类组件（folder-tray）要求作用域目录存在，缺失时跳过并记日志
-                    if (_registry == null || string.IsNullOrWhiteSpace(w.WidgetId) || !_registry.TryGet(w.WidgetId, out _))
+                    if (_registry == null || string.IsNullOrWhiteSpace(w.WidgetId) || !_registry.HasPackage(w.WidgetId))
                     {
                         WriteLog($"skip {w.Id}: external widget not found kind={w.Kind} id={w.WidgetId}");
                         continue;
@@ -823,7 +815,6 @@ internal sealed class ResidentHost : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        try { MediaProbe.Log -= WriteLog; } catch { }
         try { _metricsPoll?.Dispose(); } catch { }
         try
         {

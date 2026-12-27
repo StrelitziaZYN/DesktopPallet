@@ -132,26 +132,6 @@ internal static class Program
                 return ProbeRunner.Run(outDir);
             }
 
-            if (args.Length >= 1 && args[0] == "--probe-media")
-            {
-                MediaProbe.RefreshNow();
-                Console.WriteLine(MediaProbe.BuildJson());
-                Console.Error.WriteLine(MediaProbe.Status);
-                return 0;
-            }
-
-            if (args.Length >= 1 && args[0] == "--probe-media-deep")
-            {
-                MediaProbe.DeepProbe();
-                return 0;
-            }
-
-            if (args.Length >= 1 && args[0] == "--probe-npsm")
-            {
-                NpsmProbe.DeepProbe();
-                return 0;
-            }
-
             if (args.Length >= 1 && args[0] == "--list-widgets")
             {
                 if (!TryEnsureConfigReady(showDialog: false)) return 4;
@@ -451,20 +431,7 @@ internal static class Program
             DataDirectory = ConfigPaths.RootDirectory,
             Theme = ThemeModes.System,
             DpiScale = Win32.GetDpiForSystem() / 96.0,
-            // v3：基础能力 + System 只读 + Performance（系统快照，组件须在 manifest 显式声明）；
-            // File/Shell/FileOps 为敏感能力，仅当 manifest 显式声明才授予；Network/Canvas 不授予
-            GrantedCapabilities = WidgetCapability.Render
-                                  | WidgetCapability.Interact
-                                  | WidgetCapability.Timer
-                                  | WidgetCapability.DesktopMetrics
-                                  | WidgetCapability.Theme
-                                  | WidgetCapability.LocalStorage
-                                  | WidgetCapability.System
-                                  | WidgetCapability.Performance
-                                  | WidgetCapability.File
-                                  | WidgetCapability.Shell
-                                  | WidgetCapability.FileOps
-                                  | WidgetCapability.Media,
+            // capabilities 仅为 manifest 兼容/能力预览字段，不再作为运行时门控。
         };
 
         var registry = new WidgetRegistry(AppContext.BaseDirectory, hostContext, AppendHostLog);

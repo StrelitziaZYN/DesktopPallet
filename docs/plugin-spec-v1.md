@@ -7,10 +7,10 @@
 
 ## 1. 设计取向
 
-1. **纯声明式**：所有插件只需在 `manifest.json` 里声明 `ui` / `settings` / `zones`，**不需要也不允许入口脚本**；宿主把声明编译为 display-list 帧，用统一渲染器绘制（含 Liquid Glass 面板）。`entry` 必须为 `""`（或省略），非空即被 `--lint` 拒绝、加载期拒绝。
-2. **数据由宿主提供**：条目、数值、进度等数据一律通过原语的 `source`（`fs` / `perf` / `media` / `static`）与 `field` 声明，由宿主按能力位读取；插件不携带任何可执行代码。
-3. **能力显式声明**：凡触及敏感数据（文件作用域、Shell 动作、媒体会话、性能快照）的能力位必须在 `capabilities` 中声明并通过校验，否则 `--lint` 报错、加载期拒绝。
-4. **规范版本**：v1.x 只增不改；v2.0 移除脚本入口属破坏性变更，已另开 v2 文档（本文件）。
+1. **声明式 + 自带 provider**：插件在 `manifest.json` 里声明 `ui` / `settings` / `zones`；宿主把声明编译为 display-list 帧并用统一渲染器绘制。旧脚本入口（`entry`）已移除，`entry` 必须为 `""`（或省略）。数据来源类能力（文件投影、媒体会话、性能指标等）由插件**自带的 provider** 实现（`manifest.provider`：`native` 独立进程 + IPC 桥，`declarative` 走进程内通用声明式引擎）；宿主只保留舞台与冻结契约，不内置任何具体能力。
+2. **官方插件与第三方同构**：内建三插件与第三方插件一样从 `widgets/` 加载、实现全部随包分发（`provider.exe` 打进 zip），没有「内建」特权分支；「新增功能 = 改插件或写新插件，不改宿主」。
+3. **`capabilities` 仅作能力预览**：`capabilities` 位掩码保留为组件管理里展示「该插件涉及的功能/能力」的预览字段（`WidgetCapabilityPolicy.Describe`），**不做运行时门控**，也不再要求显式声明才授予；`--lint` 不再做能力位联动报错。未知能力位在管理中按十六进制显示，不报错。
+4. **规范版本**：v1.x 只增不改；v2.0 移除脚本入口属破坏性变更，已另开 v2 文档（本文件）；v2.5（widget-evo）为 provider 化增量：`provider` 字段、`capabilities` 降级为预览、通用 `shell.open` 开放 `provider` 进程桥接。
 
 ## 2. 包格式
 
@@ -22,7 +22,8 @@ media-control.zip
 - 组件包内只读取 `manifest.json`（`--pack` 会忽略目录中的其它文件，如遗留的 `widget.js`）；`assets/` 等附加文件不再被脚本入口引用。
 - 打包：`DesktopPallet.exe --pack --dir <发布目录> --out <x.zip> [--id … --name … --version … --kind … --caps … --columns … --rows … --interval … --min-abi …]`；`--dir` 含 `manifest.json` 时以清单为准并先执行 lint。`--entry` 参数已移除。
 - 校验：`DesktopPallet.exe --lint <manifest.json | 插件目录 | .zip>`，通过输出 `lint ok: …`，否则逐条列出错误并返回非零退出码。
-- 不做签名/信任校验：`widgets/` 目录即授权，运行期由能力位门控、作用域校验与只读快照约束行为。
+- 不做签名/信任校验：`widgets/` 目录即授权（开放分发，无审核/无审计/无 consent 门控）；运行期由契约与 `--lint` 形式校验约束行为，`capabilities` 仅作能力预览。
+- provider 声明（可选）：`"provider": { "kind": "native", "file": "provider.exe" }`；`--pack` 把实现文件与 `manifest.json` 一并打进 zip，宿主解包到 `<Root>/providers/<safeId>/` 后按需启动。
 
 ## 3. manifest.json 字段
 
@@ -37,7 +38,7 @@ media-control.zip
 | `icon` | string | 否 | 标题图标别名（见 §7） |
 | `entry` | string | 否 | **必须为空串（或省略）**；保留字段仅用于识别旧脚本包，非空时 `--lint` 报错「本版本核心不支持脚本入口」 |
 | `minCoreAbi` | int | 是 | 最低 ABI；v1 规范与 `media` 能力要求 `>= 4`，取值 `[1, 4]` |
-| `capabilities` | int(位掩码) | 是 | 能力位集合（§6），不得含未定义位 |
+| `capabilities` | int(位掩码) | 是 | 能力预览位（§6）：仅用于组件管理展示涉及的功能/能力，**不做运行时门控** |
 | `columns` / `rows` | int | 是 | 建议初始尺寸（格）：`columns ∈ [1,12]`，`rows ∈ [1,16]` |
 | `intervalMs` | int | 否 | 刷新间隔毫秒（`>= 0`） |
 | `ui` | object | 是 | 声明式 UI（§4）；v2.0 起必填 |
@@ -74,7 +75,7 @@ media-control.zip
 
 通用可选字段：`icon`（图标别名）、`tooltip`、`text`、`unit`（数值/进度单位后缀）、`value`（静态 0..1 或数值）、`action`（仅 `items.fs`，v1 仅 `open`）、`hiddenField`（仅 `items.fs`，隐藏过滤开关键，v1.3）、`orderField` / `enabledField`（仅 `items.perf`，v2.0，见 §4.4）、`items`（`items.static` 的内联条目）、`spanCols` / `spanRows` / `cellAnchor`（功能区标准单元格布局声明，见 §4.2）。
 
-`ui` 另有可选字段：`titleCommand`（v1.3，点击标题回传宿主的命令，当前仅 `"openFolder"`，需 `Shell` 能力位）、`emptyTextHidden`（v1.3，条目全部被隐藏过滤跳过时的占位文案，为空回退 `emptyText`）、`status`（v2.0，常态帧状态栏默认文案，为空则状态栏留空）；有实例时标题优先取实例显示名（如文件夹名），否则回退 `ui.title` / `name` 与 `ui.icon`。
+`ui` 另有可选字段：`titleCommand`（v1.3，点击标题回传宿主的命令，当前仅 `"openFolder"`，由插件 provider 处理）、`emptyTextHidden`（v1.3，条目全部被隐藏过滤跳过时的占位文案，为空回退 `emptyText`）、`status`（v2.0，常态帧状态栏默认文案，为空则状态栏留空）；有实例时标题优先取实例显示名（如文件夹名），否则回退 `ui.title` / `name` 与 `ui.icon`。
 
 ### 4.2 功能区标准单元格与布局声明
 
@@ -119,7 +120,7 @@ media-control.zip
 - **音视频封面**：正方形占格（`spanCols == spanRows`，至少 1×1，网格足够大时为 2×2），采用**黑胶唱片式缓慢旋转**效果 —— 圆形裁剪 + 同心纹路 + 中心标签孔，封面取 GSMTC 缩略图；**播放时旋转，暂停时停止**。封面缓存文件由宿主统一图标管线加载。
 - **歌曲信息（名称、作者）**：正常至少占**一行三列**（`spanCols=3, spanRows=1`），与**进度条共享该单元格**（名称 + 作者 + 0..1 进度条，数据来自 GSMTC TimelineProperties）。
 - **空间不足时的退化**：当三列信息区无法放入可见网格时，歌曲信息移入**封面悬停提示**（鼠标悬停封面显示名称与作者），进度条改为**显示在封面下方**（挂在封面条目的 `Value` 上）。
-- **媒体源选择（三段式，v2.6）**：以 GSMTC 全部会话（包含暂停 / 停止会话）为准，按宿主首次观测到的先后顺序在 `MediaProbe` 内存中维护**虚拟清单**（不落盘、不显示列表，宿主重启后重建）：
+- **媒体源选择（三段式，v2.6）**：以 GSMTC 全部会话（包含暂停 / 停止会话）为准，按插件 provider（`MediaProbe`，随 `dp.media-control` 包分发）首次观测到的先后顺序在进程内存中维护**虚拟清单**（不落盘、不显示列表，进程重启后重建）：
   1. **无会话**：显示静止的空黑胶唱片封面 + `ui.emptyText` / `texts["media.empty"]` 文案（默认「没有正在播放的媒体」）+ 空进度条（`Value=0`，不填充、不前进）。
   2. **单一会话**：自动跟随该会话，按现有代码显示封面、信息与进度条，不显示切换箭头。
   3. **多个会话**：默认跟随虚拟清单首项；点击**外延区左中 / 右中箭头按钮**（`zones.left` / `zones.right`，命令 `media.cycle:prev` / `media.cycle:next`，图标 `glyph:E76B` / `glyph:E76C`）按清单方向选上一个 / 下一个，首尾回绕。选中态仅驻留组件内存，不写 `InstanceStore`；选中源消失时自动回退清单首项。不再使用 `selectedApp` 持久化键。
@@ -128,7 +129,7 @@ media-control.zip
 
 ### 4.4 `items.source=perf` —— 系统指标排序与显隐（v2.0）
 
-`items.source=perf` 由宿主 `PerfPresenter` 输出系统指标条目（CPU / 内存 / GPU / 各磁盘分区 / 网络 / 音量 / 电池 / 运行时间），每条带稳定且跨 tick 不变的指标 id（宿主内部写入条目的 `CommandId`：`cpu`、`mem`、`gpu`、`disk:<挂载点>`、`net`、`volume`、`battery`、`uptime`）。原语可声明两个实例存储键（均为可选，需 `Performance` 能力位）：
+`items.source=perf` 由插件自带 provider（`system-resource` 的 `PerfPresenter`）输出系统指标条目（CPU / 内存 / GPU / 各磁盘分区 / 网络 / 音量 / 电池 / 运行时间），每条带稳定且跨 tick 不变的指标 id（provider 写入条目的 `CommandId`：`cpu`、`mem`、`gpu`、`disk:<挂载点>`、`net`、`volume`、`battery`、`uptime`）。原语可声明两个实例存储键（均为可选，由插件 provider 提供数据）：
 
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
@@ -173,15 +174,15 @@ media-control.zip
       "help": "说明文案",
       "default": "",
       "options": [],                 // select 必填；multiSelect 可与 optionsSource 二选一
-      "optionsSource": "media.apps"  // 动态选项源：v1 仅支持 media.apps（需 Media 能力位）
+      "optionsSource": "media.apps"  // 动态选项源：v1 仅支持 media.apps（由 media 插件 provider 提供）
     }
   ]
 }
 ```
 
 - 表单由宿主统一渲染（`BuildSettingsFrame`），插件不写 UI 代码。
-- `type: "folder"`（v1.3，需 `File` 能力位）：显示实例 `folderPath`（空则显示实例显示名或「未设置」），点击由宿主弹出更改路径对话框，选中后写回实例配置并重载；不读写实例存储键。
-- `type: "perfItems"`（v2.0，需 `Performance` 能力位）：必须同时声明 `orderField` 与 `enabledField`（语义及存储格式见 §4.4）。设置页为每个系统指标生成一行（`setting:perf-toggle:<id>` 切换显隐、`reorder:<from>:<to>` 拖拽排序），行副文本显示「已显示 / 已隐藏」，tooltip「单击隐藏/显示 · 拖动排序」。
+- `type: "folder"`（v1.3）：显示实例 `folderPath`（空则显示实例显示名或「未设置」），点击由宿主弹出更改路径对话框，选中后写回实例配置并重载；不读写实例存储键。
+- `type: "perfItems"`（v2.0，由系统资源 provider 提供）：必须同时声明 `orderField` 与 `enabledField`（语义及存储格式见 §4.4）。设置页为每个系统指标生成一行（`setting:perf-toggle:<id>` 切换显隐、`reorder:<from>:<to>` 拖拽排序），行副文本显示「已显示 / 已隐藏」，tooltip「单击隐藏/显示 · 拖动排序」。
 - `optionsSource: "media.apps"` 取当前存在媒体会话的全部应用（第三方音乐软件、浏览器网页媒体等），设置页多选；未选择时默认显示全部。
 - 选择结果保存在实例私有存储（`config/widgets/<widgetId>/<instanceId>.json`），键即 `key`。
 
@@ -221,7 +222,7 @@ media-control.zip
 }
 ```
 
-## 6. 能力位（`capabilities`）
+## 6. 能力位（`capabilities`，仅作能力预览）
 
 | 位 | 值 | 名称 | 授予内容 |
 | --- | --- | --- | --- |
@@ -242,8 +243,9 @@ media-control.zip
 
 声明式媒体插件的最小组合：`Render|Interact|Timer|LocalStorage|Theme|Media` = `1+2+4+16+32+8192 = 8247`。
 
-> **widget-evo 口径**：`capabilities` 位掩码降级为**旧 manifest 兼容字段 + `--lint` 字段联动校验**，不再做运行时门控；
-> 新能力一律由插件自带 provider 实现，见附录 A。
+> **widget-evo 口径（已生效）**：`capabilities` 位掩码仅作**能力预览字段**——宿主在组件管理中按 `WidgetCapabilityPolicy.Describe` 显示「该插件涉及的功能/能力」，
+> **不做任何运行时门控**（宿主不再有 `GrantedCapabilities` / `WidgetCapabilityPolicy.Grant` / `--lint` 位联动报错）。
+> 数据来源类能力一律由插件自带 provider 实现（`manifest.provider`），官方三插件与第三方同构，见附录 A。
 
 ### 6.1 命令命名空间（EV-03）
 
@@ -254,12 +256,12 @@ media-control.zip
 | `back` / `settings` / `openFolder` / `pickFolder` / `shell.pickFolder` | `settings` | 宿主舞台 | 8 区 chrome、设置表单与文件夹选择对话框 |
 | `setting:*` | `setting:toggle:showHidden` / `setting:perf-toggle:cpu` | 宿主舞台（通用字段）或插件 provider（业务字段） | 设置字段读写（toggle / cycle / multi / pick / perf-toggle） |
 | `reorder:<from>:<to>` | `reorder:0:2` | 插件 provider | 声明 `perfItems` 的 provider 处理设置页拖拽排序 |
-| `shell.open:<target>` | `shell.open:ms-settings:network-wifi` | 宿主舞台 | 通用动作原语，形式校验仅允许 `https?://`、`ms-settings:`、`explorer.exe`；**不检查 `Shell` 能力位** |
+| `shell.open:<target>` | `shell.open:ms-settings:network-wifi` | 宿主舞台 | 通用动作原语，形式校验允许 `https?://`、`ms-settings:`、`explorer.exe` 与**已存在的本地文件夹路径**（如文件夹托盘「打开文件夹」）；不检查能力位 |
 | `media.*` | `media.toggle`、`media.cycle:prev` / `media.cycle:next` | 插件 provider | 由声明该命名空间的插件处理（当前为 `dp.media-control`） |
 | `timer.*` | `timer.toggle` / `timer.reset` | 插件 provider | 预留给计时类效率插件 |
 | `notes.*` | `notes.toggle:<id>` | 插件 provider | 预留给待办/便签类插件 |
 
-> `--lint` 对 `shell.open:` 的 target 做形式校验，其余前缀只做字段合法性校验；未知命令在运行时记录 `widget-invoke` 日志，不再静默落空。
+> `--lint` 对 `shell.open:` 的 target 做形式校验，其余前缀只做字段合法性校验；未匹配任何处理的命令在运行时由 provider 记录 `widget-invoke-unknown` 日志并返回 `handled=false`，不再静默落空。
 
 ## 7. 图标别名
 
@@ -271,9 +273,10 @@ media-control.zip
 
 ### 8.1 声明式媒体控制插件 `dp.media-control`（2.0.0）
 
-源码见 `publish/widget-v3/media-control/manifest.json`（无脚本，打包后仅 `manifest.json` 一个条目）。
+源码见 `publish/widget-v3/media-control/manifest.json` 与 `src/DesktopPallet.Providers.MediaControl`（自带 native provider，打包后为 `manifest.json` + `provider.exe`）。
 用 `media-control` 原语生成黑胶封面 / 歌曲信息 / 进度条，播放控制固定在上外延区顶部中央按钮组；
 无媒体源时显示空黑胶与「没有正在播放的媒体」，仅多个媒体源时显示外延区左中 / 右中切换箭头。
+媒体会话（GSMTC）、播放控制、封面字节与多源登记顺序由插件自带 provider 进程实现，宿主只接收帧并经通用附件通道接收封面字节。
 
 ```json
 {
@@ -313,7 +316,7 @@ media-control.zip
 
 ### 8.2 声明式文件夹托盘 `dp.folder-tray`（1.2.0）
 
-`publish/widget-v3/folder-tray`（`kind: "folder-tray"`，`entry: ""`，`minCoreAbi: 4`，`capabilities: 7223` = Render|Interact|Timer|LocalStorage|Theme|File|Shell|FileOps）已迁为纯声明式（r1，Spec v1.3）：`items.source=fs` 由宿主枚举实例 `folderPath` 一层内容，`settings.fields` 由宿主持久化与渲染。v1.1 脚本版（`widget.js`）已删除。
+`publish/widget-v3/folder-tray`（`kind: "folder-tray"`，`entry: ""`，`minCoreAbi: 4`，`capabilities: 7223` = Render|Interact|Timer|LocalStorage|Theme|File|Shell|FileOps）自带 `native` provider：`items.source=fs` 目录枚举与隐藏过滤、`openFolder` 均由插件包内 provider 实现（宿主不再持有文件投影），`settings.fields` 由通用声明式引擎持久化与渲染。v1.1 脚本版（`widget.js`）已删除。
 
 ```json
 {
@@ -337,7 +340,7 @@ media-control.zip
 
 ### 8.3 声明式系统资源 `sample.system-resource`（1.4.0）
 
-`publish/widget-v3/system-resource`（`kind: "system-resource"`，`entry: ""`，`minCoreAbi: 4`，`capabilities: 831` = Render|Interact|Timer|LocalStorage|Theme|System|Performance）为纯声明式（v2.0）：单一 `items.source=perf` 原语 + `settings.fields[].type="perfItems"`，manifest 见 §4.4 示例。原 1.3.0 QuickJS 脚本版（`entry: "widget.js"`）已随脚本引擎一并移除，部署包 `widgets/system-resource.zip` 仅含本 `manifest.json`。
+`publish/widget-v3/system-resource`（`kind: "system-resource"`，`entry: ""`，`minCoreAbi: 4`，`capabilities: 831` = Render|Interact|Timer|LocalStorage|Theme|System|Performance）为自带 `native` provider（v2.0）：`items.source=perf` + `settings.fields[].type="perfItems"` 的交互面不变，性能采集（`SystemPerformanceProbe`）与指标投影（`PerfPresenter`）随插件包分发。原 1.3.0 QuickJS 脚本版已随脚本引擎一并移除，部署包 `widgets/system-resource.zip` 为 `manifest.json` + `provider.exe`。
 
 - 指标显隐开关、拖拽排序：`enabled` / `order` 实例存储键（与旧脚本版存储兼容）。
 - 点击指标条目查看详情：退出设置并以指标 tooltip 作为状态栏文案约 3 秒。
@@ -349,7 +352,7 @@ media-control.zip
 
 `WidgetSpecLinter.Validate` 当前规则：
 
-1. 基础：`id` 格式；`name` 非空；`version` 形如 `x.y.z`；`minCoreAbi ∈ [1, 4]`；`columns ∈ [1,12]`；`rows ∈ [1,16]`；`intervalMs >= 0`；`capabilities` 无未定义位。
+1. 基础：`id` 格式；`name` 非空；`version` 形如 `x.y.z`；`minCoreAbi ∈ [1, 4]`；`columns ∈ [1,12]`；`rows ∈ [1,16]`；`intervalMs >= 0`；`provider`（可选）的 `kind` ∈ {declarative, native, script} 且非 declarative 时 `file` 为包内相对路径。
 2. 入口（v2.0）：`entry` 必须为空，非空报「本版本核心不支持脚本入口（仅支持声明式插件，entry 必须为空）」；`ui` 必填，缺失报「声明式插件必须声明 ui.primitives」；`ui.primitives` 至少一项。
 3. `ui`：`icon` 合法；`titleCommand` ∈ {`openFolder`}（v1.3）；原语 `type ∈ {items, media, media-control, button, value, progress, text}`（`media`/`media-control` 需 `Media` 位）；`items.source ∈ {fs, perf, media, static}`；`fs` 需 `File`、`perf` 需 `Performance`、`media` 需 `Media`；`static` 必须有 `items`；`button` 必须有 `command`；`value`/`progress` 必须有 `field` 且需 `Performance`；`text` 必须有 `text`；`action` 仅 `open`；`hiddenField` 仅 `items.fs` 可声明，且必须引用 `settings.fields[]` 中 `type=toggle` 的键（v1.3）；`orderField` / `enabledField` 仅 `items.source=perf` 支持（v2.0）；布局字段 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值（或空串按默认 `topCenter`），原语及其 `items` 条目均校验。`ui.status` / `settings.status` 为自由文本。
 4. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text, folder, perfItems}`（`folder` 需 `File` 位，v1.3；`perfItems` 需 `Performance` 位且必须声明 `orderField` 与 `enabledField`，v2.0）；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`；`optionsSource` 仅 `media.apps` 且需 `Media`。
@@ -359,7 +362,7 @@ media-control.zip
 
 ## 10. JSON Schema
 
-完整机器可读 schema 见 [`schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（JSON Schema Draft 2020-12，v2.1：`$id` = `widget-manifest-v2.1.json`，新增 `$defs/dialog` 与 `$defs/dialogElement`）。注意：schema 负责结构与枚举约束，跨字段能力位联动（如 `source=media` 需 `Media` 位）、格越界与 `showDialogSpec` 指向由 `--lint` 负责。
+完整机器可读 schema 见 [`schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（JSON Schema Draft 2020-12，v2.1：`$id` = `widget-manifest-v2.1.json`，新增 `$defs/dialog` 与 `$defs/dialogElement`）。注意：schema 负责结构与枚举约束，格越界与 `showDialogSpec` 指向由 `--lint` 负责（能力位联动校验已随能力位预览化移除）。
 
 ## 11. 后续机制（v1.2 增补，只增不改）
 
@@ -372,7 +375,7 @@ media-control.zip
 1. `DesktopPallet.Core.Widgets.WidgetSpec` 的原语枚举与校验规则；
 2. `DeclarativeWidgetComponent` 的帧构建（原语 → `WidgetFrameItem`）；
 3. `docs/schema/widget-manifest.schema.json` 的 `$defs/primitive.type` 枚举；
-4. `WidgetSpecLinter.Validate` 的跨字段能力位联动（如 `source` / `field` 所需能力位）。
+4. `WidgetSpecLinter.Validate` 的跨字段结构校验（能力位联动已移除）。
 
 新原语只描述「数据 → 条目」，不得携带插件自带的绘制代码；画面、动作、数据三类输出各只保留一处宿主实现。
 
@@ -386,7 +389,7 @@ media-control.zip
 
 - 插件只通过宿主原语按相对键读写，不接触绝对路径、不遍历宿主目录；
 - 写入受与 `InstanceStore` 同源的限额与原子落盘约束；卸载 / 禁用实例时由宿主按 `--purge-widget` 清理；
-- 该 API 是宿主暴露的缓存原语，不构成能力位，也不放宽 `File` 只读作用域。
+- 该 API 是宿主暴露的缓存原语，不构成能力位，也不放宽作用域限制。
 
 ### 11.4 Canvas 通道
 
@@ -396,10 +399,10 @@ media-control.zip
 
 v1.3 只增不改，旧 manifest 仍通过 `--lint`；四处同源登记（§11.1）：
 
-1. `ui.titleCommand`（枚举 `openFolder`）：声明式组件写入帧的 `TitleCommandId`，点击标题栏回传该命令；需 `Shell` 能力位（实例 `folderPath` 有效时打开文件夹）。
+1. `ui.titleCommand`（枚举 `openFolder`）：声明式组件写入帧的 `TitleCommandId`，点击标题栏回传该命令；由插件 provider 处理（实例 `folderPath` 有效时打开文件夹）。
 2. `ui.emptyTextHidden`：条目全部被隐藏过滤跳过时的占位文案；为空回退 `ui.emptyText`。实例标题优先取实例显示名（如文件夹名），设置页标题/图标同源。
 3. `items.hiddenField`：仅 `items.source=fs`，引用 `settings.fields[]` 中 `type=toggle` 的键；开关为关/缺省时跳过 `FileAttributes.Hidden` 条目。实现位于 `DeclarativeWidgetComponent.AppendItemsSource`。
-4. `settings.fields[].type = "folder"`：设置表单显示实例 `folderPath`（空则实例显示名或「未设置」），命令 `setting:pick:<key>` 由宿主派发 `pickFolder` 效果弹出更改路径对话框；需 `File` 能力位。
+4. `settings.fields[].type = "folder"`：设置表单显示实例 `folderPath`（空则实例显示名或「未设置」），命令 `setting:pick:<key>` 由宿主派发 `pickFolder` 效果弹出更改路径对话框。
 
 ## 12. 双层模型与声明式对话框（v2.1，只增不改）
 
@@ -460,9 +463,9 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 
 - **格式**：`"texts": { "<key>": "<text>" }`，值为字符串；支持 `{var}` 占位符，由宿主按 key 语义替换。
 - **读取**：`WidgetPackageManifest.Text(key, fallback[, args])`；缺键或空串回退 `fallback`。未声明 `texts` 的旧 manifest 行为不变（仅回退英文兜底）。
-- **key 分组**：`perf.*`（系统指标，`PerfPresenter`）、`media.*`（媒体状态/降级/应用别名，`DeclarativeWidgetComponent` + `MediaProbe`）、`mediaSource.*`（媒体源切换箭头按钮文案）、`settings.*`（设置页状态词与字段提示）、`folder.*`（文件夹托盘宿主壳对话框的标签/占位/标题/按钮/选文件夹标题/校验错误）、`tray.empty`（内置文件夹兜底空态）。
-- **应用别名**：`media.app.<小写匹配片段>` 由 `WidgetRegistry` 加载 manifest 时注入 `MediaProbe`（最长片段优先）；`media.short.edge` / `media.short.chrome` 覆盖短名；`media.app.unknown` 覆盖未知应用名。
-- **文件夹作用域契约**：manifest 声明 `"kind": "folder-tray"` 且具备 `File | Shell | FileOps` 能力位即接管文件夹托盘；核心不绑定具体插件 id。创建托盘实例的默认列/行数也取自该 manifest。
+- **key 分组**：`perf.*`（系统指标，`PerfPresenter`）、`media.*`（媒体状态/降级/应用别名，`MediaControlProvider` + `MediaProbe`）、`mediaSource.*`（媒体源切换箭头按钮文案）、`settings.*`（设置页状态词与字段提示）、`folder.*`（文件夹托盘宿主壳对话框的标签/占位/标题/按钮/选文件夹标题/校验错误）、`tray.empty`（内置文件夹兜底空态）。
+- **应用别名**：`media.app.<小写匹配片段>` 由 `MediaControlProvider` 启动时注入 `MediaProbe`（最长片段优先）；`media.short.edge` / `media.short.chrome` 覆盖短名；`media.app.unknown` 覆盖未知应用名。
+- **文件夹作用域契约**：manifest 声明 `"kind": "folder-tray"` 即接管文件夹托盘（自带 provider 实现文件投影）；核心不绑定具体插件 id。创建托盘实例的默认列/行数也取自该 manifest。
 - **自声明字形**：`icon` 字段除规范别名外，支持 `"glyph:E8B7"`（4–6 位十六进制 Segoe MDL2 码点），插件无需扩充核心别名表。
 - **自声明图标角标**：`ui.iconBadges` 以图标别名为键声明 `{ "glyph": "E950", "textKey": "perf.gpu.label" }`（或 `"text": "GPU"`），宿主按表在图标中央叠加字形与角标文字；核心不内置任何插件专属图标绘制分支。`textKey` 优先于 `text`，字形省略时沿用图标别名解析。
 - **自声明动画（v2.3）**：原语/条目级 `anim` 声明 `{ "type": "rotate" | "marquee" | "pulse", "speed": <每拍推进量>, "running": <bool> }`；宿主 `AnimClock` 统一维护相位并按 `type` 套用通用几何变换（rotate 绕中心、marquee 横向循环、pulse 呼吸），**不识别任何插件语义**。`rotate` 默认 `0.6` 度/拍，`marquee`/`pulse` 默认 `1/240` 相位/拍。原 `ui.animations` 的专属速率键已废除。
@@ -512,9 +515,11 @@ manifest 顶层可选 `provider` 字段（省略时按 `declarative` 处理，�
 "provider": { "kind": "native", "file": "provider.exe" }
 ```
 
-- `kind`: `declarative`（进程内通用声明式）| `native`（包内自带独立进程实现）| `script`（预留）；
-- `file`: 包内实现文件相对路径，`native` 必填；`--pack` 将它与 `manifest.json` 一并打进 zip，`WidgetRegistry` 按同一路径解包并启动；
+- `kind`: `declarative`（进程内通用声明式）| `native`（包内自带独立进程实现）| `script`（预留，本阶段不启用 QuickJS；声明 script 的包通过 `--lint`，但运行时会被明确拒绝，不回落声明式/builtin）；
+- `file`: 包内实现文件相对路径，`native` 必填；`--pack` 将它与 `manifest.json` 一并打进 zip，`WidgetRegistry` 按同一路径解包到 `<Root>/providers/<safeId>/` 并按需启动；
 - 进程外桥：命名管道 + 4 字节小端长度前缀 UTF-8 JSON（`init` / `frame` / `invoke` / `tick` / `config` / `updateConfig` / `shutdown`），`IWidgetProvider` 四个方法逐帧转发，舞台级效果经响应回传宿主；
-- 官方插件与第三方同构：无 `builtin` 分支、无审核、无能力位门控、无审计与 consent，仅保留 `--lint` 形式校验。
+- 通用二进制附件：`frame` 响应可附带 `attachments[]`（`{key, bytes}`，HTTP 传输 Base64），宿主按内容键存入内存附件库供舞台绘制（如内存封面 `mem:…`）；不含业务语义；
+- 官方三插件与第三方同构：`dp.media-control`（`MediaProbe`/`NpsmProbe` 迁入）、`dp.folder-tray`（fs 投影与 `openFolder` 迁入）、`sample.system-resource`（`SystemPerformanceProbe`/`PerfPresenter` 迁入）全部为 `kind: native` 自带 provider，随包分发；无 `builtin` 分支、无审核、无能力位门控、无审计与 consent，仅保留 `--lint` 形式校验；
+- 通用声明式引擎（`DeclarativeFrameEngine`）位于 ProviderSdk，宿主与各 provider 共用同一份实现；`DeclarativeWidgetComponent` 是宿主侧薄子类，不再含业务分支。
 
 四条铁律：① 宿主核心与契约文档不出现任何具体业务能力名；② 官方插件不享有内核特权，与第三方同从 `widgets/` 加载；③ 新增功能 = 改插件或写新插件，不改宿主；④ 接口只增不改，开放分发、无审核、无审计、无 consent 门控，仅保留 `--lint` 规范校验。

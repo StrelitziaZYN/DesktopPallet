@@ -198,8 +198,6 @@ public static class WidgetPackageReader
 public static class WidgetFolderScope
 {
     public const string Kind = "folder-tray";
-    public const WidgetCapability RequiredCapabilities =
-        WidgetCapability.File | WidgetCapability.Shell | WidgetCapability.FileOps;
 
     private static readonly Lazy<WidgetPackageManifest?> Cached = new(
         () => FindIn(ConfigPaths.AppDirectory) ?? FindIn(ConfigPaths.RootDirectory),
@@ -209,8 +207,7 @@ public static class WidgetFolderScope
     public static WidgetPackageManifest? Manifest => Cached.Value;
 
     public static bool Supports(WidgetPackageManifest? m) => m != null
-        && string.Equals(m.Kind, Kind, StringComparison.OrdinalIgnoreCase)
-        && (m.Capabilities & RequiredCapabilities) == RequiredCapabilities;
+        && string.Equals(m.Kind, Kind, StringComparison.OrdinalIgnoreCase);
 
     private static WidgetPackageManifest? FindIn(string rootDirectory)
     {

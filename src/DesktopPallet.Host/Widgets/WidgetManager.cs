@@ -19,6 +19,8 @@ internal sealed class WidgetManagerItem
     public int InstanceCount { get; init; }
     /// <summary>当前正在运行（窗口已创建）的实例数。</summary>
     public int RunningCount { get; init; }
+    /// <summary>能力预览文本（capabilities 字段的可读名称；仅展示，不做运行时门控）。</summary>
+    public string CapabilityText { get; init; } = "";
 }
 
 /// <summary>组件管理右侧实例管理区的一行实例：状态、占用资源与快速关闭。</summary>

@@ -5,7 +5,7 @@ namespace DesktopPallet.Host.Framework;
 /// <summary>
 /// 手工 JSON 文本工具（AOT 友好）：全宿主唯一实现，避免各组件复制 AppendJsonString。
 /// </summary>
-internal static class JsonText
+public static class JsonText
 {
     public static void AppendString(StringBuilder sb, string value)
     {

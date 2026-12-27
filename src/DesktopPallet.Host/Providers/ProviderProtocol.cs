@@ -85,6 +85,15 @@ public sealed class ProviderResponse
     public string Config { get; set; } = "";
     public List<ProviderEffect> Effects { get; set; } = new();
     public List<string> Logs { get; set; } = new();
+    /// <summary>通用二进制附件（如内存封面字节）：随帧回传给宿主，按 key 取用。</summary>
+    public List<ProviderAttachment> Attachments { get; set; } = new();
+}
+
+/// <summary>provider 回传的二进制附件：key 为内容键（如 "mem:…"），bytes 为原始字节（HTTP 传输时 Base64）。</summary>
+public sealed class ProviderAttachment
+{
+    public string Key { get; set; } = "";
+    public byte[] Bytes { get; set; } = Array.Empty<byte>();
 }
 
 [JsonSourceGenerationOptions(WriteIndented = false, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
@@ -92,6 +101,8 @@ public sealed class ProviderResponse
 [JsonSerializable(typeof(ProviderRequest))]
 [JsonSerializable(typeof(ProviderResponse))]
 [JsonSerializable(typeof(ProviderEffect))]
+[JsonSerializable(typeof(ProviderAttachment))]
+[JsonSerializable(typeof(List<ProviderAttachment>))]
 [JsonSerializable(typeof(List<string>))]
 public partial class ProviderJsonContext : JsonSerializerContext
 {

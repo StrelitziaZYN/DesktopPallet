@@ -1,3 +1,4 @@
+using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
 using DesktopPallet.Host.Interop;
@@ -108,14 +109,20 @@ internal sealed class HostActions
         int count = probeRegistry.DiscoverAndLoad();
         write($"widgets root: {probeRegistry.WidgetsRoot}");
         write($"loaded: {count}");
-        foreach (var kv in probeRegistry.Components)
+        foreach (var (d, version, tier) in probeRegistry.GetTemplateDescriptors())
         {
-            var d = kv.Value.Descriptor;
-            write($"  - {d.Id} [{d.Kind}] caps={d.Capabilities} abi={d.AbiVersion} isolation={kv.Value.IsolationTier}");
-            // 顺带做一次取帧，验证组件数据面可用。
+            write($"  - {d.Id} [{d.Kind}] caps={d.Capabilities} abi={d.AbiVersion} isolation={tier} version={version}");
+            // 顺带按实例创建路径取帧，验证数据面可用（含自带 provider 的 IPC 出帧）。
             try
             {
-                var frame = kv.Value.GetFrame();
+                var cfg = new WidgetConfig
+                {
+                    Id = "probe-" + d.Id, Kind = d.Kind, WidgetId = d.Id,
+                    DisplayName = d.DisplayName, Columns = d.Columns, Rows = d.Rows, Visible = true,
+                };
+                using var inst = probeRegistry.CreateInstance(cfg, log);
+                if (inst == null) { write("    frame: instance create failed"); continue; }
+                var frame = inst.GetFrame();
                 write($"    frame: title=\"{frame.Title}\" items={frame.Items.Count} seq={frame.Sequence}");
             }
             catch (Exception ex)

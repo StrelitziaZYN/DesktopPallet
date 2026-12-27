@@ -113,5 +113,9 @@
     "media.app.applemusic": "Apple Music",
     "media.short.edge": "Edge",
     "media.short.chrome": "Chrome"
+  },
+  "provider": {
+    "kind": "native",
+    "file": "provider.exe"
   }
 }

@@ -282,13 +282,10 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     public bool RendererReady => _renderer != null;
     public string RendererError => _rendererError;
 
-    // ---- 外部组件能力判定（ABI 3）----
-    private bool ExternalShell => _external != null && (_external.Descriptor.Capabilities & WidgetCapability.Shell) != 0;
-    private bool ExternalFileOps => _external != null && (_external.Descriptor.Capabilities & WidgetCapability.FileOps) != 0;
-    /// <summary>外部组件是否以 folderPath 为文件作用域（File 能力且配置了文件夹路径）。</summary>
-    private bool ExternalUsesScope => _external != null
-        && (_external.Descriptor.Capabilities & WidgetCapability.File) != 0
-        && !string.IsNullOrWhiteSpace(_folderPath);
+    // ---- 外部组件判定：能力位仅作能力预览，不做运行时门控（由插件 provider 自行实现其能力）----
+    private bool ExternalFileOps => _external != null && !string.IsNullOrWhiteSpace(_folderPath);
+    /// <summary>外部组件是否以 folderPath 为文件作用域（配置了文件夹路径即按作用域处理）。</summary>
+    private bool ExternalUsesScope => _external != null && !string.IsNullOrWhiteSpace(_folderPath);
 
     /// <summary>拖动结束后的屏幕坐标（供宿主写回配置）。</summary>
     public event Action<string, int, int>? PositionCommitted;
@@ -1297,11 +1294,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         if (_external == null) return;
         int interval = _external.Descriptor.IntervalMs;
         if (interval <= 0) return;
-        if ((_external.Descriptor.Capabilities & WidgetCapability.Timer) == 0)
-        {
-            Log("widget-timer-denied: capability not granted");
-            return;
-        }
         Win32.SetTimer(_hwnd, (UIntPtr)TIMER_WIDGET, (uint)Math.Clamp(interval, 250, 3_600_000), IntPtr.Zero);
         Log($"widget-timer:{interval}ms");
     }
@@ -1324,11 +1316,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private void InvokeWidgetCommand(string commandId)
     {
         if (_external == null || string.IsNullOrWhiteSpace(commandId)) return;
-        if ((_external.Descriptor.Capabilities & WidgetCapability.Interact) == 0)
-        {
-            Log("widget-invoke-denied: interact not granted");
-            return;
-        }
         try
         {
             var result = _external.Invoke(new WidgetCommand { Id = commandId });
@@ -1390,7 +1377,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _requested.Remove(key);
         _diag.IconsRequested++;
         byte[]? coverBytes = key.StartsWith("mem:", StringComparison.OrdinalIgnoreCase)
-            ? MediaProbe.GetCoverBytes(key) : null;
+            ? WidgetBlobStore.Get(key) : null;
         if (coverBytes != null)
         {
             _coverKeys.Add(key);
@@ -1406,6 +1393,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in _scene.Items)
             if (item.CoverPath.Length > 0) live.Add(item.CoverPath);
+        WidgetBlobStore.RetainOnly(live);
         if (_coverKeys.Count == 0) return;
         foreach (var key in _coverKeys.ToArray())
         {
@@ -2797,7 +2785,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             if (idx >= 0)
             {
                 var item = _scene.Items[idx];
-                if (item.HasTarget && string.Equals(item.Action, "open", StringComparison.OrdinalIgnoreCase) && ExternalShell)
+                if (item.HasTarget && string.Equals(item.Action, "open", StringComparison.OrdinalIgnoreCase))
                 {
                     Log($"open-target: {item.Name}");
                     ShellOpen(item.Path);
@@ -2820,12 +2808,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
     private void OnRButtonUp(IntPtr lParam)
     {
-        if (_external != null && !ExternalShell)
-        {
-            // 能力门：Shell 原生菜单需要 Shell 能力位（文档：带 target 的条目/背景由 Core 直接弹）
-            Log("context-menu-ignored: external widget without Shell");
-            return;
-        }
         var (x, y) = ClientXY(lParam);
         int index = HitTestItem(x, y);
         Win32.GetCursorPos(out var pt);

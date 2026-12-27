@@ -78,6 +78,14 @@ internal sealed class ExternalProvider : IWidgetProvider, IDisposable
         });
         if (!r.Ok) { _log?.Invoke($"provider-frame-error: {r.Error}"); return new WidgetFrame(); }
         Drain(r);
+        if (r.Attachments is { Count: > 0 })
+        {
+            foreach (var a in r.Attachments)
+            {
+                if (a != null && !string.IsNullOrEmpty(a.Key) && a.Bytes.Length > 0)
+                    WidgetBlobStore.Set(a.Key, a.Bytes);
+            }
+        }
         return JsonSerializer.Deserialize(r.Frame, WidgetJsonContext.Default.WidgetFrame) ?? new WidgetFrame();
     }
 

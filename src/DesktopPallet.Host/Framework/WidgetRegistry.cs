@@ -102,9 +102,22 @@ internal sealed class WidgetRegistry : IDisposable
             }
             if (RejectLintErrors(manifest, name)) return;
 
-            MediaProbe.ApplyManifestAliases(manifest);
             string? providerExe = ExtractProviderExe(manifest, zipEntry => ReadZipEntry(packagePath, zipEntry));
+            if (manifest.Provider != null && !string.IsNullOrWhiteSpace(manifest.Provider.Kind)
+                && !string.Equals(manifest.Provider.Kind, "declarative", StringComparison.OrdinalIgnoreCase)
+                && providerExe == null)
+            {
+                _errors.Add($"{name}: provider '{manifest.Provider.Kind}' 未启用或实现文件缺失（{manifest.Provider.File}）");
+                _log($"package {name} rejected: provider '{manifest.Provider.Kind}' not available");
+                return;
+            }
             _templates[manifest.Id] = new PackageTemplate { Manifest = manifest, ProviderExePath = providerExe };
+            if (providerExe != null)
+            {
+                // 自带 provider 的插件：实例由 ExternalProvider 按需创建，不再注册进程内声明式组件。
+                _log($"widget loaded: {manifest.Id} ({manifest.Kind}) native-provider from {packagePath}");
+                return;
+            }
             var component = DeclarativeWidgetComponent.TryCreate(manifest, _hostContext, _log);
             if (component == null)
             {
@@ -145,10 +158,21 @@ internal sealed class WidgetRegistry : IDisposable
             }
             if (RejectLintErrors(manifest, dirName)) return;
 
-            MediaProbe.ApplyManifestAliases(manifest);
             string? providerExe = ExtractProviderExe(manifest,
                 rel => File.Exists(Path.Combine(dir, rel)) ? File.ReadAllBytes(Path.Combine(dir, rel)) : null);
+            if (manifest.Provider != null && !string.IsNullOrWhiteSpace(manifest.Provider.Kind)
+                && !string.Equals(manifest.Provider.Kind, "declarative", StringComparison.OrdinalIgnoreCase)
+                && providerExe == null)
+            {
+                _errors.Add($"{dirName}: provider '{manifest.Provider.Kind}' 未启用或实现文件缺失（{manifest.Provider.File}）");
+                return;
+            }
             _templates[manifest.Id] = new PackageTemplate { Manifest = manifest, ProviderExePath = providerExe };
+            if (providerExe != null)
+            {
+                _log($"widget loaded: {manifest.Id} ({manifest.Kind}) native-provider from {manifestPath}");
+                return;
+            }
             var component = DeclarativeWidgetComponent.TryCreate(manifest, _hostContext, _log);
             if (component != null) RegisterComponent(component, manifestPath);
         }
@@ -199,12 +223,6 @@ internal sealed class WidgetRegistry : IDisposable
         else
         {
             cmp = DeclarativeWidgetComponent.TryCreateInstance(tpl.Manifest, _hostContext, instance, log);
-            if (cmp != null && (tpl.Manifest.Capabilities & WidgetCapability.Media) != 0)
-            {
-                // 使用媒体能力的插件（media-control）在托盘实例初始化时清理一次旧封面缓存；
-                // 进程级守卫保证仅本次进程首次初始化时执行，运行期间不再清理。
-                MediaProbe.CleanupCoverCacheOnce();
-            }
         }
         if (cmp != null && onEffect != null) cmp.EffectRequested += onEffect;
         return cmp;
@@ -214,7 +232,13 @@ internal sealed class WidgetRegistry : IDisposable
     private static string? ExtractProviderExe(WidgetPackageManifest manifest, Func<string, byte[]?> readFile)
     {
         var spec = manifest.Provider;
-        if (spec == null || !string.Equals(spec.Kind, "native", StringComparison.OrdinalIgnoreCase)) return null;
+        if (spec == null) return null;
+        if (string.Equals(spec.Kind, "script", StringComparison.OrdinalIgnoreCase))
+        {
+            // 预留：script provider（QuickJS）本阶段不启用；不回落 builtin，也不静默按声明式加载。
+            return null;
+        }
+        if (!string.Equals(spec.Kind, "native", StringComparison.OrdinalIgnoreCase)) return null;
         string rel = (spec.File ?? "").Replace('\\', '/').TrimStart('/');
         if (rel.Length == 0) return null;
         byte[]? bytes = readFile(rel);
@@ -241,6 +265,30 @@ internal sealed class WidgetRegistry : IDisposable
 
     /// <summary>是否已登记（规范 v2.0 下所有已登记插件均为声明式）。</summary>
     public bool IsDeclarative(string id) => _templates.ContainsKey(id);
+
+    /// <summary>插件模板的描述符投影（含自带 provider 的插件；供组件管理列表与能力预览使用）。</summary>
+    public IReadOnlyList<(WidgetDescriptor Descriptor, string Version, string IsolationTier)> GetTemplateDescriptors()
+    {
+        var list = new List<(WidgetDescriptor, string, string)>(_templates.Count);
+        foreach (var kv in _templates)
+        {
+            var m = kv.Value.Manifest;
+            var d = new WidgetDescriptor
+            {
+                Id = m.Id,
+                DisplayName = string.IsNullOrWhiteSpace(m.Name) ? m.Id : m.Name,
+                Kind = string.IsNullOrWhiteSpace(m.Kind) ? "generic" : m.Kind,
+                AbiVersion = WidgetAbi.Version,
+                Capabilities = m.Capabilities,
+                Columns = m.Columns,
+                Rows = m.Rows,
+                IntervalMs = m.IntervalMs,
+            }.Normalize();
+            string tier = kv.Value.ProviderExePath != null ? "native-provider" : "declarative-host";
+            list.Add((d, m.Version, tier));
+        }
+        return list;
+    }
 
     /// <summary>已登记的插件包清单（新建托盘选择列表来源）。</summary>
     public IReadOnlyList<WidgetPackageManifest> GetPackageManifests()

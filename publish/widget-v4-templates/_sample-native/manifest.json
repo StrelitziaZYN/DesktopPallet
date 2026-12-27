@@ -1,0 +1,33 @@
+{
+  "_comment": "widget-evo / EV-20 样例：kind=native 的插件自带 provider。provider 声明引用包内独立进程实现（provider.exe），宿主按命名管道协议转发 IWidgetProvider 调用；无审核、无能力位门控。实现源码示例见 example-src/ProviderSample.cs（不在解决方案内编译）。",
+  "id": "sample.provider-native",
+  "name": "样例 · 原生 provider",
+  "description": "演示插件包自带 native provider（进程外 IPC 出帧）的最小样例",
+  "author": "DesktopPallet",
+  "version": "1.0.0",
+  "kind": "native",
+  "icon": "sample",
+  "entry": "",
+  "minCoreAbi": 4,
+  "provider": {
+    "kind": "native",
+    "file": "provider.exe"
+  },
+  "capabilities": 55,
+  "columns": 3,
+  "rows": 2,
+  "intervalMs": 1000,
+  "ui": {
+    "title": "原生 provider 样例",
+    "emptyText": "暂无内容",
+    "primitives": [
+      {
+        "type": "text",
+        "text": "Hello from native provider",
+        "spanCols": 3,
+        "spanRows": 1,
+        "cellAnchor": "center"
+      }
+    ]
+  }
+}

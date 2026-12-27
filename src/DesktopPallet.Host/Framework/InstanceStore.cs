@@ -9,11 +9,11 @@ namespace DesktopPallet.Host.Framework;
 /// 脚本组件、声明式组件与宿主（媒体源写回）共用：值一律以 JSON 文本保存；
 /// 限额常量唯一；原子落盘走 <see cref="ConfigStore.WriteAtomic"/>。
 /// </summary>
-internal sealed class InstanceStore
+public sealed class InstanceStore
 {
-    internal const int KeyLimit = 64;
-    internal const int ValueLimitBytes = 8 * 1024;
-    internal const int TotalLimitBytes = 32 * 1024;
+    public const int KeyLimit = 64;
+    public const int ValueLimitBytes = 8 * 1024;
+    public const int TotalLimitBytes = 32 * 1024;
 
     private readonly string? _path;
     private readonly Dictionary<string, string> _data = new(StringComparer.Ordinal);

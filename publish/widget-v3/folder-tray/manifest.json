@@ -19,7 +19,12 @@
     "emptyTextHidden": "此文件夹仅包含隐藏项目",
     "titleCommand": "openFolder",
     "primitives": [
-      { "type": "items", "source": "fs", "action": "open", "hiddenField": "showHidden" }
+      {
+        "type": "items",
+        "source": "fs",
+        "action": "open",
+        "hiddenField": "showHidden"
+      }
     ]
   },
   "settings": {
@@ -47,10 +52,42 @@
       "columns": 4,
       "rows": 3,
       "elements": [
-        { "type": "text", "col": 0, "row": 0, "spanCols": 4, "spanRows": 1, "text": "设置：由插件 schema 声明，宿主统一渲染" },
-        { "type": "button", "col": 0, "row": 1, "spanCols": 2, "spanRows": 1, "key": "folderPath", "text": "更改文件夹路径…", "action": "setting:folder:folderPath" },
-        { "type": "toggle", "col": 2, "row": 1, "spanCols": 2, "spanRows": 1, "key": "showHidden", "text": "显示隐藏文件", "bind": "showHidden" },
-        { "type": "text", "col": 0, "row": 2, "spanCols": 4, "spanRows": 1, "text": "选择要显示的新文件夹路径（立即生效）" }
+        {
+          "type": "text",
+          "col": 0,
+          "row": 0,
+          "spanCols": 4,
+          "spanRows": 1,
+          "text": "设置：由插件 schema 声明，宿主统一渲染"
+        },
+        {
+          "type": "button",
+          "col": 0,
+          "row": 1,
+          "spanCols": 2,
+          "spanRows": 1,
+          "key": "folderPath",
+          "text": "更改文件夹路径…",
+          "action": "setting:folder:folderPath"
+        },
+        {
+          "type": "toggle",
+          "col": 2,
+          "row": 1,
+          "spanCols": 2,
+          "spanRows": 1,
+          "key": "showHidden",
+          "text": "显示隐藏文件",
+          "bind": "showHidden"
+        },
+        {
+          "type": "text",
+          "col": 0,
+          "row": 2,
+          "spanCols": 4,
+          "spanRows": 1,
+          "text": "选择要显示的新文件夹路径（立即生效）"
+        }
       ]
     }
   ],
@@ -81,5 +118,9 @@
     "settings.toggleHint": "点击切换",
     "settings.unset": "未设置",
     "settings.folderHint": "选择要显示的文件夹路径"
+  },
+  "provider": {
+    "kind": "native",
+    "file": "provider.exe"
   }
 }

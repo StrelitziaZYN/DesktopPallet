@@ -5,7 +5,8 @@ using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
 
-namespace DesktopPallet.Host.Interop;
+
+namespace DesktopPallet.Providers.MediaControl;
 
 /// <summary>
 /// 系统媒体会话探针（Windows.Media.Control GSMTC）：
@@ -269,10 +270,10 @@ internal static class MediaProbe
                 Console.Error.WriteLine($"[deep] pump-STA Completed handler: status={status} at {sw.ElapsedMilliseconds}ms");
             while (op.Status == Windows.Foundation.AsyncStatus.Started && sw.ElapsedMilliseconds < 3500)
             {
-                while (DesktopPallet.Host.Native.Win32.PeekMessageW(out var msg, IntPtr.Zero, 0, 0, 1))
+                while (NativeMethods.PeekMessageW(out var msg, IntPtr.Zero, 0, 0, 1))
                 {
-                    DesktopPallet.Host.Native.Win32.TranslateMessage(ref msg);
-                    DesktopPallet.Host.Native.Win32.DispatchMessageW(ref msg);
+                    NativeMethods.TranslateMessage(ref msg);
+                    NativeMethods.DispatchMessageW(ref msg);
                 }
                 Thread.Sleep(10);
             }

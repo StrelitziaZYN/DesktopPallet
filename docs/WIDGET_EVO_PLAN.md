@@ -4,6 +4,8 @@
 >
 > 状态：**规划稿**（2026-12-26 22:14，23:05 修订）。分支 `widget-evo`（基于 `main@c59620d` = V0.4.1）。  
 > 配套：`docs/plugin-spec-v1.md`（v2.1，已含 v2.2 iconBadges / v2.3 anim / v2.4 elements[].commandId）、`docs/schema/widget-manifest.schema.json`、`docs/MIGRATION_ROADMAP.md`。  
+>
+> **2026-12-27 进展（widget-evo 已落地）**：✅ EV-01/03/04（命令路由、命名空间文档、插件模板）；✅ EV-21（媒体源箭头 + 三段式展示，已验收）；✅ EV-17（provider 契约 + 进程外 IPC 桥 + 通用二进制附件通道）；✅ EV-18（三能力全部下放插件包：`MediaProbe`/`NpsmProbe` → `dp.media-control`，`SystemPerformanceProbe`/`PerfPresenter` → `sample.system-resource`，fs 投影 + `openFolder` → `dp.folder-tray`；宿主 `Interop/` 只剩舞台不变量）；✅ EV-20（统一加载路径 + native 样例 `_sample-native` 可出帧，script 形态预留不启用）；✅ EV-19（未匹配命令记录 `widget-invoke-unknown` 并返回 `handled=false`）；✅ 能力位去门控（`capabilities` 仅作组件管理的能力预览）。P1/P2/P3 的插件项（EV-05/06/09–13/16）仍未开工。
 > 定位：把「桌面托盘常用功能」整合为可发布的插件集。宿主侧只补**通用原语/命令**，插件侧只写 `manifest.json`，严守 `MIGRATION_ROADMAP.md` §0 第一性原理（一类输出只有一处实现）。  
 > **22:45 / 22:49 方向确认（零审核 / 零维护 / 零内建）**：本项目为开放分发，平台不为第三方插件的系统安全负责（无审核、无审计、无 consent 门）；**连官方三插件也不内建**——能力实现全部独立到插件内，宿主只留舞台 + 冻结契约，core/host 最小化、最大化兼容性，**谁想改这三个插件都可以自己改**（见 §0.1）。
 
@@ -89,24 +91,24 @@ interface IWidgetProvider {
 
 ### 判定规则
 
-| 类别 | 处置 | 说明 |
-|---|---|---|
-| 桌面体验 / 工作效率 | ✅ 保留 | 时钟日历、待办便签、文件速览、快捷启动、剪贴板、番茄专注、天气（效率信息）、媒体控制、系统资源**既有插件不动** |
-| 系统监控（新增） | ❌ 不做 | 系统资源 Plus（EV-08）、系统传感器（EV-15）、GPU 显存/磁盘读写指标采集（EV-02 扩展部分） |
-| 系统控制 | ❌ 不做 | 电源控制（EV-14）、亮度、音量控制、硬件/传感器读写 |
-| 效率信息类联网 | ⚠ 保留但降级 | 天气/汇率走「轻量效率信息」定位，**不归监控/控制**；排名靠后 |
+| 类别          | 处置      | 说明                                                        |
+| ----------- | ------- | --------------------------------------------------------- |
+| 桌面体验 / 工作效率 | ✅ 保留    | 时钟日历、待办便签、文件速览、快捷启动、剪贴板、番茄专注、天气（效率信息）、媒体控制、系统资源**既有插件不动** |
+| 系统监控（新增）    | ❌ 不做    | 系统资源 Plus（EV-08）、系统传感器（EV-15）、GPU 显存/磁盘读写指标采集（EV-02 扩展部分） |
+| 系统控制        | ❌ 不做    | 电源控制（EV-14）、亮度、音量控制、硬件/传感器读写                              |
+| 效率信息类联网     | ⚠ 保留但降级 | 天气/汇率走「轻量效率信息」定位，**不归监控/控制**；排名靠后                         |
 
 ### 范围收敛的结果（逐项处置）
 
-| 原 # | 内容 | 处置 | 理由 |
-|---|---|---|---|
-| EV-02 | perf 字段扩展 | **裁撤扩展部分** | 属性：系统监控数据源；既有 perf 逻辑随 EV-18 下放 `sample.system-resource` 包，不再新增指标 |
-| EV-07 | 概览卡 `dp.overview` | **降级/待定** | 混有监控数据（流量/音量）；改为**纯效率版概览**（今日进度 + 待办计数 + 最近文件），去掉监控项后再评估 |
-| EV-08 | 系统资源 Plus | **移出** | 系统监控类 |
-| EV-14 | 电源控制 | **移出** | 系统控制类 |
-| EV-15 | 系统传感器 | **移出** | 系统监控类 |
-| EV-16 | 天气信息 | **保留但降级** | 效率信息；排在效率插件之后 |
-| 其余（EV-01/03/04/05/06/09/10/11/12/13/17–21） | — | **保留** | 桌面体验/效率 + 舞台通用能力 |
+| 原 #                                        | 内容                | 处置         | 理由                                                                |
+| ------------------------------------------ | ----------------- | ---------- | ----------------------------------------------------------------- |
+| EV-02                                      | perf 字段扩展         | **裁撤扩展部分** | 属性：系统监控数据源；既有 perf 逻辑随 EV-18 下放 `sample.system-resource` 包，不再新增指标 |
+| EV-07                                      | 概览卡 `dp.overview` | **降级/待定**  | 混有监控数据（流量/音量）；改为**纯效率版概览**（今日进度 + 待办计数 + 最近文件），去掉监控项后再评估          |
+| EV-08                                      | 系统资源 Plus         | **移出**     | 系统监控类                                                             |
+| EV-14                                      | 电源控制              | **移出**     | 系统控制类                                                             |
+| EV-15                                      | 系统传感器             | **移出**     | 系统监控类                                                             |
+| EV-16                                      | 天气信息              | **保留但降级**  | 效率信息；排在效率插件之后                                                     |
+| 其余（EV-01/03/04/05/06/09/10/11/12/13/17–21） | —                 | **保留**     | 桌面体验/效率 + 舞台通用能力                                                  |
 
 > 口径说明：EV-02 的「字段解析器留舞台」不变（`value`/`progress` 的通用字段读取是舞台原语）；裁掉的只是「为系统资源新增指标」这一目标。
 
@@ -118,24 +120,25 @@ interface IWidgetProvider {
 
 **任务分五层，共 21 项**（23:05 收敛后：**保留 16 项、裁撤/移出 4 项、降级 1 项**）：
 
-| 层       | 内容                            | 项数    | 目标                       | 23:05 处置 |
-| ------- | ----------------------------- | ----- | ------------------------ | ------- |
-| P0      | 宿主前置（命令路由 + 数据源缺口）            | 4     | 打通插件可用的「动作」通路            | EV-02 裁撤扩展部分；其余 3 项保留 |
-| **P0′** | **provider 化重构（零审核 / 零维护路线）** | **5** | **宿主退回舞台，能力下放 provider** | 全部保留（含 EV-21 媒体箭头） |
-| P1      | 纯声明式 / 插件自带 provider 的插件       | 4     | 验证模板与清单规范                | EV-07 降级待定、EV-08 移出；EV-05/06 保留 |
-| P2      | 需插件自带 1 个能力实现（前端 + provider）   | 5     | 覆盖高频效率场景                 | 全部保留                 |
-| P3      | 需插件自带外部能力（联网/电源/传感器/音频）     | 3     | 按实现成熟度排后                 | EV-14/15 移出；EV-16 降级保留 |
+| 层       | 内容                            | 项数    | 目标                       | 23:05 处置                        |
+| ------- | ----------------------------- | ----- | ------------------------ | ------------------------------- |
+| P0      | 宿主前置（命令路由 + 数据源缺口）            | 4     | 打通插件可用的「动作」通路            | EV-02 裁撤扩展部分；其余 3 项保留           |
+| **P0′** | **provider 化重构（零审核 / 零维护路线）** | **5** | **宿主退回舞台，能力下放 provider** | 全部保留（含 EV-21 媒体箭头）              |
+| P1      | 纯声明式 / 插件自带 provider 的插件      | 4     | 验证模板与清单规范                | EV-07 降级待定、EV-08 移出；EV-05/06 保留 |
+| P2      | 需插件自带 1 个能力实现（前端 + provider）  | 5     | 覆盖高频效率场景                 | 全部保留                            |
+| P3      | 需插件自带外部能力（联网/电源/传感器/音频）       | 3     | 按实现成熟度排后                 | EV-14/15 移出；EV-16 降级保留          |
 
 ---
 
+
 ## P0 · 宿主前置任务（阻塞 P1/P2，必须先做）
 
-| #         | 任务                                                                                                                                                                                                                                                                                                                            | 改动                                                                                                                                                                  | 验收 / 风险                                                                                                                                                                                             |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **EV-01** | **通用命令路由**：`DeclarativeWidgetComponent.Invoke` 目前把未匹配的 `commandId` 直接返回 `Handled=true`（L1145），`items.static` 声明 `commandId` 点击无效果。新增 `shell.open:<target>` 分支 → `EffectRequested(new WidgetEffect{Type="shell.open", Ref=target})`，由 `HostActions.DispatchEffect` 执行（`ShellExecuteW` 打开 URL/`ms-settings:`）——**这是舞台提供的通用动作原语，任何插件可用，不再按能力位门控** | `DeclarativeWidgetComponent.cs`（Invoke 增分支）；`WidgetContracts.cs`/`HostActions.cs`（DispatchEffect 增 `shell.open` 分支，仅做形式校验）；`WidgetSpecLinter` 增 `shell.open:` 前缀校验 | 点击 `ms-settings:network-wifi` 能打开设置页；`--lint` 校验 target 形式（URL/`ms-settings:`/`explorer.exe` 三类）；**不再检查 `Shell` 能力位** |
-| ~~**EV-02**~~ | ~~**暴露 perf 字段给 `value`/`progress` 原语**~~ → **23:05 裁撤「新增指标」目标**：系统监控类不再扩展，`SystemPerformanceProbe` 的字段集冻结（随 EV-18 下放 `sample.system-resource` 包，仅保持既有 8 项） | 无新增字段；`value`/`progress` 的字段解析器仍留舞台（通用原语，不受影响） | 不适用（已裁撤） |
-| **EV-03** | **命令命名空间文档化**：在 `plugin-spec-v1.md` §4/§6 增「命令命名空间」表：`setting:*` / `reorder:*` / `media.*` / `shell.open:*` / `timer.*`；每条标注**由宿主舞台处理还是由插件 provider 处理**（取代「所需能力位」一列） | 纯文档 | 文档与 `Invoke` 分支一一对应；`--lint` 前缀校验同步 |
-| **EV-04** | **插件模板 + 脚手架**：新增 `publish/widget-v4-templates/` 下 `_template/manifest.json`（含 `ui.primitives` 空壳 + 注释键说明）与 `docs/WIDGET_EVO_PLAN.md` §2 对照表，作为新插件起点                                                                                                                                                                          | 新目录（不参与构建）                                                                                                                                                          | 模板 `--lint` 通过；复制改名即可产出新插件                                                                                                                                                                          |
+| #             | 任务                                                                                                                                                                                                                                                                                                                                             | 改动                                                                                                                                                                 | 验收 / 风险                                                                                                               |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| **EV-01**     | **通用命令路由**：`DeclarativeWidgetComponent.Invoke` 目前把未匹配的 `commandId` 直接返回 `Handled=true`（L1145），`items.static` 声明 `commandId` 点击无效果。新增 `shell.open:<target>` 分支 → `EffectRequested(new WidgetEffect{Type="shell.open", Ref=target})`，由 `HostActions.DispatchEffect` 执行（`ShellExecuteW` 打开 URL/`ms-settings:`）——**这是舞台提供的通用动作原语，任何插件可用，不再按能力位门控** | `DeclarativeWidgetComponent.cs`（Invoke 增分支）；`WidgetContracts.cs`/`HostActions.cs`（DispatchEffect 增 `shell.open` 分支，仅做形式校验）；`WidgetSpecLinter` 增 `shell.open:` 前缀校验 | 点击 `ms-settings:network-wifi` 能打开设置页；`--lint` 校验 target 形式（URL/`ms-settings:`/`explorer.exe` 三类）；**不再检查 `Shell` 能力位** |
+| ~~**EV-02**~~ | ~~**暴露 perf 字段给 `value`/`progress` 原语**~~ → **23:05 裁撤「新增指标」目标**：系统监控类不再扩展，`SystemPerformanceProbe` 的字段集冻结（随 EV-18 下放 `sample.system-resource` 包，仅保持既有 8 项）                                                                                                                                                                                    | 无新增字段；`value`/`progress` 的字段解析器仍留舞台（通用原语，不受影响）                                                                                                                     | 不适用（已裁撤）                                                                                                              |
+| **EV-03**     | **命令命名空间文档化**：在 `plugin-spec-v1.md` §4/§6 增「命令命名空间」表：`setting:*` / `reorder:*` / `media.*` / `shell.open:*` / `timer.*`；每条标注**由宿主舞台处理还是由插件 provider 处理**（取代「所需能力位」一列）                                                                                                                                                                          | 纯文档                                                                                                                                                                | 文档与 `Invoke` 分支一一对应；`--lint` 前缀校验同步                                                                                   |
+| **EV-04**     | **插件模板 + 脚手架**：新增 `publish/widget-v4-templates/` 下 `_template/manifest.json`（含 `ui.primitives` 空壳 + 注释键说明）与 `docs/WIDGET_EVO_PLAN.md` §2 对照表，作为新插件起点                                                                                                                                                                                           | 新目录（不参与构建）                                                                                                                                                         | 模板 `--lint` 通过；复制改名即可产出新插件                                                                                            |
 
 ---
 
@@ -154,20 +157,23 @@ interface IWidgetProvider {
 
 旧规范里「能力位」（`Render`/`Interaction`/`File`/`Shell`/`Media`/`Performance`/`Network`/`System`…）回答的是「宿主授不授予」，这个模型随零审核退出。新模型下每项能力都有明确**提供方**：
 
-| 能力（业务域） | 谁提供 | 落点 | 说明 |
-|---|---|---|---|
-| 文件投影（fs） | **插件 provider**（`dp.folder-tray` 自带） | 插件包内 | 宿主只留 `items.fs` 的通用解析接口 |
-| 媒体会话（GSMTC） | **插件 provider**（`dp.media-control` 自带） | 插件包内（`MediaProbe` 迁入） | 含 `media.cycle:*` 切源（EV-21） |
-| 系统性能（perf） | **插件 provider**（`sample.system-resource` 自带） | 插件包内（`SystemPerformanceProbe` + `PerfPresenter` 迁入） | 含 EV-02 新字段 |
-| 通用动作原语（打开链接/设置页、通知、计时） | **宿主舞台** | `HostActions` / `DeclarativeWidgetComponent` | 与插件的具体能力无关，舞台级副作用，任何插件可声明调用 |
-| 画面必需（桌面层级 / 图标 / 主题 / DPI 度量） | **宿主舞台** | `DesktopProbe` / `ShellBridge` / `ThemeService` / `DesktopMetricsService` | 舞台不变量，不下放（见 §0.1） |
-| 平台能力（剪贴板 / 电源 / 传感器 / 网络） | **插件 provider**（各自插件自带） | 插件包内 | 不再是「需宿主新增能力位」，而是「插件自己实现」 |
+| 能力（业务域）                       | 谁提供                                          | 落点                                                                        | 说明                          |
+| ----------------------------- | -------------------------------------------- | ------------------------------------------------------------------------- | --------------------------- |
+| 文件投影（fs）                      | **插件 provider**（`dp.folder-tray` 自带）         | 插件包内                                                                      | 宿主只留 `items.fs` 的通用解析接口     |
+| 媒体会话（GSMTC）                   | **插件 provider**（`dp.media-control` 自带）       | 插件包内（`MediaProbe` 迁入）                                                     | 含 `media.cycle:*` 切源（EV-21） |
+| 系统性能（perf）                    | **插件 provider**（`sample.system-resource` 自带） | 插件包内（`SystemPerformanceProbe` + `PerfPresenter` 迁入）                       | 含 EV-02 新字段                 |
+| 通用动作原语（打开链接/设置页、通知、计时）        | **宿主舞台**                                     | `HostActions` / `DeclarativeWidgetComponent`                              | 与插件的具体能力无关，舞台级副作用，任何插件可声明调用 |
+| 画面必需（桌面层级 / 图标 / 主题 / DPI 度量） | **宿主舞台**                                     | `DesktopProbe` / `ShellBridge` / `ThemeService` / `DesktopMetricsService` | 舞台不变量，不下放（见 §0.1）           |
+| 平台能力（剪贴板 / 电源 / 传感器 / 网络）     | **插件 provider**（各自插件自带）                      | 插件包内                                                                      | 不再是「需宿主新增能力位」，而是「插件自己实现」    |
 
-> **判据**：一项能力属于「舞台」还是「插件」——**画面需要它（图标/几何/度量）就是舞台；数据来源或系统副作用就是插件 provider**。
-> **`capabilities` 位掩码**：保留字段用于旧 manifest 兼容与 `--lint` 的字段联动校验（例如声明 `File` 位时组件管理器可提示「读文件夹」），**不再做运行时门控**。
-| **EV-21** | **媒体源切换改为功能区箭头按钮（废弃媒体源弹窗）**：`dp.media-control` 的 `dialogs["mediaSource"]` + `showDialogSpec` 删除；改为**功能区左中、右中**的两个箭头按钮——`ui.primitives` 增 `button` 项（`‹` 上一个媒体源 / `›` 下一个媒体源），`commandId` 走已有 `media.select:` 或新增 `media.cycle:prev` / `media.cycle:next`；宿主 `HostActions.OpenMediaSource` / `DialogWindow.MediaSource` 模式与 `dialogs` 声明同步下线（见 §附：媒体弹窗下线清单） | `publish/widget-v3/media-control/manifest.json`（删 `dialogs`/`showDialogSpec`，`texts` 增 `mediaSource.*` 改按钮文案；`ui.primitives` 加两个 `button` 并声明左中/右中锚点）；`DeclarativeWidgetComponent.HandleMediaCommand` 增 `media.cycle:*`；`HostActions.cs` 删 `selectMediaSource` 效果分支；`DialogWindow` 删 `MediaSource` 模式；`plugin-spec-v1.md` §12 同步（`dialogs` 仍通用，只是本插件不用） | 点击左/右按钮在多个媒体源间循环切换并即时重绘（封面/曲名/进度随之变）；仅 1 个或 0 个会话时不报错（按钮禁用/无效果）；`--lint`/`--pack` 通过；弹窗相关静态路径无残留引用。**风险**：`media.cycle` 的循环语义（到末尾是否回绕）需定；`selectedApp` 仍在实例存储沿用 |
+> **判据**：一项能力属于「舞台」还是「插件」——**画面需要它（图标/几何/度量）就是舞台；数据来源或系统副作用就是插件 provider**。  
+> **`capabilities` 位掩码**：保留字段用于旧 manifest 兼容与 `--lint` 的字段联动校验（例如声明 `File` 位时组件管理器可提示「读文件夹」），**不再做运行时门控**。  
+> |  |  |  |  |  
+> | --- | --- | --- | --- |  
+> | **EV-21** | **媒体源切换改为功能区箭头按钮（废弃媒体源弹窗）**：`dp.media-control` 的 `dialogs["mediaSource"]` + `showDialogSpec` 删除；改为**功能区左中、右中**的两个箭头按钮——`ui.primitives` 增 `button` 项（`‹` 上一个媒体源 / `›` 下一个媒体源），`commandId` 走已有 `media.select:` 或新增 `media.cycle:prev` / `media.cycle:next`；宿主 `HostActions.OpenMediaSource` / `DialogWindow.MediaSource` 模式与 `dialogs` 声明同步下线（见 §附：媒体弹窗下线清单） | `publish/widget-v3/media-control/manifest.json`（删 `dialogs`/`showDialogSpec`，`texts` 增 `mediaSource.*` 改按钮文案；`ui.primitives` 加两个 `button` 并声明左中/右中锚点）；`DeclarativeWidgetComponent.HandleMediaCommand` 增 `media.cycle:*`；`HostActions.cs` 删 `selectMediaSource` 效果分支；`DialogWindow` 删 `MediaSource` 模式；`plugin-spec-v1.md` §12 同步（`dialogs` 仍通用，只是本插件不用） | 点击左/右按钮在多个媒体源间循环切换并即时重绘（封面/曲名/进度随之变）；仅 1 个或 0 个会话时不报错（按钮禁用/无效果）；`--lint`/`--pack` 通过；弹窗相关静态路径无残留引用。**风险**：`media.cycle` 的循环语义（到末尾是否回绕）需定；`selectedApp` 仍在实例存储沿用 |
 
 ---
+
 
 ## P1 · 纯声明式插件（零新权限，建议首批）
 

@@ -59,6 +59,13 @@ public static class ProviderRunner
                             SdkJsonContext.Default.ProviderContext) ?? new ProviderContext();
                         resp.Frame = JsonSerializer.Serialize(provider.GetFrame(ctx),
                             WidgetJsonContext.Default.WidgetFrame);
+                        // 通用二进制附件（如内存封面字节）随帧回传宿主。
+                        if (provider is DeclarativeFrameEngine engine)
+                        {
+                            var attachments = new List<ProviderAttachment>();
+                            engine.CollectAttachments(attachments);
+                            if (attachments.Count > 0) resp.Attachments = attachments;
+                        }
                         break;
                     case "invoke":
                         if (provider == null) throw new InvalidOperationException("provider not initialized");
@@ -72,7 +79,11 @@ public static class ProviderRunner
                         resp.Config = provider?.GetConfig() ?? "";
                         break;
                     case "updateConfig":
-                        break; // 实例配置由宿主直接写盘，provider 经 InstanceStore 观察文件变化
+                        if (provider is null) throw new InvalidOperationException("provider not initialized");
+                        resp.Ok = provider is DeclarativeFrameEngine eng
+                            ? eng.UpdateConfig(req.Config)
+                            : true;
+                        break;
                     case "shutdown":
                         (provider as IDisposable)?.Dispose();
                         ProviderPipe.WriteResponseAsync(server, resp, cts.Token).GetAwaiter().GetResult();

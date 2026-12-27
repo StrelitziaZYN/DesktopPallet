@@ -664,11 +664,18 @@ internal sealed class DialogRenderer : IDisposable
                 {
                     "inproc" => "内置",
                     "declarative-host" => "声明式",
+                    "native-provider" => "插件 provider",
+                    "script" => "脚本",
                     _ => item.IsolationTier,
                 };
                 string sub = $"{ver} · {tier} · 实例 {item.RunningCount}/{item.InstanceCount}";
                 Paint(DisplayPaintKind.Text, new RectangleF(textX, textY + 22f * sc, textW, 16f * sc),
                     secondary, textValue: sub, role: DisplayTextRole.RowSub);
+                if (item.CapabilityText.Length > 0)
+                {
+                    Paint(DisplayPaintKind.Text, new RectangleF(textX, textY + 38f * sc, textW, 14f * sc),
+                        secondary, textValue: "能力：" + item.CapabilityText, role: DisplayTextRole.Hint);
+                }
 
                 // 启用开关（点击切换该组件所有实例的显隐）
                 var sw = WidgetManagerLayoutCalc.SwitchRect(rowRect, sc);

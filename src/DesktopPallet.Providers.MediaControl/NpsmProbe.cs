@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace DesktopPallet.Host.Interop;
+namespace DesktopPallet.Providers.MediaControl;
 
 /// <summary>
 /// 诊断探针：直接经 COM 调 NPSM（NowPlayingSessionManager，私有接口）枚举媒体会话，

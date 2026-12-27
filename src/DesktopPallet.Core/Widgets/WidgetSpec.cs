@@ -286,12 +286,6 @@ public static class WidgetSpecLinter
         if (m.Rows < 1 || m.Rows > 16) errors.Add($"rows: {m.Rows} 超出 [1, 16]");
         if (m.IntervalMs < 0) errors.Add("intervalMs: 不能为负");
 
-        int knownBits = 0;
-        foreach (WidgetCapability c in Enum.GetValues<WidgetCapability>())
-            knownBits |= (int)c;
-        if (((int)m.Capabilities & ~knownBits) != 0)
-            errors.Add($"capabilities: 含未定义能力位 0x{(int)m.Capabilities & ~knownBits:X}");
-
         // 规范 v2.0：仅支持声明式插件；保留 entry 仅为识别并拒绝旧脚本包。
         if (!string.IsNullOrWhiteSpace(m.Entry))
             errors.Add("entry: 本版本核心不支持脚本入口（仅支持声明式插件，entry 必须为空）");
@@ -385,12 +379,6 @@ public static class WidgetSpecLinter
                     }
                     if (src == "static" && (p.Items == null || p.Items.Count == 0))
                         errors.Add($"{at}.items: static 数据源必须提供 items");
-                    if (src == "fs" && (m.Capabilities & WidgetCapability.File) == 0)
-                        errors.Add($"{at}: fs 数据源需要声明 File 能力位");
-                    if (src == "perf" && (m.Capabilities & WidgetCapability.Performance) == 0)
-                        errors.Add($"{at}: perf 数据源需要声明 Performance 能力位");
-                    if (src == "media" && (m.Capabilities & WidgetCapability.Media) == 0)
-                        errors.Add($"{at}: media 数据源需要声明 Media 能力位");
                     if (src == "fs" && !string.IsNullOrWhiteSpace(p.Action)
                         && !string.Equals(p.Action, "open", StringComparison.OrdinalIgnoreCase))
                         errors.Add($"{at}.action: v1 仅支持 open");
@@ -426,8 +414,6 @@ public static class WidgetSpecLinter
                 }
                 case "media":
                 case "media-control":
-                    if ((m.Capabilities & WidgetCapability.Media) == 0)
-                        errors.Add($"{at}: {type} 原语需要声明 Media 能力位");
                     break;
                 // 保留：media-control 的布局字段由引擎按实例网格自行决定，不继承原语级 span
                 case "button":
@@ -438,8 +424,6 @@ public static class WidgetSpecLinter
                 case "progress":
                     if (string.IsNullOrWhiteSpace(p.Field))
                         errors.Add($"{at}.field: {type} 必须声明 perf 字段路径");
-                    if ((m.Capabilities & WidgetCapability.Performance) == 0)
-                        errors.Add($"{at}: {type} 原语需要声明 Performance 能力位");
                     break;
                 case "text":
                     if (string.IsNullOrWhiteSpace(p.Text))
@@ -475,12 +459,8 @@ public static class WidgetSpecLinter
             if (Array.IndexOf(SettingTypes, type) < 0)
                 errors.Add($"{at}.type: 未知类型 '{f.Type}'（允许：{string.Join("/", SettingTypes)}）");
             if (string.IsNullOrWhiteSpace(f.Label)) errors.Add($"{at}.label: 必填");
-            if (type == "folder" && (m.Capabilities & WidgetCapability.File) == 0)
-                errors.Add($"{at}: folder 类型设置项需要声明 File 能力位");
             if (type == "perfItems")
             {
-                if ((m.Capabilities & WidgetCapability.Performance) == 0)
-                    errors.Add($"{at}: perfItems 类型设置项需要声明 Performance 能力位");
                 if (string.IsNullOrWhiteSpace(f.OrderField))
                     errors.Add($"{at}.orderField: perfItems 必须声明排序存储键");
                 if (string.IsNullOrWhiteSpace(f.EnabledField))
@@ -495,8 +475,6 @@ public static class WidgetSpecLinter
                     errors.Add($"{at}: multiSelect 需要 options 或 optionsSource");
                 if (src.Length > 0 && src != "media.apps")
                     errors.Add($"{at}.optionsSource: 未知选项源 '{f.OptionsSource}'（v1 支持：media.apps）");
-                if (src == "media.apps" && (m.Capabilities & WidgetCapability.Media) == 0)
-                    errors.Add($"{at}: media.apps 需要声明 Media 能力位");
             }
         }
     }
@@ -611,6 +589,9 @@ public static class WidgetSpecLinter
         if (t.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)) return true;
         if (t.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
             || t.StartsWith("explorer.exe ", StringComparison.OrdinalIgnoreCase)) return true;
+        // 舞台通用语义：打开已存在的本地文件夹（如文件夹托盘的“打开文件夹”），不含任意可执行文件。
+        try { if (Path.IsPathFullyQualified(t) && Directory.Exists(t)) return true; }
+        catch { }
         return false;
     }
 

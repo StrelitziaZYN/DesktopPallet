@@ -18,10 +18,4 @@
     <ProjectReference Include="..\DesktopPallet.ProviderSdk\DesktopPallet.ProviderSdk.csproj" />
   </ItemGroup>
 
-  <!-- 通用实例存储与 JSON 转义与宿主共享唯一实现 -->
-  <ItemGroup>
-    <Compile Include="..\DesktopPallet.Host\Framework\InstanceStore.cs" Link="Shared\InstanceStore.cs" />
-    <Compile Include="..\DesktopPallet.Host\Framework\JsonText.cs" Link="Shared\JsonText.cs" />
-  </ItemGroup>
-
 </Project>
