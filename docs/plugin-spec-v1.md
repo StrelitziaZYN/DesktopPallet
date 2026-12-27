@@ -118,7 +118,7 @@ media-control.zip
 - **音视频封面**：正方形占格（`spanCols == spanRows`，至少 1×1，网格足够大时为 2×2），采用**黑胶唱片式缓慢旋转**效果 —— 圆形裁剪 + 同心纹路 + 中心标签孔，封面取 GSMTC 缩略图；**播放时旋转，暂停时停止**。封面缓存文件由宿主统一图标管线加载。
 - **歌曲信息（名称、作者）**：正常至少占**一行三列**（`spanCols=3, spanRows=1`），与**进度条共享该单元格**（名称 + 作者 + 0..1 进度条，数据来自 GSMTC TimelineProperties）。
 - **空间不足时的退化**：当三列信息区无法放入可见网格时，歌曲信息移入**封面悬停提示**（鼠标悬停封面显示名称与作者），进度条改为**显示在封面下方**（挂在封面条目的 `Value` 上）。
-- **媒体源选择**：实例私有存储键 `selectedApp` 记录用户选定的媒体源；未设置时自动跟随正在播放的应用。存在多个媒体源时，点击**外延区左中 / 右中箭头按钮**（`zones.left` / `zones.right`，命令 `media.cycle:prev` / `media.cycle:next`，图标 `prev` / `next`）在媒体源之间循环切换并写回 `selectedApp`；到首尾回绕，0/1 会话时无效果不报错。
+- **媒体源选择**：实例私有存储键 `selectedApp` 记录用户选定的媒体源；未设置时自动跟随正在播放的应用。存在多个媒体源时，点击**外延区左中 / 右中箭头按钮**（`zones.left` / `zones.right`，命令 `media.cycle:prev` / `media.cycle:next`，图标 `glyph:E76B` / `glyph:E76C`）在媒体源之间循环切换并写回 `selectedApp`；到首尾回绕，0/1 会话时无效果不报错。
 
 宿主落位使用与 §4.2 相同的标准单元格 `Pack` 判定，保证封面、信息区与外延工具区不重叠、不溢出。
 
@@ -196,8 +196,8 @@ media-control.zip
 "zones": {
   "top":         { "icon": "playpause",  "commandId": "media.toggle",     "tooltip": "播放 / 暂停（当前媒体）" },
   "bottomRight": { "icon": "next",       "commandId": "media.next",       "tooltip": "下一首" },
-  "left":        { "icon": "prev",       "commandId": "media.cycle:prev", "tooltip": "上一个媒体源" },
-  "right":       { "icon": "next",       "commandId": "media.cycle:next", "tooltip": "下一个媒体源" }
+  "left":        { "icon": "glyph:E76B", "commandId": "media.cycle:prev", "tooltip": "上一个媒体源" },
+  "right":       { "icon": "glyph:E76C", "commandId": "media.cycle:next", "tooltip": "下一个媒体源" }
 }
 ```
 

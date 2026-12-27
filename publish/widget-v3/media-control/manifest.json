@@ -44,12 +44,12 @@
       ]
     },
     "left": {
-      "icon": "prev",
+      "icon": "glyph:E76B",
       "commandId": "media.cycle:prev",
       "tooltip": "上一个媒体源"
     },
     "right": {
-      "icon": "next",
+      "icon": "glyph:E76C",
       "commandId": "media.cycle:next",
       "tooltip": "下一个媒体源"
     }
