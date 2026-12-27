@@ -2,12 +2,40 @@
 
 > **23:05 目标收敛（用户定稿）**：widget-evo 只做**提高桌面体验与工作效率**的插件；**系统监控与控制类不再关注**。据此裁剪任务集，见 §0.2｜范围收敛。
 >
-> 状态：**规划稿**（2026-12-26 22:14，23:05 修订）。分支 `widget-evo`（基于 `main@c59620d` = V0.4.1）。  
+> 状态：**已发布 V0.5.0，已合并 main**（2026-12-27）。分支 `widget-evo` 与 `main` 均指向 `8324db2`（tag `v0.5.0`）；下一阶段工作从 `e128799` 之后继续（EV-05/06 等插件项）。  
 > 配套：`docs/plugin-spec-v1.md`（v2.1，已含 v2.2 iconBadges / v2.3 anim / v2.4 elements[].commandId）、`docs/schema/widget-manifest.schema.json`、`docs/MIGRATION_ROADMAP.md`。  
 >
 > **2026-12-27 进展（widget-evo 已落地）**：✅ EV-01/03/04（命令路由、命名空间文档、插件模板）；✅ EV-21（媒体源箭头 + 三段式展示，已验收）；✅ EV-17（provider 契约 + 进程外 IPC 桥 + 通用二进制附件通道）；✅ EV-18（三能力全部下放插件包：`MediaProbe`/`NpsmProbe` → `dp.media-control`，`SystemPerformanceProbe`/`PerfPresenter` → `sample.system-resource`，fs 投影 + `openFolder` → `dp.folder-tray`；宿主 `Interop/` 只剩舞台不变量）；✅ EV-20（统一加载路径 + native 样例 `_sample-native` 可出帧，script 形态预留不启用）；✅ EV-19（未匹配命令记录 `widget-invoke-unknown` 并返回 `handled=false`）；✅ 能力位去门控（`capabilities` 仅作组件管理的能力预览）。P1/P2/P3 的插件项（EV-05/06/09–13/16）仍未开工。
+>
+> **2026-12-27 16:00–17:20 V0.5.0 发布与收尾（已完成）**：  
+> - ✅ 移除全部探针/诊断程序（宿主 `--probe`/`--probe-grid`/`--spike`/`--screenshot`、媒体 provider `--probe-media*`）。  
+> - ✅ 组件管理：加载/卸载插件按钮、`widgets/` 监视热插拔、每行垃圾桶——**均已实现后整体回退**（用户反馈按钮无用；回退提交 `73b2530`）。  
+> - ✅ 组件管理实例管理行：**关闭 = 挂起**（仅关闭托盘，保留实例记录与本地设置，可再次启动）；新增**清除缓存**（删除该实例记录并清除该实例本地设置：`config/widgets/<widgetId>/<instanceId>.json`、`widget-data/<instanceId>/`、`widget-cache/<instanceId>*`）；通用 `button` 标签改用独立单行居中格式（`e128799`）。  
+> - ✅ 代码：`docs/CHANGELOG.md` V0.5.0 段；AOT 宿主 6,652,928 B（SHA256 `1f877bc5…`）。  
+> - ✅ 发布：tag `v0.5.0` 重打至 `8324db2`，GitHub Release V0.5.0 撤回后重新发布（5 附件：整合包 `DesktopPallet-V0.5.0-win-x64.zip` + exe + 三插件 zip）。  
+> - ✅ 合并：`main` 快进合并至 `8324db2`（与 `widget-evo` 同一指向），已推 origin。  
+> - ✅ 部署：`E:/系统工具/DesktopPallet/DesktopPallet.exe` = AOT `1f877bc5…`；`widgets/` 三插件 zip 与 `publish/widget-v3/` 哈希一致。  
+> - ⏭️ **下一步**：从 P1 插件项开始（EV-05 文件速览 / EV-06 快捷启动器），再 P2（EV-09–13）、P3（EV-16）；每项沿用零审核/零内建与「画面归舞台、数据来源归插件 provider」判据。
 > 定位：把「桌面托盘常用功能」整合为可发布的插件集。宿主侧只补**通用原语/命令**，插件侧只写 `manifest.json`，严守 `MIGRATION_ROADMAP.md` §0 第一性原理（一类输出只有一处实现）。  
 > **22:45 / 22:49 方向确认（零审核 / 零维护 / 零内建）**：本项目为开放分发，平台不为第三方插件的系统安全负责（无审核、无审计、无 consent 门）；**连官方三插件也不内建**——能力实现全部独立到插件内，宿主只留舞台 + 冻结契约，core/host 最小化、最大化兼容性，**谁想改这三个插件都可以自己改**（见 §0.1）。
+
+## 0.0 完成态总览（2026-12-27 收尾）
+
+| 项 | 状态 | 落点 / 备注 |
+|---|---|---|
+| EV-01 / EV-03 / EV-04 | ✅ 完成 | 命令路由、命令命名空间文档、插件模板（`publish/widget-v4-templates/_template`） |
+| EV-17 ~ EV-21（P0′ 全部） | ✅ 完成 | provider 契约、能力/命令下放插件包、统一加载路径、媒体源箭头（EV-21 已验收）；宿主 `Interop/` 仅留舞台不变量 |
+| 能力位去门控 | ✅ 完成 | `capabilities` 仅保留为组件管理的能力预览（`WidgetCapabilityPolicy.Describe`） |
+| 组件管理统一管線 | ✅ 完成 | `WidgetManagerComponent` + `WidgetRenderer` + 通用控件原语（toggle/button/status），两栏清单、分页、行高 68、标题左对齐 |
+| 组件管理「加载/卸载插件」 | ⏪ 已回退 | 原计划 v0.5.1 特性；用户确认无用，整体回退到 V0.5.0 基线（`73b2530`） |
+| 实例管理「关闭 = 挂起」+「清除缓存」 | ✅ 完成 | `e128799`：关闭只挂起托盘（实例记录与本地设置保留）；清除缓存删实例记录 + 实例本地设置 |
+| V0.5.0 发布 / main 合并 / 本地部署 | ✅ 完成 | tag `v0.5.0`@`8324db2`，Release 重新发布；`main` = `widget-evo` = `8324db2`；线上 exe `1f877bc5…` |
+| EV-05 / EV-06（P1 插件） | ⏳ 未开工 | 明日起点（见 P1 节；EV-05 的计数/进度原语受当前声明式能力限制，落地时需按需补插件 provider） |
+| EV-09 ~ EV-13（P2） | ⏳ 未开工 | 依赖 EV-12 通知原语 |
+| EV-16（P3 天气） | ⏳ 未开工 | 效率信息类，排最后 |
+| EV-02 扩展 / EV-07 概览卡 / EV-08 / EV-14 / EV-15 | ⛔ 裁撤·降级·移出 | 见 §0.2 范围收敛 |
+
+> 来源：`docs/CHANGELOG.md` V0.5.0 段；git 历史 `c59620d..8324db2`；`.workbuddy/memory/2026-12-27.md`。
 
 ## 0.1 零审核 · 零维护 · 零内建架构（22:49 定稿）
 
@@ -236,7 +264,7 @@ EV-21 媒体源箭头按钮（废弃弹窗）── 依赖 EV-19（media.cycle �
 | 里程碑 | 内容 | 出口标准 |
 |---|---|---|
 | **M-E1** | P0 完成（EV-01–04） | `--lint` 通过新命令前缀；AOT 构建 0 警告；`host.log` 无未处理效果 |
-| **M-E2** | P1 完成（EV-05、EV-06；EV-07/08 已降级/移出） | 2 个新 zip 产出；`--lint`/`--pack` 全通过；目视验收 2 个真机实例 |
+| **M-E2** | P1 完成（EV-05、EV-06；EV-07/08 已降级/移出） | 2 个新 zip 产出；`--lint`/`--pack` 全通过；目视验收 2 个真机实例。**进度**：EV-05/EV-06 曾落地后回退，当前未开工 |
 | **M-E3** | P2 完成（EV-09–13） | 5 个插件各有自带 provider 实现；4 个 zip 产出；`--lint` 通过 |
 | **M-E4** | P3 完成（仅 EV-16；EV-14/15 已移出） | 天气插件自带 provider 实现（联网）；无宿主门控依赖 |
 | **M-E0** | **P0′ 完成（EV-17–20）** | provider 契约冻结；宿主核心只含舞台 + 加载 + 存储（**无内建能力**）；官方三插件与第三方走同一加载路径；第三方 native/script 插件可加载出帧（无审计门） |
@@ -248,7 +276,7 @@ EV-21 媒体源箭头按钮（废弃弹窗）── 依赖 EV-19（media.cycle �
 2. **计时/通知**（EV-11/12）：舞台没有跨实例的持久计时器，番茄钟状态放 `InstanceStore` 并在重启时恢复；若不做 EV-12，番茄钟降级为「无到期提示的计时显示」。
 3. **农历**（EV-09）：查表 1900–2100 放**插件包内**（不占宿主体积）；需引用标准农历表作为数据来源。
 4. **字体与图标**（P1 全部）：`icon` 必须是 §7 别名，新增别名需同源登记（`WidgetSpecLinter` 校验）；启动器按钮的 `icon` 只能从现有限定集合选。
-5. **版本号**：`widget-evo` 合并回 `main` 前不改 `DesktopPallet.Host.csproj` 的 `Version`；插件各自独立版本号，新插件从 `1.0.0` 起。
+5. **版本号**：`DesktopPallet.Host.csproj` 的 `Version` 当前为 `0.5.0`（与 tag `v0.5.0` 对齐）；插件各自独立版本号，新插件从 `1.0.0` 起。
 6. **旧 manifest 兼容**：`capabilities` 位掩码成为「兼容字段 + lint 提示」；旧插件不声明 `provider` 时走默认声明式路径，行为不变。
 
 ## 零审核 · provider 化的直接影响（22:45 立，22:53 重写）
