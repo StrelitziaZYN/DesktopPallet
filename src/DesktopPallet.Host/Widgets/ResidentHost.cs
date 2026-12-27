@@ -341,6 +341,7 @@ internal sealed class ResidentHost : IDisposable
                 InstanceCount = entries.Count,
                 RunningCount = entries.Count(w => w.Visible && _windows.ContainsKey(w.Id)),
                 CapabilityText = WidgetCapabilityPolicy.Describe(d.Capabilities),
+                DetailTip = "能力：" + WidgetCapabilityPolicy.Describe(d.Capabilities),
             });
         }
         return items

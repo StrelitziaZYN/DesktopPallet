@@ -211,6 +211,12 @@ public sealed class WidgetFrameElement
     public bool IconOnly { get; set; }
     /// <summary>元素内容在自身矩形内的九宫格锚点；空时沿用所在条目。</summary>
     public string CellAnchor { get; set; } = "";
+    /// <summary>
+    /// 通用控件语义（只增不改，框架中立）：元素按控件的通用外观绘制，框架只按枚举解释、不认识业务语义。
+    /// 取值："toggle"（开关：Value≥0.5 为开）、"button"（按钮：Text 为标签）、"status"（纯状态标签：Text 为文本）、
+    /// 空/省略时沿用原有「文本 + 图标 + 数值」渲染。
+    /// </summary>
+    public string Control { get; set; } = "";
 }
 
 /// <summary>

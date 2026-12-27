@@ -461,6 +461,60 @@ internal sealed class WidgetRenderer : IDisposable
     }
 
     /// <summary>
+    /// 通用控件绘制（框架中立）：组件在元素上声明 control=toggle/button/status 时，
+    /// 渲染器按控件的通用外观绘制——开关（Value≥0.5 开）、按钮（Text 标签）、状态标签（Text）。
+    /// 渲染器不认识任何业务语义，只做外观与状态呈现；命中/悬停由条目表与元素命令统一处理。
+    /// </summary>
+    private void DrawGenericControl(ID2D1DeviceContext dc, WidgetScene s, WidgetSceneElement el,
+        string control, float x, float y, float w, float h, ID2D1Brush textBrush, float scale)
+    {
+        bool light = s.IsLight;
+        float s2 = Math.Max(0.5f, scale);
+        Color4 accent = Fluent2.C(s.AccentR, s.AccentG, s.AccentB);
+        switch (control)
+        {
+            case "toggle":
+            {
+                bool on = el.Value >= 0.5f;
+                float tw = Math.Min(w, 36f * s2), th = Math.Min(h, 20f * s2);
+                float tx = x + (w - tw) / 2f, ty = y + (h - th) / 2f;
+                float r = th / 2f;
+                using var track = dc.CreateSolidColorBrush(on ? accent : Fluent2.ControlTrack(light));
+                dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(tx, ty, tw, th), r, r), track);
+                float knobR = (th - 6f * s2) / 2f;
+                float kcx = on ? tx + tw - 3f * s2 - knobR : tx + 3f * s2 + knobR;
+                float kcy = ty + th / 2f;
+                using var knob = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255));
+                dc.FillRoundedRectangle(new RoundedRectangle(
+                    new System.Drawing.RectangleF(kcx - knobR, kcy - knobR, knobR * 2f, knobR * 2f), knobR, knobR), knob);
+                break;
+            }
+            case "button":
+            {
+                float radius = 11f * s2;
+                using var bg = dc.CreateSolidColorBrush(light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x33, 0x33, 0x33));
+                dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), radius, radius), bg);
+                using var border = dc.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40));
+                dc.DrawRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), radius, radius), border, 1f);
+                string label = el.Text ?? "";
+                if (label.Length > 0 && _subFormat != null)
+                    dc.DrawText(label, _subFormat, new Rect(x, y, w, h), textBrush);
+                break;
+            }
+            case "status":
+            {
+                string label = el.Text ?? "";
+                if (label.Length > 0 && _subFormat != null)
+                {
+                    using var sb = dc.CreateSolidColorBrush(el.Value >= 0.5f ? accent : Fluent2.TextSecondary(light));
+                    dc.DrawText(label, _subFormat, new Rect(x, y, w, h), sb);
+                }
+                break;
+            }
+        }
+    }
+
+    /// <summary>
     /// 圆形封面元素：圆形遮罩 + 封面位图（可选按条目声明的 rotate 动画相位绕中心旋转）+ 同心纹路 + 中心标签孔。
     /// 旋转只作用于圆盘内容，圆形遮罩固定；动画声明由组件给出，旋转换算纯几何，渲染器不识别任何插件语义。
     /// </summary>
@@ -632,6 +686,14 @@ internal sealed class WidgetRenderer : IDisposable
                     double elValue = iconOnly || isCover ? -1 : (el.Value >= 0 ? el.Value : item.Value);
                     bool hasSub = elSub.Length > 0;
                     bool hasValue = elValue >= 0;
+                    // 通用控件语义（框架中立）：toggle / button / status，按控件外观绘制在元素矩形内。
+                    string control = (el.Control ?? "").Trim().ToLowerInvariant();
+                    if (control.Length > 0)
+                    {
+                        DrawGenericControl(dc, s, el, control, itemX, itemY, itemW, itemH,
+                            textBrush, scale);
+                        return;
+                    }
                     if (isCover)
                     {
                         // 封面元素：按所在区域内的最大正方形居中绘制，不带任何标题/副文本/进度条。

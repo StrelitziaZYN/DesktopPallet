@@ -57,6 +57,8 @@ internal static class DisplayIds
     public const int ManagerSwitchBase = 140000;
     /// <summary>组件行「增加托盘」的基准 Id（+ 组件索引）。</summary>
     public const int ManagerAddBase = 160000;
+    /// <summary>组件行「详情」图标（能力提示）的基准 Id（+ 组件索引）。</summary>
+    public const int ManagerDetailBase = 180000;
     /// <summary>组件管理右侧实例行的基准 Id（+ 实例索引）。</summary>
     public const int ManagerInstanceBase = 200000;
     /// <summary>实例行「关闭/启动」的基准 Id（+ 实例索引）。</summary>

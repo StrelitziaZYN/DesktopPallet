@@ -107,7 +107,7 @@ public class DeclarativeFrameEngine : IWidgetProvider, IDisposable
     /// <summary>宿主下发的实例配置变更（JSON 字符串）；默认忽略，provider 可覆盖。</summary>
     public virtual bool UpdateConfig(string configJson) => true;
 
-    public WidgetFrame GetFrame()
+    public virtual WidgetFrame GetFrame()
     {
         lock (_gate)
         {

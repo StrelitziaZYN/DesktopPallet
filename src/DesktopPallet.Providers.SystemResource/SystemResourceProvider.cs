@@ -51,10 +51,15 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
         using var doc = JsonDocument.Parse(SystemPerformanceProbe.Shared.TryGetSnapshot(500));
         var raw = new List<WidgetFrameItem>();
         PerfPresenter.BuildItems(raw, doc.RootElement, Manifest);
-        _perfTooltips.Clear();
         foreach (var it in raw)
-        {
             if (!string.IsNullOrEmpty(it.CommandId)) _perfTooltips[it.CommandId] = it.Tooltip;
+        // 主页面应用设置页的显隐与排序（orderField / enabledField 声明在 items.perf 原语上）。
+        var ordered = OrderPerfItems(raw, p.OrderField ?? "");
+        Dictionary<string, bool>? enabled = string.IsNullOrWhiteSpace(p.EnabledField)
+            ? null : ReadEnabledMap(p.EnabledField!);
+        foreach (var it in ordered)
+        {
+            if (enabled != null && enabled.TryGetValue(it.CommandId, out bool on) && !on) continue;
             items.Add(it);
         }
     }
@@ -132,23 +137,39 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
 
     private Dictionary<string, bool> ReadEnabledMap(string key)
     {
-        var map = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
-        var raw = _store.GetString(key, "");
+        var map = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var raw = _store.GetRaw(key);
         if (string.IsNullOrWhiteSpace(raw)) return map;
-        foreach (var pair in raw.Split(',', StringSplitOptions.RemoveEmptyEntries))
+        try
         {
-            int sep = pair.IndexOf('=');
-            if (sep <= 0) continue;
-            map[pair[..sep]] = string.Equals(pair[(sep + 1)..], "1", StringComparison.Ordinal);
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var prop in doc.RootElement.EnumerateObject())
+                {
+                    if (prop.Value.ValueKind == JsonValueKind.True || prop.Value.ValueKind == JsonValueKind.False)
+                        map[prop.Name] = prop.Value.GetBoolean();
+                }
+            }
         }
+        catch { }
         return map;
     }
 
     private void WriteEnabledMap(string key, Dictionary<string, bool> map)
     {
-        var items = new List<string>(map.Count);
-        foreach (var kv in map) items.Add(kv.Key + "=" + (kv.Value ? "1" : "0"));
-        _store.SetString(key, string.Join(',', items));
+        var sb = new System.Text.StringBuilder(64);
+        sb.Append('{');
+        bool first = true;
+        foreach (var kv in map)
+        {
+            if (!first) sb.Append(',');
+            first = false;
+            JsonText.AppendString(sb, kv.Key);
+            sb.Append(':').Append(kv.Value ? "true" : "false");
+        }
+        sb.Append('}');
+        _store.SetRaw(key, sb.ToString());
     }
 
     // ---------------- 命令（性能专属部分；其余交回基类） ----------------

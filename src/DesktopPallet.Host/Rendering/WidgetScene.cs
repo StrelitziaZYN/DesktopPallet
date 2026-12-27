@@ -76,6 +76,8 @@ internal sealed class WidgetSceneElement
     public bool IconOnly { get; init; }
     /// <summary>元素内容在自身矩形内的九宫格锚点；空时沿用所在条目。</summary>
     public string CellAnchor { get; init; } = "";
+    /// <summary>通用控件语义（toggle / button / status）；空表示按通用元素渲染。</summary>
+    public string Control { get; init; } = "";
 }
 
 /// <summary>插件开放区槽位（8 区模型 2/5/8）：由 widget 通过 frame.Slots 声明，宿主绘制并回传命令。</summary>

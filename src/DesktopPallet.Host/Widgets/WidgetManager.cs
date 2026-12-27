@@ -21,6 +21,8 @@ internal sealed class WidgetManagerItem
     public int RunningCount { get; init; }
     /// <summary>能力预览文本（capabilities 字段的可读名称；仅展示，不做运行时门控）。</summary>
     public string CapabilityText { get; init; } = "";
+    /// <summary>「详情」悬浮提示：能力清单、版本与隔离档位等，鼠标悬浮在详情图标上时显示。</summary>
+    public string DetailTip { get; init; } = "";
 }
 
 /// <summary>组件管理右侧实例管理区的一行实例：状态、占用资源与快速关闭。</summary>
@@ -83,7 +85,10 @@ internal static class WidgetManagerLayoutCalc
     private const float ActionW = 50f, ActionH = 26f;
     private const float BadgeW = 54f, BadgeH = 22f;
     private const float ControlGap = 8f;
-    private const float SwitchGroupW = SwitchW + 6f + AddW; // 104：开关 36 + 间隔 6 + 增加托盘 62
+    private const float ControlRowGap = 6f;   // 开关行与「增加托盘」行之间的纵向间隔
+    private const float DetailIconSize = 14f; // 组件名下方「详情」圆形感叹号图标直径
+    private const float DetailIconGap = 6f;   // 文字与详情图标之间的横向间隔
+    private const float SwitchGroupW = SwitchW + 6f + AddW; // 保留旧常量：实例行状态标签未使用
 
     /// <summary>
     /// 8 区外延布局：功能区 = 3 行×7 列，左栏占列 0–2（3×3 格）、右栏占列 3–6（3×4 格），
@@ -122,19 +127,61 @@ internal static class WidgetManagerLayoutCalc
             Math.Max(1f, layout.RowHeight - 10f * s));
     }
 
-    /// <summary>启用开关与「增加托盘」同行居右（用户定稿）。</summary>
+    /// <summary>右侧控件列宽度：开关与「增加托盘」两行共用右对齐列。</summary>
+    private const float ControlColW = AddW; // 62：最大控件宽
+
+    /// <summary>右侧控件列：三行（状态 / 开关 / 增加托盘）纵向堆叠并整体垂直居中。</summary>
+    private const float StatusH = 16f;
+    private const float StatusGap = 2f;
+    private const float StackH = StatusH + StatusGap + SwitchH + ControlRowGap + AddH; // 16+2+20+6+22 = 66
+
+    private static float StackTop(RectangleF row, float scale)
+    {
+        float s = Math.Max(0.5f, scale);
+        return row.Y + Math.Max(0f, (row.Height - StackH * s) / 2f);
+    }
+
+    /// <summary>运行状态行（运行中 / 已关闭）：右对齐，控件列第一行。</summary>
+    public static RectangleF StatusRect(RectangleF row, float scale)
+    {
+        float s = Math.Max(0.5f, scale);
+        return new RectangleF(row.Right - ControlRightPad * s - ControlColW * s, StackTop(row, scale),
+            ControlColW * s, StatusH * s);
+    }
+
+    /// <summary>启用开关：控件列第二行（状态行下方），右对齐。</summary>
     public static RectangleF SwitchRect(RectangleF row, float scale)
     {
         float s = Math.Max(0.5f, scale);
-        return new RectangleF(row.Right - ControlRightPad * s - SwitchGroupW * s,
-            row.Y + (row.Height - SwitchH * s) / 2f, SwitchW * s, SwitchH * s);
+        float y = StackTop(row, scale) + (StatusH + StatusGap) * s;
+        return new RectangleF(row.Right - ControlRightPad * s - SwitchW * s, y, SwitchW * s, SwitchH * s);
     }
 
+    /// <summary>「增加托盘」按钮：控件列第三行（开关下方），右对齐。</summary>
     public static RectangleF AddRect(RectangleF row, float scale)
     {
         float s = Math.Max(0.5f, scale);
-        return new RectangleF(row.Right - ControlRightPad * s - AddW * s,
-            row.Y + (row.Height - AddH * s) / 2f, AddW * s, AddH * s);
+        float y = StackTop(row, scale) + (StatusH + StatusGap + SwitchH + ControlRowGap) * s;
+        return new RectangleF(row.Right - ControlRightPad * s - AddW * s, y, AddW * s, AddH * s);
+    }
+
+    /// <summary>组件行的「详情」图标（圆形感叹号）：小字（版本/档位）行末，右对齐；仅悬浮，不做点击命中。</summary>
+    public static RectangleF DetailIconRect(RectangleF row, float scale)
+    {
+        float s = Math.Max(0.5f, scale);
+        float textX = row.X + 12f * s;
+        float subY = row.Y + (row.Height - 46f * s) / 2f + 22f * s;
+        float textW = ComponentTextWidth(row, scale);
+        return new RectangleF(textX + textW - DetailIconSize * s, subY + 1f * s,
+            DetailIconSize * s, DetailIconSize * s);
+    }
+
+    /// <summary>组件行详情图标所在的小热区（含图标周边，便于悬浮触发 tooltip）。</summary>
+    public static RectangleF DetailHitRect(RectangleF row, float scale)
+    {
+        float s = Math.Max(0.5f, scale);
+        var icon = DetailIconRect(row, scale);
+        return new RectangleF(icon.X - 4f * s, icon.Y - 4f * s, icon.Width + 8f * s, icon.Height + 8f * s);
     }
 
     public static RectangleF ActionRect(RectangleF row, float scale)
@@ -150,11 +197,11 @@ internal static class WidgetManagerLayoutCalc
         return new RectangleF(action.X - ControlGap * s - BadgeW * s, row.Y + (row.Height - BadgeH * s) / 2f, BadgeW * s, BadgeH * s);
     }
 
-    /// <summary>左侧组件行文字可用宽度（避开同行居右的开关与「增加托盘」控件组）。</summary>
+    /// <summary>左侧组件行文字可用宽度：避开右侧整列控件（状态 / 开关 / 增加托盘）的横向空间。</summary>
     public static float ComponentTextWidth(RectangleF row, float scale)
     {
         float s = Math.Max(0.5f, scale);
-        return Math.Max(10f, row.Width - 12f * s - (ControlRightPad * s + SwitchGroupW * s) - 8f * s);
+        return Math.Max(10f, row.Width - 12f * s - (ControlRightPad * s + ControlColW * s) - 8f * s);
     }
 
     /// <summary>右侧实例行文字可用宽度（避开状态标签与操作按钮）。</summary>
@@ -191,4 +238,10 @@ internal sealed class WidgetManagerScene
     public string EmptyText { get; set; } = "未检测到已安装的组件";
     public string InstanceEmptyText { get; set; } = "该组件暂无实例，点击「增加托盘」创建";
     public string Runtime { get; set; } = "";
+    /// <summary>处于悬浮状态的「详情」图标所属组件索引（-1 无）。</summary>
+    public int HoverDetailIndex { get; set; } = -1;
+    /// <summary>当前要绘制的详情提示文本（非空时在详情图标下方绘制提示卡片）。</summary>
+    public string DetailTooltip { get; set; } = "";
+    /// <summary>详情提示卡片的锚点（详情图标的物理像素矩形）。</summary>
+    public RectangleF DetailTooltipAnchor { get; set; }
 }

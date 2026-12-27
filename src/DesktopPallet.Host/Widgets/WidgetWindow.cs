@@ -702,112 +702,13 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 scopeMap = new Dictionary<string, FolderEntry>(StringComparer.Ordinal);
                 foreach (var e in _scopeEntries) scopeMap[e.Name] = e;
             }
-            items = new List<WidgetSceneItem>(frameItems.Count);
             var animations = new List<AnimState>(frameItems.Count);
             // 上一帧已累积的动画相位：布局重建（UpdateLayout）会重新构造场景条目，
             // 若不复位相位，每个条目/元素都会从上一次的角度“重新起转”，视觉上就是转到一半又回初始状态。
             var prevAnimPhases = new Dictionary<string, float>(StringComparer.Ordinal);
             foreach (var prev in _scene.Animations)
                 if (!string.IsNullOrEmpty(prev.Key)) prevAnimPhases[prev.Key] = prev.Phase;
-            for (int i = 0; i < frameItems.Count; i++)
-            {
-                var fi = frameItems[i];
-                FolderEntry? scopeEntry = null;
-                if (scopeMap != null && !string.IsNullOrEmpty(fi.Target)
-                    && scopeMap.TryGetValue(fi.Target, out var matched))
-                {
-                    scopeEntry = matched;
-                }
-                int animId = -1;
-                string animType = "";
-                if (fi.Anim != null && !string.IsNullOrEmpty(fi.Anim.Type))
-                {
-                    animId = animations.Count;
-                    animType = fi.Anim.Type;
-                    string akey = "i:" + i + ":" + animType;
-                    prevAnimPhases.TryGetValue(akey, out float prevPhase);
-                    animations.Add(new AnimState
-                    {
-                        Type = fi.Anim.Type,
-                        Speed = (float)fi.Anim.Speed,
-                        // 动画是否运行由组件给出的触发条件决定，宿主只采信结果
-                        Running = fi.Anim.Running,
-                        Phase = prevPhase,
-                        Key = akey,
-                    });
-                }
-                // 元素层：条目声明了 elements[] 时逐个转为场景元素（各自可带内容与动画），
-                // 否则退化为单个占满合并矩形的元素（与 1 格 1 元素的旧行为一致）。
-                List<WidgetSceneElement>? sceneElements = null;
-                if (fi.Elements is { Count: > 0 } els)
-                {
-                    sceneElements = new List<WidgetSceneElement>(els.Count);
-                    foreach (var fe in els)
-                    {
-                        if (fe == null) continue;
-                        int eAnimId = -1;
-                        string eAnimType = "";
-                        if (fe.Anim != null && !string.IsNullOrEmpty(fe.Anim.Type))
-                        {
-                            eAnimId = animations.Count;
-                            eAnimType = fe.Anim.Type;
-                            string ekey = "e:" + i + ":" + eAnimId + ":" + eAnimType;
-                            prevAnimPhases.TryGetValue(ekey, out float ePrevPhase);
-                            animations.Add(new AnimState
-                            {
-                                Type = fe.Anim.Type,
-                                Speed = (float)fe.Anim.Speed,
-                                Running = fe.Anim.Running,
-                                Phase = ePrevPhase,
-                                Key = ekey,
-                            });
-                        }
-                        bool frac = string.Equals((fe.Units ?? "").Trim(), "cell", StringComparison.OrdinalIgnoreCase);
-                        sceneElements.Add(new WidgetSceneElement
-                        {
-                            X = fe.X, Y = fe.Y, W = fe.W, H = fe.H,
-                            Fractional = frac,
-                            Col = fe.Col, Row = fe.Row, SpanCols = fe.SpanCols, SpanRows = fe.SpanRows,
-                            Text = fe.Text ?? "",
-                            SubText = fe.SubText ?? "",
-                            Icon = fe.Icon ?? "",
-                            Value = fe.Value,
-                            Anim = eAnimType,
-                            AnimId = eAnimId,
-                            CommandId = fe.CommandId ?? "",
-                            IconOnly = fe.IconOnly,
-                            CellAnchor = fe.CellAnchor ?? "",
-                        });
-                    }
-                }
-                items.Add(new WidgetSceneItem
-                {
-                    Name = fi.Text ?? "",
-                    // target 合法时映射为真实路径（图标/选中/Shell 菜单/拖放管线直接复用）；
-                    // 声明封面的条目以封面缓存路径为图标键，交给统一图标管线加载
-                    Path = scopeEntry != null ? scopeEntry.FullPath
-                        : (!string.IsNullOrEmpty(fi.CoverPath) ? fi.CoverPath : "widget:" + i),
-                    IsDirectory = scopeEntry?.IsDirectory ?? false,
-                    Entry = scopeEntry,
-                    HasTarget = scopeEntry != null,
-                    Action = fi.Action ?? "",
-                    SubText = fi.SubText ?? "",
-                    IconKey = fi.Icon ?? "",
-                    Value = fi.Value,
-                    CommandId = fi.CommandId ?? "",
-                    Tooltip = fi.Tooltip ?? "",
-                    SpanCols = fi.SpanCols,
-                    SpanRows = fi.SpanRows,
-                    CellAnchor = string.IsNullOrWhiteSpace(fi.CellAnchor) ? WidgetLayoutSpec.DefaultCellAnchor : fi.CellAnchor,
-                    CoverPath = fi.CoverPath ?? "",
-                    // 未声明图标/封面、且无真实 target 的纯文本条目（如媒体控制信息区）：
-                    // 不应出现灰色占位图标，也不应占用图标高度。
-                    Iconless = scopeEntry == null && string.IsNullOrEmpty(fi.Icon) && string.IsNullOrEmpty(fi.CoverPath),
-                    Anim = animType,
-                    AnimId = animId,
-                    Elements = sceneElements,
-                });
-            }
+            items = WidgetSceneBuilder.FromFrameItems(frameItems, scopeMap, prevAnimPhases, animations);
             _scene.Animations = animations;
             _scene.IsEmpty = items.Count == 0;
             string empty = _externalFrame?.EmptyText ?? "";
@@ -826,7 +727,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         }
         _scene.Items = items;
         // 功能区标准单元格网格：按每个元素声明的 spanCols/spanRows 行优先落位；1×1 时与旧铺格逐项一致
-        _scene.Grid = WidgetGridLayout.Pack(cols, BuildItemSpans(items));
+        WidgetSceneBuilder.ApplyGrid(_scene, items);
         _diag.EntryCount = items.Count;
 
         int total = items.Count;

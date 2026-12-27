@@ -1,0 +1,131 @@
+using DesktopPallet.Core;
+using DesktopPallet.Core.Widgets;
+
+namespace DesktopPallet.Host.Rendering;
+
+/// <summary>
+/// 通用内容帧 → 托盘场景映射（唯一实现）：外部组件帧与内置内容组件（如组件管理）共用这一条路径，
+/// 统一生成 <see cref="WidgetSceneItem"/> / <see cref="WidgetSceneElement"/> 并进入 display-list。
+/// </summary>
+internal static class WidgetSceneBuilder
+{
+    /// <summary>把一帧 <see cref="WidgetFrameItem"/> 列表转换为场景条目，并累积动画状态。</summary>
+    public static List<WidgetSceneItem> FromFrameItems(
+        IReadOnlyList<WidgetFrameItem> frameItems,
+        IReadOnlyDictionary<string, FolderEntry>? scopeMap,
+        Dictionary<string, float> prevAnimPhases,
+        List<AnimState> animations)
+    {
+        var items = new List<WidgetSceneItem>(frameItems.Count);
+        for (int i = 0; i < frameItems.Count; i++)
+        {
+            var fi = frameItems[i];
+            if (fi == null) continue;
+            FolderEntry? scopeEntry = null;
+            if (scopeMap != null && !string.IsNullOrEmpty(fi.Target)
+                && scopeMap.TryGetValue(fi.Target, out var matched))
+            {
+                scopeEntry = matched;
+            }
+            int animId = -1;
+            string animType = "";
+            if (fi.Anim != null && !string.IsNullOrEmpty(fi.Anim.Type))
+            {
+                animId = animations.Count;
+                animType = fi.Anim.Type;
+                string akey = "i:" + i + ":" + animType;
+                prevAnimPhases.TryGetValue(akey, out float prevPhase);
+                animations.Add(new AnimState
+                {
+                    Type = fi.Anim.Type,
+                    Speed = (float)fi.Anim.Speed,
+                    Running = fi.Anim.Running,
+                    Phase = prevPhase,
+                    Key = akey,
+                });
+            }
+            // 元素层：条目声明了 elements[] 时逐个转为场景元素（各自可带内容与动画），
+            // 否则退化为单个占满合并矩形的元素（与 1 格 1 元素的旧行为一致）。
+            List<WidgetSceneElement>? sceneElements = null;
+            if (fi.Elements is { Count: > 0 } els)
+            {
+                sceneElements = new List<WidgetSceneElement>(els.Count);
+                foreach (var fe in els)
+                {
+                    if (fe == null) continue;
+                    int eAnimId = -1;
+                    string eAnimType = "";
+                    if (fe.Anim != null && !string.IsNullOrEmpty(fe.Anim.Type))
+                    {
+                        eAnimId = animations.Count;
+                        eAnimType = fe.Anim.Type;
+                        string ekey = "e:" + i + ":" + eAnimId + ":" + eAnimType;
+                        prevAnimPhases.TryGetValue(ekey, out float ePrevPhase);
+                        animations.Add(new AnimState
+                        {
+                            Type = fe.Anim.Type,
+                            Speed = (float)fe.Anim.Speed,
+                            Running = fe.Anim.Running,
+                            Phase = ePrevPhase,
+                            Key = ekey,
+                        });
+                    }
+                    bool frac = string.Equals((fe.Units ?? "").Trim(), "cell", StringComparison.OrdinalIgnoreCase);
+                    sceneElements.Add(new WidgetSceneElement
+                    {
+                        X = fe.X, Y = fe.Y, W = fe.W, H = fe.H,
+                        Fractional = frac,
+                        Col = fe.Col, Row = fe.Row, SpanCols = fe.SpanCols, SpanRows = fe.SpanRows,
+                        Text = fe.Text ?? "",
+                        SubText = fe.SubText ?? "",
+                        Icon = fe.Icon ?? "",
+                        Value = fe.Value,
+                        Anim = eAnimType,
+                        AnimId = eAnimId,
+                        CommandId = fe.CommandId ?? "",
+                        IconOnly = fe.IconOnly,
+                        CellAnchor = fe.CellAnchor ?? "",
+                        Control = fe.Control ?? "",
+                    });
+                }
+            }
+            items.Add(new WidgetSceneItem
+            {
+                Name = fi.Text ?? "",
+                // target 合法时映射为真实路径（图标/选中/Shell 菜单/拖放管线直接复用）；
+                // 声明封面的条目以封面缓存路径为图标键，交给统一图标管线加载
+                Path = scopeEntry != null ? scopeEntry.FullPath
+                    : (!string.IsNullOrEmpty(fi.CoverPath) ? fi.CoverPath : "widget:" + i),
+                IsDirectory = scopeEntry?.IsDirectory ?? false,
+                Entry = scopeEntry,
+                HasTarget = scopeEntry != null,
+                Action = fi.Action ?? "",
+                SubText = fi.SubText ?? "",
+                IconKey = fi.Icon ?? "",
+                Value = fi.Value,
+                CommandId = fi.CommandId ?? "",
+                Tooltip = fi.Tooltip ?? "",
+                SpanCols = fi.SpanCols,
+                SpanRows = fi.SpanRows,
+                CellAnchor = string.IsNullOrWhiteSpace(fi.CellAnchor) ? WidgetLayoutSpec.DefaultCellAnchor : fi.CellAnchor,
+                CoverPath = fi.CoverPath ?? "",
+                // 未声明图标/封面、且无真实 target 的纯文本条目（如媒体控制信息区）：
+                // 不应出现灰色占位图标，也不应占用图标高度。
+                Iconless = scopeEntry == null && string.IsNullOrEmpty(fi.Icon) && string.IsNullOrEmpty(fi.CoverPath),
+                Anim = animType,
+                AnimId = animId,
+                Elements = sceneElements,
+            });
+        }
+        return items;
+    }
+
+    /// <summary>让场景网格与条目跨度保持一致（1×1 时与旧铺格逐项一致）。</summary>
+    public static void ApplyGrid(WidgetScene scene, List<WidgetSceneItem> items)
+    {
+        var spans = new List<WidgetGridSpan>(items.Count);
+        for (int i = 0; i < items.Count; i++)
+            spans.Add(new WidgetGridSpan(items[i].SpanCols, items[i].SpanRows));
+        scene.Grid = WidgetGridLayout.Pack(Math.Max(1, scene.Columns), spans);
+    }
+}
