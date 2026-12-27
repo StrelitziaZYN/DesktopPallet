@@ -142,8 +142,9 @@ internal sealed class WidgetRegistry : IDisposable
     }
 
     /// <summary>
-    /// 卸载插件：删除 widgets/ 下对应的 zip 包或开发目录（按清单 id 匹配文件名/目录名，也匹配包内 manifest.id）。
-    /// 返回 (成功, 消息, 找到的包文件/目录路径列表)。
+    /// 卸载插件（运行时移除）：仅删除 widgets/ 下的开发目录（widgets/&lt;id&gt;/manifest.json）。
+    /// 不触碰任何 .zip 包（分发包由用户自行保管与处理），实例配置/data/provider 缓存由调用方清理。
+    /// 返回 (成功, 消息, 找到的开发目录路径列表)。
     /// </summary>
     public (bool Ok, string Message, List<string> Removed) UninstallPackage(string id)
     {
@@ -154,25 +155,7 @@ internal sealed class WidgetRegistry : IDisposable
         {
             if (Directory.Exists(_widgetsRoot))
             {
-                // 1) 同名安全文件名 zip（InstallPackage 的落点）
-                string target = Path.Combine(_widgetsRoot, SafeFileName(id) + WidgetPackageReader.Extension);
-                if (File.Exists(target))
-                {
-                    File.Delete(target);
-                    removed.Add(target);
-                }
-                // 2) 任意 zip 内 manifest.id 匹配（兼容外部手工命名的包）
-                foreach (var pkg in Directory.EnumerateFiles(_widgetsRoot, "*" + WidgetPackageReader.Extension))
-                {
-                    if (removed.Contains(pkg)) continue;
-                    try
-                    {
-                        var m = WidgetPackageReader.Read(pkg).Manifest;
-                        if (string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)) { File.Delete(pkg); removed.Add(pkg); }
-                    }
-                    catch { }
-                }
-                // 3) 开发目录形态：widgets/<id>/manifest.json
+                // 开发目录形态：widgets/<id>/manifest.json（开发目录不是 zip，卸载时移除）
                 foreach (var dir in Directory.EnumerateDirectories(_widgetsRoot))
                 {
                     if (string.Equals(Path.GetFileName(dir), "config", StringComparison.OrdinalIgnoreCase)) continue;
@@ -190,8 +173,7 @@ internal sealed class WidgetRegistry : IDisposable
                     catch { }
                 }
             }
-            if (removed.Count == 0) return (false, "package not found", removed);
-            _log($"widget-uninstall: {id} ({removed.Count} removed)");
+            _log($"widget-uninstall: {id} devDir={removed.Count} (zip kept)");
             return (true, "ok", removed);
         }
         catch (Exception ex)

@@ -56,6 +56,29 @@ public static class ConfigPaths
         Path.Combine(WidgetConfigDirectory(widgetId), SafeDirName(instanceId) + ".json");
 
     /// <summary>
+    /// 清理某插件（按 widgetId）的全部运行时痕迹：实例配置 config/widgets/&lt;id&gt;/、
+    /// 数据 widget-data/&lt;id&gt;/、缓存 widget-cache/&lt;id&gt;/、provider 缓存 providers/&lt;id&gt;/。
+    /// 不触碰 plugins 存根与任何 .zip 包（发布包由用户自行保管）。
+    /// </summary>
+    public static void PurgeWidgetArtifacts(string widgetId)
+    {
+        if (string.IsNullOrWhiteSpace(widgetId)) return;
+        string safe = SafeDirName(widgetId);
+        string[] dirs =
+        {
+            Path.Combine(ConfigDirectory, "widgets", safe),
+            Path.Combine(RootDirectory, "widget-data", safe),
+            Path.Combine(RootDirectory, "widget-cache", safe),
+            Path.Combine(RootDirectory, "providers", safe),
+        };
+        foreach (var dir in dirs)
+        {
+            try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
+            catch { /* 清理失败不影响卸载主流程 */ }
+        }
+    }
+
+    /// <summary>
     /// 运行日志：&lt;RootDirectory&gt;\host.log（日志不是 config，保留在根目录）。
     /// 发布版默认不写日志：仅当环境变量 DESKTOPPALLET_LOG=1 或存在 &lt;RootDirectory&gt;\host.log.debug 标记时启用。
     /// </summary>

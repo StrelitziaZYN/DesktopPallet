@@ -181,7 +181,7 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         const float trashGap = 6f;
         els.Add(new WidgetFrameElement
         {
-            Units = "px", IconOnly = true, Icon = "glyph:E74D", // 垃圾桶
+            Units = "px", IconOnly = true, Icon = "glyph:EDE1", // 垃圾桶（Segoe Fluent Icons 字形）
             CommandId = "mgr:unload:" + it.Id,
             X = PadX, Y = y + 22f, W = trashSize, H = trashSize,
         });

@@ -568,23 +568,32 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    /// <summary>卸载插件包：先停掉该插件的所有窗口/实例，再删除 widgets/ 下的包并重扫。</summary>
+    /// <summary>
+    /// 卸载插件（运行时卸载）：停掉该插件的所有窗口/实例并从配置中移除，
+    /// 清理实例配置 / widget-data / widget-cache / 开发目录 / provider 缓存；不删除 .zip 包（由用户自行处理）。
+    /// </summary>
     private bool UnloadPluginById(string id)
     {
         try
         {
             if (_registry == null) { WriteLog("plugin-unload: registry missing"); return false; }
-            // 停掉该插件的所有实例窗口（释放 provider 进程与文件占用）
+            // 1) 停掉该插件的所有实例窗口（释放 provider 进程与文件占用），并从配置中移除
             var cfg = _store.Load();
-            foreach (var w in cfg.Widgets.Where(w => !w.IsFolder && string.Equals(w.WidgetId, id, StringComparison.OrdinalIgnoreCase)).ToList())
+            var removedEntries = cfg.Widgets.Where(w => !w.IsFolder && string.Equals(w.WidgetId, id, StringComparison.OrdinalIgnoreCase)).ToList();
+            foreach (var w in removedEntries)
             {
                 if (_windows.ContainsKey(w.Id)) RemoveWindow(w.Id);
-                if (w.Visible) { w.Visible = false; }
             }
-            _store.Save(cfg);
-            var (ok, msg, removed) = _registry.UninstallPackage(id);
-            WriteLog($"plugin-unload {id} ok={ok} msg={msg} removed={removed.Count}");
-            if (!ok) return false;
+            if (removedEntries.Count > 0)
+            {
+                cfg.Widgets.RemoveAll(w => !w.IsFolder && string.Equals(w.WidgetId, id, StringComparison.OrdinalIgnoreCase));
+                _store.Save(cfg);
+            }
+            // 2) 清理该插件的实例配置 / 数据 / 缓存 / provider 缓存（按 id，不受上一步是否命中影响）
+            ConfigPaths.PurgeWidgetArtifacts(id);
+            // 3) 清理开发目录；.zip 包保留（由用户自行处理）
+            var (_, msg, removed) = _registry.UninstallPackage(id);
+            WriteLog($"plugin-unload {id} entries={removedEntries.Count} devDir={removed.Count} msg={msg}");
             _registry.Rescan();
             Reload();
             return true;
