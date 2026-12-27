@@ -38,6 +38,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     /// <summary>宿主实时下发的托盘网格尺寸（resize 后更新；0 = 未下发，回退创建时配置）。</summary>
     private int _liveCols;
     private int _liveRows;
+    /// <summary>多源虚拟清单中的当前选中源（仅驻留内存，不写实例存储；空 = 跟随清单首项）。</summary>
+    private string _selectedAppId = "";
     private readonly Stopwatch _uptime = Stopwatch.StartNew();
 
     public event Action<WidgetEffect>? EffectRequested;
@@ -225,6 +227,8 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 _ => "",
             };
             if (slot.Length == 0) continue;
+            // 左右切换箭头仅在存在多个媒体会话时下发（归属插件 zones 声明；槽位不下发即不绘制、不命中）
+            if ((slot == "left" || slot == "right") && MediaProbe.GetSessions().Count <= 1) continue;
             // 上外延区按钮组：按声明顺序水平居中固定在顶部中央（播放控制）
             if (slot == "top" && z.Buttons != null && z.Buttons.Count > 0)
             {
@@ -638,51 +642,28 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     {
         if ((_descriptor.Capabilities & WidgetCapability.Media) == 0) return;
         var s = SelectedSession();
-        if (s == null)
-        {
-            // 无会话时给出可见的降级状态与重试入口，而不是空白托盘。
-            // 已显式选定 selectedApp 但该应用当前没有会话 → 明确提示「已选媒体源未运行」，并允许点击重试。
-            string err = MediaProbe.LastError;
-            bool timeout = err.Contains("timeout", StringComparison.OrdinalIgnoreCase)
-                || err.Contains("超时", StringComparison.OrdinalIgnoreCase);
-            string selected = _store.GetString("selectedApp");
-            string reason = timeout
-                ? _manifest.Text("media.noService", "Media service unavailable")
-                : (selected.Length > 0
-                    ? _manifest.Text("media.selectedNotRunning", "Selected source not running")
-                    : _manifest.Text("media.noSession", "No playing media detected"));
-            string retry = _manifest.Text("media.retry", "Click to retry");
-            string sub = selected.Length > 0 ? MediaProbe.FriendlyAppName(selected) + " · " + retry : retry;
-            string reasonTip = selected.Length > 0
-                ? _manifest.Text("media.reasonTip.selected", "Selected source: {app} (no active session). Start playback or reselect in settings.",
-                    ("app", MediaProbe.FriendlyAppName(selected)))
-                : _manifest.Text("media.reasonTip.default", "{reason}. Start playback in a music app or browser, then retry.",
-                    ("reason", reason));
-            items.Add(new WidgetFrameItem
-            {
-                Text = reason,
-                SubText = sub,
-                Icon = "media",
-                Tooltip = reasonTip + (err.Length > 0 ? "（" + err + "）" : ""),
-                // 无会话降级条目同样不参与交互（功能区不响应点击/悬停高光），播放控制只走顶部按钮。
-                SpanCols = 1,
-                SpanRows = 1,
-                CellAnchor = "center",
-            });
-            return;
-        }
+        // 无会话：空黑胶唱片（静止）+ 插件声明的空态文案 + 空进度条（Value=0 显示空轨道、不填充）
+        // 与有源共用同一布局，保证空态下封面/信息/进度条的视觉位置一致。
+        string? emptyTitle = _manifest.Ui?.EmptyText;
+        if (string.IsNullOrWhiteSpace(emptyTitle))
+            emptyTitle = _manifest.Text("media.empty", "没有正在播放的媒体");
+        string title = s == null
+            ? emptyTitle
+            : (string.IsNullOrWhiteSpace(s.Title)
+                ? _manifest.Text("media.unknownTitle", "Unknown title") : s.Title);
+        string artist = s == null ? "" : (string.IsNullOrWhiteSpace(s.Artist)
+            ? _manifest.Text("media.unknownArtist", "Unknown artist") : s.Artist);
+        string tip = s == null ? title : _manifest.Text("media.tip", "{title}\n{artist} · {app}（{state}）",
+            ("title", title), ("artist", artist), ("app", s.AppName),
+            ("state", _manifest.Text(s.Playing ? "media.playing" : "media.paused", s.Playing ? "Playing" : "Paused")));
+        string coverPath = s?.CoverPath ?? "";
+        bool playing = s?.Playing == true;
+        double progress = s != null && s.DurationSec > 0
+            ? Math.Clamp(s.PositionSec / s.DurationSec, 0, 1) : 0;
 
         // 优先宿主实时下发的网格尺寸（拖动 resize 后会变）；未下发时回退创建时配置。
         int cols = Math.Max(1, _liveCols > 0 ? _liveCols : (_instance?.Columns ?? _descriptor.Columns));
         int rows = Math.Max(1, _liveRows > 0 ? _liveRows : (_instance?.Rows ?? _descriptor.Rows));
-        double progress = s.DurationSec > 0 ? Math.Clamp(s.PositionSec / s.DurationSec, 0, 1) : -1;
-        string title = string.IsNullOrWhiteSpace(s.Title)
-            ? _manifest.Text("media.unknownTitle", "Unknown title") : s.Title;
-        string artist = string.IsNullOrWhiteSpace(s.Artist)
-            ? _manifest.Text("media.unknownArtist", "Unknown artist") : s.Artist;
-        string state = _manifest.Text(s.Playing ? "media.playing" : "media.paused", s.Playing ? "Playing" : "Paused");
-        string tip = _manifest.Text("media.tip", "{title}\n{artist} · {app}（{state}）",
-            ("title", title), ("artist", artist), ("app", s.AppName), ("state", state));
 
         // 媒体控制布局：占用单元格由组件声明（§4.3）——封面 N×N（N = min(行, 列)，不放大），
         // 信息条正常占「三列一行」（1 行且列数 ≥ 3 时与封面并排，列数 < 行数时放封面下方），
@@ -699,7 +680,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             elements.Add(new WidgetFrameElement
             {
                 Col = 0, Row = 0, SpanCols = 1, SpanRows = 1,
-                Anim = new WidgetAnimDef { Type = "rotate", Speed = DefaultAnimSpeed("rotate"), Running = s.Playing },
+                Anim = new WidgetAnimDef { Type = "rotate", Speed = DefaultAnimSpeed("rotate"), Running = playing },
             });
             elements.Add(new WidgetFrameElement
             {
@@ -709,7 +690,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             });
             item = new WidgetFrameItem
             {
-                Text = title, SubText = artist, Icon = "", CoverPath = s.CoverPath,
+                Text = title, SubText = artist, Icon = "", CoverPath = coverPath,
                 Tooltip = tip,
                 SpanCols = Math.Max(1, cols), SpanRows = 1, CellAnchor = "center", Value = -1,
                 Elements = elements,
@@ -727,7 +708,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             elements.Add(new WidgetFrameElement
             {
                 Col = 0, Row = 0, SpanCols = coverN, SpanRows = coverN,
-                Anim = new WidgetAnimDef { Type = "rotate", Speed = DefaultAnimSpeed("rotate"), Running = s.Playing },
+                Anim = new WidgetAnimDef { Type = "rotate", Speed = DefaultAnimSpeed("rotate"), Running = playing },
             });
             if (stackedInfo)
             {
@@ -740,7 +721,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             }
             item = new WidgetFrameItem
             {
-                Text = title, SubText = artist, Icon = "", CoverPath = s.CoverPath,
+                Text = title, SubText = artist, Icon = "", CoverPath = coverPath,
                 Tooltip = tip,
                 SpanCols = itemCols, SpanRows = itemRows, CellAnchor = "center", Value = -1,
                 Elements = elements,
@@ -750,26 +731,17 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
     }
 
     /// <summary>
-    /// 当前选定媒体源：实例存储 selectedApp 优先；未选定（空）才回退「首个正在播放 / 首个会话」。
-    /// 注意：selectedApp 一旦显式选定就始终优先，不能因为未在播放而被播放中的其它源抢走。
+    /// 当前媒体源：默认跟随 MediaProbe 内存登记顺序的首个会话（包含暂停/停止会话）；
+    /// 多源时由左右箭头在内存虚拟清单中选定一项，选中源消失则自动回退清单首项。
     /// </summary>
     private MediaProbe.Session? SelectedSession()
     {
-        // 宿主媒体源选择等外部写回会直接改本实例存储文件；先按文件修改时间判断是否需要重读，
-        // 否则长期驻留的组件只认构造时读到的旧 selectedApp，切换媒体源后看起来「没生效」。
-        _store.TryReloadIfChanged();
         var sessions = MediaProbe.GetSessions();
-        if (sessions.Count == 0) return null;
-        string selected = _store.GetString("selectedApp");
-        if (selected.Length > 0)
-        {
+        if (sessions.Count == 0) { _selectedAppId = ""; return null; }
+        if (_selectedAppId.Length > 0)
             foreach (var s in sessions)
-                if (string.Equals(s.AppId, selected, StringComparison.OrdinalIgnoreCase)) return s;
-            // 已选定但当前会话列表找不到（应用已关闭/会话尚未注册）：仍返回空，由 AppendMediaControl 给出降级状态，
-            // 不再静默回退到其它正在播放的源，否则用户会看到"切了源却还是旧的"。
-            return null;
-        }
-        foreach (var s in sessions) if (s.Playing) return s;
+                if (string.Equals(s.AppId, _selectedAppId, StringComparison.OrdinalIgnoreCase)) return s;
+        _selectedAppId = "";
         return sessions[0];
     }
 
@@ -1114,13 +1086,6 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             }
             if (id == "back") { _settingsMode = false; return new WidgetResult { Handled = true }; }
             if (id == "media.retry") { MediaProbe.Kick(); return new WidgetResult { Handled = true }; }
-            if (id.StartsWith("media.select:", StringComparison.Ordinal))
-            {
-                _store.SetString("selectedApp", id.Substring("media.select:".Length));
-                Log($"media-select: {InstanceId} -> {id.Substring("media.select:".Length)}");
-                _settingsMode = false;
-                return new WidgetResult { Handled = true };
-            }
             if (id.StartsWith("setting:pick:", StringComparison.Ordinal))
             {
                 // folder 类型设置项：交由宿主弹出更改路径对话框（选中后写回实例配置并重载）。
@@ -1282,7 +1247,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         }
     }
 
-    /// <summary>媒体源循环切换（功能区左中/右中箭头）：按 AppId 去重，到首尾回绕；0/1 个源时无效果不报错。</summary>
+    /// <summary>媒体源循环切换（外延区左右箭头）：按 MediaProbe 登记顺序选上一个/下一个，首尾回绕；仅内存态、不落盘。</summary>
     private void HandleMediaCycle(string direction)
     {
         if (direction != "prev" && direction != "next") return;
@@ -1300,7 +1265,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
         int next = idx < 0 ? 0
             : (direction == "next" ? (idx + 1) % apps.Count : (idx - 1 + apps.Count) % apps.Count);
         string target = apps[next];
-        _store.SetString("selectedApp", target);
+        _selectedAppId = target;
         Log($"media-cycle: {direction} {current} -> {target} (sources={apps.Count})");
         _settingsMode = false;
     }

@@ -109,8 +109,9 @@ media-control.zip
 > **v0.4.0**：媒体控制的封面与信息条为**纯展示元素**（不声明 `commandId`），功能区不响应
 > 点击与悬停高光；播放控制只通过顶部 `zones.top.buttons`（上一首 / 播放暂停 / 下一首）进行。
 > **v2.5（widget-evo）**：媒体源切换改为外延区左中 / 右中两个箭头按钮（`zones.left` / `zones.right`），
-> 命令 `media.cycle:prev` / `media.cycle:next`，到首尾回绕；仅 0/1 个会话时无效果且不报错。
-> 媒体源弹窗（`dialogs["mediaSource"]`）与 `selectMediaSource` 效果已下线；`ui.showSettingsButton: false` 隐藏无用的设置入口。
+> 命令 `media.cycle:prev` / `media.cycle:next`，到首尾回绕；**仅存在多个媒体会话时下发并显示箭头**，
+> 0/1 个会话时不下发（不绘制、不命中）。媒体源弹窗（`dialogs["mediaSource"]`）与 `selectMediaSource` 效果已下线；
+> `ui.showSettingsButton: false` 隐藏无用的设置入口。
 
 单个原语即生成完整媒体控制界面，宿主按实例实际 `columns × rows` 决定布局，无需脚本：
 
@@ -118,7 +119,10 @@ media-control.zip
 - **音视频封面**：正方形占格（`spanCols == spanRows`，至少 1×1，网格足够大时为 2×2），采用**黑胶唱片式缓慢旋转**效果 —— 圆形裁剪 + 同心纹路 + 中心标签孔，封面取 GSMTC 缩略图；**播放时旋转，暂停时停止**。封面缓存文件由宿主统一图标管线加载。
 - **歌曲信息（名称、作者）**：正常至少占**一行三列**（`spanCols=3, spanRows=1`），与**进度条共享该单元格**（名称 + 作者 + 0..1 进度条，数据来自 GSMTC TimelineProperties）。
 - **空间不足时的退化**：当三列信息区无法放入可见网格时，歌曲信息移入**封面悬停提示**（鼠标悬停封面显示名称与作者），进度条改为**显示在封面下方**（挂在封面条目的 `Value` 上）。
-- **媒体源选择**：实例私有存储键 `selectedApp` 记录用户选定的媒体源；未设置时自动跟随正在播放的应用。存在多个媒体源时，点击**外延区左中 / 右中箭头按钮**（`zones.left` / `zones.right`，命令 `media.cycle:prev` / `media.cycle:next`，图标 `glyph:E76B` / `glyph:E76C`）在媒体源之间循环切换并写回 `selectedApp`；到首尾回绕，0/1 会话时无效果不报错。
+- **媒体源选择（三段式，v2.6）**：以 GSMTC 全部会话（包含暂停 / 停止会话）为准，按宿主首次观测到的先后顺序在 `MediaProbe` 内存中维护**虚拟清单**（不落盘、不显示列表，宿主重启后重建）：
+  1. **无会话**：显示静止的空黑胶唱片封面 + `ui.emptyText` / `texts["media.empty"]` 文案（默认「没有正在播放的媒体」）+ 空进度条（`Value=0`，不填充、不前进）。
+  2. **单一会话**：自动跟随该会话，按现有代码显示封面、信息与进度条，不显示切换箭头。
+  3. **多个会话**：默认跟随虚拟清单首项；点击**外延区左中 / 右中箭头按钮**（`zones.left` / `zones.right`，命令 `media.cycle:prev` / `media.cycle:next`，图标 `glyph:E76B` / `glyph:E76C`）按清单方向选上一个 / 下一个，首尾回绕。选中态仅驻留组件内存，不写 `InstanceStore`；选中源消失时自动回退清单首项。不再使用 `selectedApp` 持久化键。
 
 宿主落位使用与 §4.2 相同的标准单元格 `Pack` 判定，保证封面、信息区与外延工具区不重叠、不溢出。
 
@@ -268,14 +272,14 @@ media-control.zip
 ### 8.1 声明式媒体控制插件 `dp.media-control`（2.0.0）
 
 源码见 `publish/widget-v3/media-control/manifest.json`（无脚本，打包后仅 `manifest.json` 一个条目）。
-用 `media-control` 原语生成黑胶封面 / 歌曲信息 / 进度条，播放控制固定在上外延区顶部中央按钮组，
-多媒体源时左下角设置按钮弹出选择窗口。
+用 `media-control` 原语生成黑胶封面 / 歌曲信息 / 进度条，播放控制固定在上外延区顶部中央按钮组；
+无媒体源时显示空黑胶与「没有正在播放的媒体」，仅多个媒体源时显示外延区左中 / 右中切换箭头。
 
 ```json
 {
   "id": "dp.media-control",
   "name": "媒体控制",
-  "description": "黑胶唱片式音视频封面（播放时缓慢旋转）+ 顶部中央播放控制 + 歌曲信息与进度条；多媒体源时左下角设置按钮弹出选择窗口。",
+  "description": "黑胶唱片式音视频封面（播放时缓慢旋转）+ 顶部中央播放控制 + 歌曲信息与进度条；无媒体源时显示空黑胶唱片与空进度条，仅多个媒体源时显示外延区左中/右中切换箭头。",
   "author": "DesktopPallet",
   "version": "2.0.0",
   "kind": "media-control",
@@ -289,14 +293,9 @@ media-control.zip
   "ui": {
     "title": "媒体控制",
     "icon": "media",
-    "emptyText": "当前没有正在播放媒体的应用",
+    "emptyText": "没有正在播放的媒体",
+    "showSettingsButton": false,
     "primitives": [ { "type": "media-control" } ]
-  },
-  "settings": {
-    "fields": [
-      { "key": "selectedApp", "type": "text", "label": "当前媒体源",
-        "help": "存在多个媒体源时，点击左下角设置按钮在弹出窗口中选择；未选择时自动跟随正在播放的应用" }
-    ]
   },
   "zones": {
     "top": {
@@ -305,7 +304,9 @@ media-control.zip
         { "icon": "playpause", "commandId": "media.toggle", "tooltip": "播放 / 暂停" },
         { "icon": "next", "commandId": "media.next", "tooltip": "下一首" }
       ]
-    }
+    },
+    "left":  { "icon": "glyph:E76B", "commandId": "media.cycle:prev", "tooltip": "上一个媒体源" },
+    "right": { "icon": "glyph:E76C", "commandId": "media.cycle:next", "tooltip": "下一个媒体源" }
   }
 }
 ```
@@ -439,14 +440,14 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 | `progress` | 轨道 + 填充 | — |
 | `image` | 圆角占位 + 图标字形 | — |
 
-`bind` 白名单：`media.sessions`（当前媒体会话）、`selectedApp`（实例选中的媒体源）、`folderPath`（实例文件夹路径）、`showHidden`（隐藏项开关）、`perf.items`（系统指标列表）。`action` 为回传宿主的命令 id；`button` 的 `ok` / `cancel` 由弹窗默认动作解释，其余按 `setting:*` 等既有命令派发。
+`bind` 白名单：`media.sessions`（当前媒体会话）、`folderPath`（实例文件夹路径）、`showHidden`（隐藏项开关）、`perf.items`（系统指标列表）。`action` 为回传宿主的命令 id；`button` 的 `ok` / `cancel` 由弹窗默认动作解释，其余按 `setting:*` 等既有命令派发。
 
 **按钮样式与动作**：对话框所有按钮（含 `ok` / `cancel`）统一为普通按钮效果（中性表面 + 1px 中性描边 + 悬浮/按下反馈），不再使用强调色衬底；外延动作与「更改路径」对话框同源——**区 1（左下）取消、区 5（右下）保存/确定**，由宿主按 `DialogWindow` 的 chrome 统一提供，无需在 `elements` 中声明。
 
 ### 12.4 官方插件接入
 
 - `dp.folder-tray`：`dialogs["settings"]`（4×3）声明 `text` / `button`（`setting:folder:folderPath`）/ `toggle`（`showHidden`）；`showDialogSpec: "settings"`。设置页状态栏文案与字段顺序由声明驱动，命令 id 与 `InstanceStore` 语义不变。
-- `dp.media-control`：媒体源切换已由弹窗改为外延区左中 / 右中箭头按钮（`zones.left` / `zones.right`，`media.cycle:prev` / `media.cycle:next`）；`dialogs` / `showDialogSpec` 与宿主 `DialogWindow.MediaSource` 模式同步下线，`ui.showSettingsButton: false` 隐藏设置入口。`dialogs[]` 机制本身保留，供其它插件使用。
+- `dp.media-control`：媒体源切换已由弹窗改为外延区左中 / 右中箭头按钮（`zones.left` / `zones.right`，`media.cycle:prev` / `media.cycle:next`），仅在多会话时下发；无会话显示空黑胶与「没有正在播放的媒体」+ 空进度条，单会话自动跟随，选源状态仅内存态、不再落盘 `selectedApp`。`dialogs` / `showDialogSpec` 与宿主 `DialogWindow.MediaSource` 模式同步下线，`ui.showSettingsButton: false` 隐藏设置入口。`dialogs[]` 机制本身保留，供其它插件使用。
 - 组件管理（宿主编辑器）不声明化；`WidgetFrame` / ABI v4 字段不变（只增）。
 
 ### 12.5 校验与打包

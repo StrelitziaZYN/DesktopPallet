@@ -1,7 +1,7 @@
 {
   "id": "dp.media-control",
   "name": "媒体控制",
-  "description": "黑胶唱片式音视频封面（播放时缓慢旋转）+ 顶部中央播放控制 + 歌曲信息与进度条；外延区左中/右中箭头循环切换媒体源。",
+  "description": "黑胶唱片式音视频封面（播放时缓慢旋转）+ 顶部中央播放控制 + 歌曲信息与进度条；无媒体源时显示空黑胶唱片与空进度条，仅多个媒体源时显示外延区左中/右中切换箭头。",
   "author": "DesktopPallet",
   "version": "2.0.0",
   "kind": "media-control",
@@ -15,7 +15,7 @@
   "ui": {
     "title": "媒体控制",
     "icon": "media",
-    "emptyText": "当前没有正在播放媒体的应用",
+    "emptyText": "没有正在播放的媒体",
     "showSettingsButton": false,
     "primitives": [
       {
@@ -62,6 +62,7 @@
     "media.retry": "点击重新检测",
     "media.noService": "系统媒体服务无响应",
     "media.selectedNotRunning": "已选媒体源未运行",
+    "media.empty": "没有正在播放的媒体",
     "media.noSession": "未检测到正在播放的媒体",
     "media.reasonTip.selected": "已选定媒体源：{app}（当前没有活动媒体会话）。请启动该应用播放媒体，或点击外延区左中/右中箭头切换媒体源。",
     "media.reasonTip.default": "{reason}。请确认音乐软件或浏览器正在播放媒体后点击重试。",

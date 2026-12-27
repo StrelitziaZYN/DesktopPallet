@@ -42,6 +42,8 @@ internal static class MediaProbe
 
     private static readonly object Gate = new();
     private static readonly List<Session> Cache = new();
+    /// <summary>内存态会话登记顺序（按 AppId 首次被观测到的次序；不落盘，宿主重启后重建）。</summary>
+    private static readonly List<string> RegistrationOrder = new();
     /// <summary>封面只驻留内存（不解码、不落盘）：内容键（SHA-256 前 8 字节十六进制 + 扩展名）→ 原始图片字节。</summary>
     private static readonly Dictionary<string, byte[]> MemoryCovers = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>进程级一次性守卫：仅本次进程首次初始化托盘时清理历史封面缓存，运行期不再清理。</summary>
@@ -411,7 +413,7 @@ internal static class MediaProbe
             lock (Gate)
             {
                 Cache.Clear();
-                Cache.AddRange(list);
+                Cache.AddRange(OrderByRegistration(list));
                 _lastError = "";
                 _lastRefreshTick = Environment.TickCount64;
                 if (!string.Equals(signature, _lastSignature, StringComparison.Ordinal))
@@ -440,6 +442,31 @@ internal static class MediaProbe
             var inner = ex.GetBaseException();
             lock (Gate) { _lastError = inner.GetType().Name + ": " + inner.Message; }
         }
+    }
+
+    /// <summary>
+    /// 按会话被宿主观测到的先后顺序排列：新 AppId 追加到末尾，消失的移除，已有保持原位。
+    /// 仅驻留内存（不写入磁盘），为插件的虚拟媒体源清单提供稳定的「登记时间」顺序。
+    /// </summary>
+    private static List<Session> OrderByRegistration(List<Session> list)
+    {
+        var byId = new Dictionary<string, List<Session>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var s in list)
+        {
+            if (!byId.TryGetValue(s.AppId, out var bucket))
+            {
+                bucket = new List<Session>();
+                byId[s.AppId] = bucket;
+            }
+            bucket.Add(s);
+        }
+        RegistrationOrder.RemoveAll(id => !byId.ContainsKey(id));
+        foreach (var id in byId.Keys)
+            if (!RegistrationOrder.Contains(id)) RegistrationOrder.Add(id);
+        var ordered = new List<Session>(list.Count);
+        foreach (var id in RegistrationOrder)
+            if (byId.TryGetValue(id, out var bucket)) ordered.AddRange(bucket);
+        return ordered;
     }
 
     /// <summary>会话集合摘要（按 AppId+标题+作者+播放态排序），用于仅在内容变化时通知订阅方。</summary>
@@ -562,12 +589,7 @@ internal static class MediaProbe
                 // 单个会话读取失败不影响其余会话
             }
         }
-        // 正在播放的排前，其次按应用名
-        result.Sort((a, b) =>
-        {
-            int byPlay = b.Playing.CompareTo(a.Playing);
-            return byPlay != 0 ? byPlay : string.Compare(a.AppName, b.AppName, StringComparison.OrdinalIgnoreCase);
-        });
+        // 顺序由 ApplyCompleted 按内存登记顺序统一排定（播放态/应用名不再参与排序）
         return result;
     }
 

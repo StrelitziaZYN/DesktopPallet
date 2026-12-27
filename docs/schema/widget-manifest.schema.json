@@ -830,7 +830,6 @@
           "enum": [
             "",
             "media.sessions",
-            "selectedApp",
             "folderPath",
             "showHidden",
             "perf.items"
