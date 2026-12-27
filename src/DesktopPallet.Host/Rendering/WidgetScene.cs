@@ -27,6 +27,9 @@ internal sealed class WidgetSceneItem
     public int SpanCols { get; init; } = 1;
     /// <summary>占用功能区标准单元格行数（默认 1）。</summary>
     public int SpanRows { get; init; } = 1;
+    /// <summary>显式格位（列/行，0 基）；-1 表示未指定，由 ApplyGrid 行优先 Pack。</summary>
+    public int GridCol { get; init; } = -1;
+    public int GridRow { get; init; } = -1;
     /// <summary>内容框在所占单元格区域内的九宫格锚点（默认 topCenter）。</summary>
     public string CellAnchor { get; init; } = WidgetLayoutSpec.DefaultCellAnchor;
     /// <summary>音视频封面缓存文件路径（非空时宿主按该路径加载图片作图标）。</summary>
@@ -57,6 +60,8 @@ internal sealed class WidgetSceneElement
     public float H { get; init; }
     /// <summary>true = 坐标是合并矩形的分数（0..1）；false = 逻辑像素。</summary>
     public bool Fractional { get; init; }
+    /// <summary>true = 物理像素坐标（相对合并矩形，不随 scale 缩放）：声明 Units="px" 时使用。</summary>
+    public bool PhysicalPx { get; init; }
     /// <summary>元素占用的单元格（相对条目合并矩形）：Col/Row 为偏移，SpanCols/SpanRows 为跨度；
     /// 均为 0 表示占满整个合并矩形。</summary>
     public int Col { get; init; }
@@ -104,6 +109,8 @@ internal sealed class WidgetScene
     public string TitleIcon { get; set; } = "";
     /// <summary>是否外部组件托盘（与 WidgetWindow.FilterChromeButton / HitTestItem 交互规则同源）。</summary>
     public bool IsExternal { get; set; }
+    /// <summary>不绘制面板基底/边框（透明背景清单窗口，如组件管理）；内容/外延 chrome 照常绘制。</summary>
+    public bool NoPanel { get; set; }
     /// <summary>外部组件标题栏命令；为空时标题按钮不做交互。</summary>
     public string TitleCommandId { get; set; } = "";
     /// <summary>区 7 左下角设置入口是否显示（插件 manifest.ui.showSettingsButton 声明）。</summary>

@@ -39,6 +39,9 @@ internal sealed class WidgetRenderer : IDisposable
     private IDWriteTextFormat? _glyphFormat;
     private IDWriteTextFormat? _hintFormat;
     private IDWriteTextFormat? _subFormat;
+    private IDWriteTextFormat? _labelLeftFormat;
+    private IDWriteTextFormat? _subLeftFormat;
+    private IDWriteTextFormat? _subRightFormat;
     private IDWriteTextFormat? _marqueeFormat;
     private IDWriteTextFormat? _marqueeSubFormat;
     private IDWriteTextFormat? _titleFormat;
@@ -223,6 +226,23 @@ internal sealed class WidgetRenderer : IDisposable
         _subFormat.ParagraphAlignment = ParagraphAlignment.Near;
         _subFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
 
+        // 左对齐文本（元素声明 centerLeft / topLeft / bottomLeft 等锚点时使用）
+        _labelLeftFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBody * scale);
+        _labelLeftFormat.WordWrapping = WordWrapping.NoWrap;
+        _labelLeftFormat.TextAlignment = TextAlignment.Leading;
+        _labelLeftFormat.ParagraphAlignment = ParagraphAlignment.Near;
+        _labelLeftFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+        _subLeftFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeCaption * scale);
+        _subLeftFormat.WordWrapping = WordWrapping.NoWrap;
+        _subLeftFormat.TextAlignment = TextAlignment.Leading;
+        _subLeftFormat.ParagraphAlignment = ParagraphAlignment.Near;
+        _subLeftFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+        _subRightFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeCaption * scale);
+        _subRightFormat.WordWrapping = WordWrapping.NoWrap;
+        _subRightFormat.TextAlignment = TextAlignment.Trailing;
+        _subRightFormat.ParagraphAlignment = ParagraphAlignment.Near;
+        _subRightFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+
         // 跑马灯格式：单行、不换行、左对齐、无省略号裁剪（超宽时整段绘制并循环平移）。
         _marqueeFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBody * scale);
         _marqueeFormat.WordWrapping = WordWrapping.NoWrap;
@@ -284,6 +304,9 @@ internal sealed class WidgetRenderer : IDisposable
         _glyphFormat?.Dispose(); _glyphFormat = null;
         _hintFormat?.Dispose(); _hintFormat = null;
         _subFormat?.Dispose(); _subFormat = null;
+        _labelLeftFormat?.Dispose(); _labelLeftFormat = null;
+        _subLeftFormat?.Dispose(); _subLeftFormat = null;
+        _subRightFormat?.Dispose(); _subRightFormat = null;
         _marqueeFormat?.Dispose(); _marqueeFormat = null;
         _marqueeSubFormat?.Dispose(); _marqueeSubFormat = null;
         _titleFormat?.Dispose(); _titleFormat = null;
@@ -424,6 +447,15 @@ internal sealed class WidgetRenderer : IDisposable
         };
     }
 
+    /// <summary>条目是否声明了带命令的元素（元素级交互入口）。</summary>
+    private static bool HasElementCommand(List<WidgetSceneElement>? elements)
+    {
+        if (elements == null || elements.Count == 0) return false;
+        for (int i = 0; i < elements.Count; i++)
+            if (!string.IsNullOrWhiteSpace(elements[i].CommandId)) return true;
+        return false;
+    }
+
     /// <summary>
     /// 在条目内按指针坐标挑选「悬停高光的目标元素矩形」：只认组件声明的元素占位矩形，
     /// 指针不落在任何元素矩形内（例如跨格条目的留白）时返回空矩形（不画高光）。
@@ -476,14 +508,15 @@ internal sealed class WidgetRenderer : IDisposable
             case "toggle":
             {
                 bool on = el.Value >= 0.5f;
-                float tw = Math.Min(w, 36f * s2), th = Math.Min(h, 20f * s2);
-                float tx = x + (w - tw) / 2f, ty = y + (h - th) / 2f;
+                // 控件尺寸由元素矩形决定（矩形即控件槽位，可随合并单元格区域自适应）。
+                float tw = Math.Max(1f, w), th = Math.Max(1f, h);
                 float r = th / 2f;
                 using var track = dc.CreateSolidColorBrush(on ? accent : Fluent2.ControlTrack(light));
-                dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(tx, ty, tw, th), r, r), track);
-                float knobR = (th - 6f * s2) / 2f;
-                float kcx = on ? tx + tw - 3f * s2 - knobR : tx + 3f * s2 + knobR;
-                float kcy = ty + th / 2f;
+                dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, tw, th), r, r), track);
+                float inset = Math.Max(2f, th * 0.15f);
+                float knobR = Math.Max(1f, (th - inset * 2f) / 2f);
+                float kcx = on ? x + tw - inset - knobR : x + inset + knobR;
+                float kcy = y + th / 2f;
                 using var knob = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255));
                 dc.FillRoundedRectangle(new RoundedRectangle(
                     new System.Drawing.RectangleF(kcx - knobR, kcy - knobR, knobR * 2f, knobR * 2f), knobR, knobR), knob);
@@ -491,7 +524,7 @@ internal sealed class WidgetRenderer : IDisposable
             }
             case "button":
             {
-                float radius = 11f * s2;
+                float radius = Math.Min(Math.Max(1f, h) / 2f, 11f * s2);
                 using var bg = dc.CreateSolidColorBrush(light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x33, 0x33, 0x33));
                 dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), radius, radius), bg);
                 using var border = dc.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40));
@@ -506,8 +539,12 @@ internal sealed class WidgetRenderer : IDisposable
                 string label = el.Text ?? "";
                 if (label.Length > 0 && _subFormat != null)
                 {
+                    // 对齐由元素 cellAnchor 的水平方向决定（*Left / *Right / center）。
+                    var (ah, _) = WidgetGridLayout.ParseAnchor(el.CellAnchor);
+                    var fmt = ah == 0 ? (_subLeftFormat ?? _subFormat)
+                        : ah == 2 ? (_subRightFormat ?? _subFormat) : _subFormat;
                     using var sb = dc.CreateSolidColorBrush(el.Value >= 0.5f ? accent : Fluent2.TextSecondary(light));
-                    dc.DrawText(label, _subFormat, new Rect(x, y, w, h), sb);
+                    dc.DrawText(label, fmt, new Rect(x, y, w, h), sb);
                 }
                 break;
             }
@@ -613,8 +650,10 @@ internal sealed class WidgetRenderer : IDisposable
 
         // 自绘 Liquid Glass 面板：纯色 90% 基底 + 同一路径的灰色 1px 细边框（静态、不随光标）。
         // 面板内不叠任何白光层；白光只作用于悬浮单元格与有交互的按钮。
-        RenderFrame.DrawPanel(dc, _surface, panelRect, scale, s.IsLight,
-            s.AccentR, s.AccentG, s.AccentB);
+        // NoPanel：透明背景清单（如组件管理），不绘制面板与边框。
+        if (!s.NoPanel)
+            RenderFrame.DrawPanel(dc, _surface, panelRect, scale, s.IsLight,
+                s.AccentR, s.AccentG, s.AccentB);
 
         Color4 textColor = Fluent2.TextPrimary(s.IsLight);
         using var textBrush = dc.CreateSolidColorBrush(textColor);
@@ -825,18 +864,23 @@ internal sealed class WidgetRenderer : IDisposable
                         // 外部组件：支持副文本（第二行）与 0..1 数值进度条；无 Value 时只显示文字
                         float extraH = (hasSub ? subH : 0f) + (hasValue ? barH + 4f * scale : 0f);
                         float nameH = extraH > 0f ? Math.Min(labelH, lineH * 1.32f) : labelH;
+                        // 水平左锚点（*Left）用左对齐格式：行内信息块（组件管理行、实例行）按起点对齐。
+                        var (anchorH, _) = WidgetGridLayout.ParseAnchor(elAnchor);
+                        bool leftAlign = anchorH == 0;
+                        var nameFmt = leftAlign ? (_labelLeftFormat ?? _labelFormat!) : _labelFormat!;
                         // 文本布局框均裁剪在自身行框内，长文件名不会压到副文本/进度条
                         dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, labelTop, contentX + boxW, labelTop + Math.Max(1f, nameH)), AntialiasMode.Aliased);
-                        DrawItemText(dc, item, el, elName, _labelFormat!, contentX, labelTop, boxW, Math.Max(1f, nameH), textBrush, s, scale);
+                        DrawItemText(dc, item, el, elName, nameFmt, contentX, labelTop, boxW, Math.Max(1f, nameH), textBrush, s, scale);
                         dc.PopAxisAlignedClip();
 
                         float labelBottom = labelTop + labelH;
                         float extraTop = labelTop + nameH;
                         if (hasSub && _subFormat != null && extraTop + 1f < labelBottom)
                         {
+                            var subFmt = leftAlign ? (_subLeftFormat ?? _subFormat) : _subFormat;
                             float subLineH = Math.Min(subH, Math.Max(1f, labelBottom - extraTop));
                             dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, extraTop, contentX + boxW, extraTop + subLineH), AntialiasMode.Aliased);
-                            DrawItemText(dc, item, el, elSub, _subFormat, contentX, extraTop, boxW, subLineH, subBrush, s, scale);
+                            DrawItemText(dc, item, el, elSub, subFmt, contentX, extraTop, boxW, subLineH, subBrush, s, scale);
                             dc.PopAxisAlignedClip();
                             extraTop += subH;
                         }
@@ -871,7 +915,10 @@ internal sealed class WidgetRenderer : IDisposable
                     // 画布坐标）；外部组件纯展示项（无 target 且无命令）标记不可交互，命中口径一致。
                     var (rx, ry, rw, rh) = WidgetGridLayout.RectOf(placement, cellW, cellH,
                         pLeft, pTop, s.ScrollOffset);
-                    bool interactive = !s.IsExternal || item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId);
+                    // 条目可交互：非外部组件；或有 target / 条目命令；或声明了带命令的元素（元素级交互，
+                    // 如组件管理的开关/增加托盘/关闭按钮——条目本身无命令但元素有）。
+                    bool interactive = !s.IsExternal || item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId)
+                        || HasElementCommand(item.Elements);
                     _display.Add(DisplayIds.TrayItemBase + placement.Index, DisplayEntryKind.TrayItem,
                         new System.Drawing.RectangleF(rx, ry, rw, rh),
                         $"tray:item:{placement.Index}",
@@ -897,10 +944,10 @@ internal sealed class WidgetRenderer : IDisposable
                         }
                         else
                         {
-                            float uX = el.Fractional ? el.X * rw : el.X * scale;
-                            float uY = el.Fractional ? el.Y * rh : el.Y * scale;
-                            float uW = el.Fractional ? el.W * rw : el.W * scale;
-                            float uH = el.Fractional ? el.H * rh : el.H * scale;
+                            float uX = el.Fractional ? el.X * rw : el.PhysicalPx ? el.X : el.X * scale;
+                            float uY = el.Fractional ? el.Y * rh : el.PhysicalPx ? el.Y : el.Y * scale;
+                            float uW = el.Fractional ? el.W * rw : el.PhysicalPx ? el.W : el.W * scale;
+                            float uH = el.Fractional ? el.H * rh : el.PhysicalPx ? el.H : el.H * scale;
                             ex = rx + Math.Clamp(uX, 0f, rw);
                             ey = ry + Math.Clamp(uY, 0f, rh);
                             ew = el.W <= 0f ? Math.Max(0f, rx + rw - ex) : Math.Min(uW, Math.Max(0f, rx + rw - ex));

@@ -147,6 +147,13 @@ public sealed class WidgetFrameItem
     public int SpanRows { get; set; } = 1;
 
     /// <summary>
+    /// 可选显式格位（列/行，单元格坐标，0 基）。-1 表示由宿主按行优先 Pack 自动排布；
+    /// ≥0 时该条目落在此合并单元格区域，供需要多栏布局的内置组件（如组件管理两栏）声明占用格。
+    /// </summary>
+    public int GridCol { get; set; } = -1;
+    public int GridRow { get; set; } = -1;
+
+    /// <summary>
     /// 音视频封面缓存文件路径（可选）：非空时宿主用统一图标管线加载该图片作为条目图标。
     /// </summary>
     public string CoverPath { get; set; } = "";

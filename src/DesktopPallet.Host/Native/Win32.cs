@@ -657,6 +657,8 @@ internal static unsafe class Win32
     public const int VK_END = 0x23;
     public const int VK_HOME = 0x24;
     public const int VK_LEFT = 0x25;
+    public const int VK_PRIOR = 0x21; // Page Up
+    public const int VK_NEXT = 0x22;  // Page Down
     public const int VK_UP = 0x26;
     public const int VK_RIGHT = 0x27;
     public const int VK_DOWN = 0x28;

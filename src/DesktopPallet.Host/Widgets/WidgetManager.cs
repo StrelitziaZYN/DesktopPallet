@@ -76,19 +76,10 @@ internal static class WidgetManagerLayoutCalc
     /// 左栏「已检测到的组件」占 3 行×3 列，右栏「实例管理」占 3 行×4 列。</summary>
     public static int LogicalWidth(DesktopMetrics metrics) => ExtWindowLayout.FrameWidth(metrics, 7);
     public static int LogicalHeight(DesktopMetrics metrics) => ExtWindowLayout.FrameHeight(metrics, 3);
-    public const int VisibleRows = 3;
-
-    // 行内控件区（左侧组件行右侧的开关 / 增加托盘按钮）与右侧实例行的状态标签 / 操作按钮
-    private const float ControlRightPad = 10f;
-    private const float SwitchW = 36f, SwitchH = 20f;
-    private const float AddW = 62f, AddH = 22f;
-    private const float ActionW = 50f, ActionH = 26f;
-    private const float BadgeW = 54f, BadgeH = 22f;
-    private const float ControlGap = 8f;
-    private const float ControlRowGap = 6f;   // 开关行与「增加托盘」行之间的纵向间隔
-    private const float DetailIconSize = 14f; // 组件名下方「详情」圆形感叹号图标直径
-    private const float DetailIconGap = 6f;   // 文字与详情图标之间的横向间隔
-    private const float SwitchGroupW = SwitchW + 6f + AddW; // 保留旧常量：实例行状态标签未使用
+    /// <summary>每栏清单可视行数：区域高 3×147=441，标题行 30px，行高 68px → (441-30)/68 = 6 行（30+6×68=438，恰好贴功能区底边）。</summary>
+    public const int VisibleRows = 6;
+    public const int ComponentCols = 3;
+    public const int InstanceCols = 4;
 
     /// <summary>
     /// 8 区外延布局：功能区 = 3 行×7 列，左栏占列 0–2（3×3 格）、右栏占列 3–6（3×4 格），
@@ -125,91 +116,6 @@ internal static class WidgetManagerLayoutCalc
             box.Y + visibleRow * layout.RowHeight,
             Math.Max(1f, box.Width),
             Math.Max(1f, layout.RowHeight - 10f * s));
-    }
-
-    /// <summary>右侧控件列宽度：开关与「增加托盘」两行共用右对齐列。</summary>
-    private const float ControlColW = AddW; // 62：最大控件宽
-
-    /// <summary>右侧控件列：三行（状态 / 开关 / 增加托盘）纵向堆叠并整体垂直居中。</summary>
-    private const float StatusH = 16f;
-    private const float StatusGap = 2f;
-    private const float StackH = StatusH + StatusGap + SwitchH + ControlRowGap + AddH; // 16+2+20+6+22 = 66
-
-    private static float StackTop(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        return row.Y + Math.Max(0f, (row.Height - StackH * s) / 2f);
-    }
-
-    /// <summary>运行状态行（运行中 / 已关闭）：右对齐，控件列第一行。</summary>
-    public static RectangleF StatusRect(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        return new RectangleF(row.Right - ControlRightPad * s - ControlColW * s, StackTop(row, scale),
-            ControlColW * s, StatusH * s);
-    }
-
-    /// <summary>启用开关：控件列第二行（状态行下方），右对齐。</summary>
-    public static RectangleF SwitchRect(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        float y = StackTop(row, scale) + (StatusH + StatusGap) * s;
-        return new RectangleF(row.Right - ControlRightPad * s - SwitchW * s, y, SwitchW * s, SwitchH * s);
-    }
-
-    /// <summary>「增加托盘」按钮：控件列第三行（开关下方），右对齐。</summary>
-    public static RectangleF AddRect(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        float y = StackTop(row, scale) + (StatusH + StatusGap + SwitchH + ControlRowGap) * s;
-        return new RectangleF(row.Right - ControlRightPad * s - AddW * s, y, AddW * s, AddH * s);
-    }
-
-    /// <summary>组件行的「详情」图标（圆形感叹号）：小字（版本/档位）行末，右对齐；仅悬浮，不做点击命中。</summary>
-    public static RectangleF DetailIconRect(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        float textX = row.X + 12f * s;
-        float subY = row.Y + (row.Height - 46f * s) / 2f + 22f * s;
-        float textW = ComponentTextWidth(row, scale);
-        return new RectangleF(textX + textW - DetailIconSize * s, subY + 1f * s,
-            DetailIconSize * s, DetailIconSize * s);
-    }
-
-    /// <summary>组件行详情图标所在的小热区（含图标周边，便于悬浮触发 tooltip）。</summary>
-    public static RectangleF DetailHitRect(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        var icon = DetailIconRect(row, scale);
-        return new RectangleF(icon.X - 4f * s, icon.Y - 4f * s, icon.Width + 8f * s, icon.Height + 8f * s);
-    }
-
-    public static RectangleF ActionRect(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        return new RectangleF(row.Right - ControlRightPad * s - ActionW * s, row.Y + (row.Height - ActionH * s) / 2f, ActionW * s, ActionH * s);
-    }
-
-    public static RectangleF StateBadgeRect(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        var action = ActionRect(row, scale);
-        return new RectangleF(action.X - ControlGap * s - BadgeW * s, row.Y + (row.Height - BadgeH * s) / 2f, BadgeW * s, BadgeH * s);
-    }
-
-    /// <summary>左侧组件行文字可用宽度：避开右侧整列控件（状态 / 开关 / 增加托盘）的横向空间。</summary>
-    public static float ComponentTextWidth(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        return Math.Max(10f, row.Width - 12f * s - (ControlRightPad * s + ControlColW * s) - 8f * s);
-    }
-
-    /// <summary>右侧实例行文字可用宽度（避开状态标签与操作按钮）。</summary>
-    public static float InstanceTextWidth(RectangleF row, float scale)
-    {
-        float s = Math.Max(0.5f, scale);
-        var badge = StateBadgeRect(row, scale);
-        return Math.Max(10f, badge.X - 8f * s - (row.X + 12f * s));
     }
 }
 

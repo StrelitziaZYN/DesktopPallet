@@ -44,7 +44,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private readonly bool _quitOnDestroy;
     private readonly WidgetManagerContext? _manager;
     private readonly ConfigStore _store = new();
-    private readonly DialogRenderer _renderer;
+    private readonly DialogRenderer? _renderer;
     private readonly DialogScene _scene = new();
     private readonly WidgetManagerScene _managerScene = new();
     // 统一渲染管线：组件管理模式由内置声明式组件产出内容帧，经托盘渲染器（WidgetRenderer）整帧绘制与命中。
@@ -220,15 +220,17 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         // 纯自绘窗口：不再创建原生 EDIT 子窗口（WS_EX_NOREDIRECTIONBITMAP + DComp 下原生子窗口会透出桌面壁纸）；
         // 输入框文本、选区、光标与 IME 提交结果由 DialogRenderer 绘制、本窗口处理键盘/剪贴板。
         UpdateSceneLayout(clientW, clientH);
-        _renderer = new DialogRenderer(_hwnd, clientW, clientH);
+        // 一个窗口只有一个 DComp 绘制表面（GlassSurface）：同一 hwnd 上第二个 CreateTargetForHwnd
+        // 会让第二个表面构造失败（NRE）。组件管理因此不持有 DialogRenderer，统一由 WidgetRenderer 绘制；
+        // 其它对话窗（创建托盘 / 更改路径）仍只持有 DialogRenderer。
         if (mode == DialogMode.WidgetManager)
         {
-            try
-            {
-                _managerRenderer = new WidgetRenderer(_hwnd, clientW, clientH);
-                _managerComponent = new WidgetManagerComponent(manager, themeMode, _dpi / 96.0, null);
-            }
-            catch { _managerRenderer = null; }
+            _managerRenderer = new WidgetRenderer(_hwnd, clientW, clientH);
+            _managerComponent = new WidgetManagerComponent(manager, themeMode, _dpi / 96.0, null);
+        }
+        else
+        {
+            _renderer = new DialogRenderer(_hwnd, clientW, clientH);
         }
 
         string initial = "";
@@ -303,12 +305,13 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         if (_mode == DialogMode.WidgetManager)
         {
             if (_managerHover != -1 || _managerInstanceHover != -1
-                || _managerHoverControl != WidgetManagerScene.ControlNone)
+                || _managerHoverControl != WidgetManagerScene.ControlNone || _managerHoverDetail != -1)
             {
                 _managerHover = -1;
                 _managerInstanceHover = -1;
                 _managerHoverControl = WidgetManagerScene.ControlNone;
                 _managerHoverControlIndex = -1;
+                _managerHoverDetail = -1;
                 Invalidate();
             }
             return;
@@ -384,7 +387,11 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         _scene.Layout = DialogLayoutCalculator.Compute(width, height, _scale, _metrics);
         if (_mode == DialogMode.WidgetManager)
         {
+            // 两栏布局（左 3×3 / 右 3×4）：分栏框与可见行数同时作为组件内容与实例内容的行数口径，
+            // 必须在窗口创建与尺寸变化时同步计算（否则 Visible*Rows 为 0，滚动/命中换算全部失真）。
+            _managerScene.Layout = WidgetManagerLayoutCalc.Compute(width, height, _scale, _metrics);
             ClampManagerScroll();
+            ClampInstanceScroll();
             return;
         }
     }
@@ -651,6 +658,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
             {
                 var ps = new Win32.PAINTSTRUCT();
                 Win32.BeginPaint(hWnd, out ps);
+                Exception? paintError = null;
                 try
                 {
                     if (_mode == DialogMode.WidgetManager)
@@ -660,14 +668,23 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     else
                     {
                         SyncEditScene();
-                        _renderer.Draw(_scene);
+                        _renderer?.Draw(_scene);
                     }
                     _hoverLastPaintMs = Environment.TickCount64;
-                    SyncHoverTimer((_mode == DialogMode.WidgetManager && _managerRenderer != null)
-                        ? _managerRenderer.HoverAnimating : _renderer.HoverAnimating);
+                    SyncHoverTimer((_mode == DialogMode.WidgetManager)
+                        ? _managerRenderer?.HoverAnimating ?? false : _renderer?.HoverAnimating ?? false);
                 }
-                catch { }
+                catch (Exception ex)
+                {
+                    paintError = ex;
+                    LogOnce("paint failed: " + ex.GetType().Name + ": " + ex.Message);
+                }
                 Win32.EndPaint(hWnd, ref ps);
+                if (paintError != null)
+                {
+                    // 绘制异常不静默：失败时仍向调用方暴露（不进入 /dev/null 吞噬）。
+                    throw paintError;
+                }
                 return IntPtr.Zero;
             }
             case Win32.WM_SIZE:
@@ -678,7 +695,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 {
                     UpdateSceneLayout(w, h);
                     _managerRenderer?.EnsureCanvas(w, h);
-                    _renderer.Resize(w, h);
+                    _renderer?.Resize(w, h);
                     Invalidate();
                 }
                 return IntPtr.Zero;
@@ -758,13 +775,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                             ToggleManagerInstance(inst, _managerInstances[inst].Running);
                         return IntPtr.Zero;
                     }
-                    if (comp >= 0 && _managerSelected != comp)
-                    {
-                        _managerSelected = comp;
-                        _managerInstanceScroll = 0;
-                        LoadManagerInstances();
-                        Invalidate();
-                    }
+                    // 清单不再有「选中组件 → 切到右栏」语义：右栏固定展示全部正在运行的实例。
                     return IntPtr.Zero;
                 }
                 // 点击编辑框：聚焦并把光标放到末尾（清空选区），不抢占按钮按压逻辑。
@@ -820,21 +831,9 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 {
                     var (x, y) = ClientXY(lParam);
                     var (comp, _, ctrl, _) = HitManagerControl(x, y);
-                    // 双击组件行切换启用/关闭；双击控件（开关/增加托盘/详情图标/实例操作）不重复触发
-                    bool onDetail = false;
+                    // 双击组件行空白处切换启用/关闭；命中控件元素（开关/增加托盘/实例操作）不重复触发
                     if (ctrl == WidgetManagerScene.ControlNone && comp >= 0)
-                    {
-                        if (_managerRenderer != null && _managerComponent != null)
-                        {
-                            string? cmd = _managerRenderer.HitElementCommand(comp, x, y);
-                            onDetail = !string.IsNullOrEmpty(cmd) && cmd.StartsWith("mgr:detail:", StringComparison.Ordinal);
-                        }
-                    }
-                    if (ctrl == WidgetManagerScene.ControlNone && comp >= 0 && !onDetail)
-                    {
-                        _managerSelected = comp;
                         ToggleManagerItem(comp);
-                    }
                 }
                 return IntPtr.Zero;
             }
@@ -893,14 +892,16 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                             Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
                         };
                         Win32.ScreenToClient(_hwnd, ref pt);
-                        if (_managerScene.Layout.InstanceBox.Contains(pt.X, pt.Y))
+                        // 两栏清单带：左栏 = 功能区列 0..2，右栏 = 列 3..6（按格边界划分，与内容布局一致）。
+                        float splitX = WidgetGeometry.ExtX(_metrics) + 3f * _metrics.CellWidth;
+                        if (pt.X >= splitX)
                         {
                             _managerInstanceScroll -= delta / 120;
                             ClampInstanceScroll();
                         }
                         else
                         {
-                            _managerScroll -= delta / 120 * 1;
+                            _managerScroll -= delta / 120;
                             ClampManagerScroll();
                         }
                         Invalidate();
@@ -1019,13 +1020,21 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         Invalidate();
     }
 
-    /// <summary>右侧实例管理区刷新：加载当前选中组件的全部实例（保留实例滚动，夹回有效范围）。</summary>
+    /// <summary>右侧「正在运行的实例」清单：汇总全部组件中正在运行（Running）的实例。</summary>
     private void LoadManagerInstances()
     {
         _managerInstances.Clear();
-        if (_manager != null && _managerSelected >= 0 && _managerSelected < _managerItems.Count)
+        if (_manager != null)
         {
-            try { _managerInstances.AddRange(_manager.LoadInstances(_managerItems[_managerSelected].Id)); } catch { }
+            foreach (var it in _managerItems)
+            {
+                try
+                {
+                    foreach (var inst in _manager.LoadInstances(it.Id))
+                        if (inst.Running) _managerInstances.Add(inst);
+                }
+                catch { /* 单个组件读取失败不影响其它行 */ }
+            }
         }
         ClampInstanceScroll();
     }
@@ -1036,24 +1045,11 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         if (_manager == null || _mode != DialogMode.WidgetManager) return;
         try
         {
-            string selId = _managerSelected >= 0 && _managerSelected < _managerItems.Count
-                ? _managerItems[_managerSelected].Id : "";
             var items = _manager.LoadItems();
             _managerItems.Clear();
             _managerItems.AddRange(items);
-            if (_managerItems.Count == 0)
-            {
-                _managerSelected = -1;
-                _managerScroll = 0;
-            }
-            else
-            {
-                int idx = selId.Length > 0
-                    ? _managerItems.FindIndex(i => string.Equals(i.Id, selId, StringComparison.OrdinalIgnoreCase))
-                    : 0;
-                _managerSelected = idx >= 0 ? idx : Math.Min(Math.Max(_managerSelected, 0), _managerItems.Count - 1);
-                EnsureManagerSelectionVisible();
-            }
+            _managerSelected = Math.Clamp(_managerSelected, -1, _managerItems.Count - 1);
+            ClampManagerScroll();
             LoadManagerInstances();
         }
         catch
@@ -1070,7 +1066,12 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     /// </summary>
     private void DrawManagerUnified()
     {
-        if (_managerRenderer == null || _managerComponent == null) return;
+        if (_managerRenderer == null || _managerComponent == null)
+            throw new InvalidOperationException("widget-manager renderer not initialized");
+        _managerComponent.ComponentScroll = _managerScroll;
+        _managerComponent.InstanceScroll = _managerInstanceScroll;
+        _managerComponent.VisibleComponentRows = Math.Max(1, _managerScene.Layout.VisibleComponentRows);
+        _managerComponent.VisibleInstanceRows = Math.Max(1, _managerScene.Layout.VisibleInstanceRows);
         var frame = _managerComponent.GetFrame();
         var prevPhases = new Dictionary<string, float>(StringComparer.Ordinal);
         foreach (var a in _managerWidgetScene.Animations)
@@ -1091,6 +1092,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         ms.TitleIcon = frame.Icon;
         ms.Status = frame.Status;
         ms.IsExternal = true;
+        // 保留对话框白色面板背景（Liquid Glass 不透明基底），清单仅在面板内排版，不额外绘制行卡片。
+        ms.NoPanel = false;
         ms.SettingsButtonVisible = false;
         ms.Metrics = _metrics;
         ms.ExtX = WidgetGeometry.ExtX(_metrics);
@@ -1108,119 +1111,97 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         WidgetSceneBuilder.ApplyGrid(ms, items);
         ms.PointerX = _scene.PointerX;
         ms.PointerY = _scene.PointerY;
-        ms.HoverIndex = _managerHover;
+        // 组件管理不再有「详情」图标，不显示条目级 tooltip。
+        ms.HoverIndex = -1;
+        // 外延 chrome 的悬停/按下反馈走与托盘同源的 TrayButton 常量（区 3 关闭按钮）。
+        ms.HoverButton = _closeHover ? TrayButton.Close : TrayButton.None;
+        ms.PressedButton = _closePressed ? TrayButton.Close : TrayButton.None;
         _managerRenderer.Draw(ms);
     }
 
-    private void SyncManagerScene()
-    {
-        _managerScene.Items = _managerItems;
-        _managerScene.Instances = _managerInstances;
-        _managerScene.SelectedIndex = _managerSelected;
-        _managerScene.HoverIndex = _managerHover;
-        _managerScene.ScrollRow = _managerScroll;
-        _managerScene.InstanceHover = _managerInstanceHover;
-        _managerScene.InstanceScrollRow = _managerInstanceScroll;
-        _managerScene.HoverControl = _managerHoverControl;
-        _managerScene.HoverControlIndex = _managerHoverControlIndex;
-        _managerScene.HoverDetailIndex = _managerHoverDetail;
-        _managerScene.DetailTooltip = "";
-        _managerScene.DetailTooltipAnchor = default;
-        _managerScene.Hint = "双击组件切换启用 / 关闭；「增加托盘」每次新增一个实例";
-        _managerScene.Footer = "";
-        _managerScene.Rejected = "";
-        _managerScene.Runtime = "";
-        if (_manager != null)
-        {
-            try
-            {
-                _managerScene.Runtime = _manager.RuntimeSummary() ?? "";
-                int rejected = _manager.RejectedCount();
-                if (rejected > 0) _managerScene.Rejected = $"另有 {rejected} 个组件加载失败（详见 host.log）";
-            }
-            catch { }
-        }
-        if (_managerSelected >= 0 && _managerSelected < _managerItems.Count)
-        {
-            var it = _managerItems[_managerSelected];
-            string ver = string.IsNullOrEmpty(it.Version) ? "未记录" : "v" + it.Version;
-            string tier = it.IsolationTier.ToLowerInvariant() switch
-            {
-                "inproc" => "进程内（内置）",
-                "declarative-host" => "声明式（宿主渲染）",
-                _ => it.IsolationTier,
-            };
-            _managerScene.Footer = $"版本：{ver} · 隔离：{tier} · {it.Columns}×{it.Rows}";
-        }
-    }
-
-    /// <summary>命中组件列表/实例列表的行与控件：返回组件行、实例行、控件类型与控件所属行。</summary>
     /// <summary>
-    /// 命中统一走 DisplayList 的 Id 查表：矩形由 BuildManagerEntries 从 WidgetManagerLayoutCalc 生成，
-    /// 本处不再重复任何 Contains/RowRect 几何判断，绘制与命中共享同一份条目表。
-    /// </summary>
-    /// <summary>
-    /// 组件管理命中：优先走统一渲染管线（WidgetRenderer.Display 的条目表 + 元素级命令），
-    /// 返回 (组件行/-1, 实例行/-1, 控件类型, 控件所属行)；渲染器不可用时回退到旧条目表。
+    /// 组件管理命中：统一渲染管线的 DisplayList 元素级命令（mgr:*）单一来源。
+    /// 帧结构：条目 0 = 左栏合并区域（组件清单），条目 1 = 右栏合并区域（正在运行的实例清单）。
+    /// 返回 (组件行/-1, 实例行/-1, 控件类型, 控件所属行)。
     /// </summary>
     private (int component, int instance, int control, int controlIndex) HitManagerControl(int x, int y)
     {
-        if (_managerRenderer != null && _managerComponent != null)
-        {
-            // 统一管线首帧可能尚未绘制：先确保场景/条目已登记，再查表。
-            var disp = _managerRenderer.Display;
-            if (disp.Entries.Count == 0) DrawManagerUnified();
-            int itemIdx = disp.Hit(x, y, DisplayEntryKind.TrayItem);
-            if (itemIdx >= 0)
-            {
-                int idx = disp.TryGet(itemIdx, out var e) ? e.Index : -1;
-                if (idx >= 0 && idx < _managerItems.Count)
-                {
-                    // 元素级命令：开关 / 增加托盘 / 详情
-                    string? cmd = _managerRenderer.HitElementCommand(idx, x, y);
-                    if (!string.IsNullOrEmpty(cmd))
-                    {
-                        if (cmd.StartsWith("mgr:switch:", StringComparison.Ordinal))
-                            return (idx, -1, WidgetManagerScene.ControlSwitch, idx);
-                        if (cmd.StartsWith("mgr:add:", StringComparison.Ordinal))
-                            return (idx, -1, WidgetManagerScene.ControlAdd, idx);
-                        if (cmd.StartsWith("mgr:detail:", StringComparison.Ordinal))
-                            return (idx, -1, WidgetManagerScene.ControlNone, -1);
-                    }
-                    return (idx, -1, WidgetManagerScene.ControlNone, -1);
-                }
-                return (-1, -1, WidgetManagerScene.ControlNone, -1);
-            }
-            // 外延关闭按钮等 chrome：交给 ShellWindow 的 chrome 命中链（这里只处理内容）。
+        if (_managerRenderer == null || _managerComponent == null)
             return (-1, -1, WidgetManagerScene.ControlNone, -1);
+        var disp = _managerRenderer.Display;
+        if (disp.Entries.Count == 0) DrawManagerUnified();
+        int entryId = disp.Hit(x, y, DisplayEntryKind.TrayItem);
+        if (entryId < 0) return (-1, -1, WidgetManagerScene.ControlNone, -1);
+        if (!disp.TryGet(entryId, out var e)) return (-1, -1, WidgetManagerScene.ControlNone, -1);
+        int itemIdx = e.Index;
+
+        string? cmd = _managerRenderer.HitElementCommand(itemIdx, x, y);
+        if (string.IsNullOrEmpty(cmd))
+        {
+            // 行空白处：按 y 回落映射到所在行（用于光标手型/悬停），无命令。
+            int area = itemIdx == 0 ? 0 : 1;
+            var rect = disp.RectOf(entryId);
+            int row = (int)((y - (rect.Y + WidgetManagerComponent.HeaderH)) / WidgetManagerComponent.RowH);
+            return (area == 0 ? ManagerRowComponentIndex(row) : -1,
+                    area == 1 ? ManagerRowInstanceIndex(row) : -1,
+                    WidgetManagerScene.ControlNone, -1);
+        }
+        if (cmd.StartsWith("mgr:inst:", StringComparison.Ordinal))
+        {
+            int instIdx = _managerInstances.FindIndex(i => string.Equals("mgr:inst:" + i.Id, cmd, StringComparison.Ordinal));
+            if (instIdx < 0) return (-1, -1, WidgetManagerScene.ControlNone, -1);
+            return (-1, instIdx, WidgetManagerScene.ControlInstanceAction, instIdx);
+        }
+        if (cmd.StartsWith("mgr:switch:", StringComparison.Ordinal))
+        {
+            int i = FindManagerItem(cmd, "mgr:switch:");
+            return (i, -1, WidgetManagerScene.ControlSwitch, i);
+        }
+        if (cmd.StartsWith("mgr:add:", StringComparison.Ordinal))
+        {
+            int i = FindManagerItem(cmd, "mgr:add:");
+            return (i, -1, WidgetManagerScene.ControlAdd, i);
         }
         return (-1, -1, WidgetManagerScene.ControlNone, -1);
+    }
+
+    /// <summary>左栏可视行 r → 组件数据索引（越界返回 -1）。</summary>
+    private int ManagerRowComponentIndex(int row)
+    {
+        int visible = Math.Max(1, _managerScene.Layout.VisibleComponentRows);
+        int first = Math.Clamp(_managerScroll, 0, Math.Max(0, _managerItems.Count - visible));
+        int idx = first + row;
+        return row >= 0 && idx >= 0 && idx < _managerItems.Count ? idx : -1;
+    }
+
+    /// <summary>右栏可视行 r → 运行实例数据索引（越界返回 -1）。</summary>
+    private int ManagerRowInstanceIndex(int row)
+    {
+        int visible = Math.Max(1, _managerScene.Layout.VisibleInstanceRows);
+        int first = Math.Clamp(_managerInstanceScroll, 0, Math.Max(0, _managerInstances.Count - visible));
+        int idx = first + row;
+        return row >= 0 && idx >= 0 && idx < _managerInstances.Count ? idx : -1;
+    }
+
+    private int FindManagerItem(string cmd, string prefix)
+    {
+        string id = cmd.Substring(prefix.Length);
+        for (int i = 0; i < _managerItems.Count; i++)
+            if (string.Equals(_managerItems[i].Id, id, StringComparison.OrdinalIgnoreCase)) return i;
+        return -1;
     }
 
     private void SyncManagerHover(int x, int y)
     {
         var (comp, inst, ctrl, ctrlIdx) = HitManagerControl(x, y);
-        int detail = -1;
-        if (ctrl == WidgetManagerScene.ControlNone && comp >= 0)
-        {
-            if (_managerRenderer != null && _managerComponent != null)
-            {
-                // 统一管线：详情图标是行内元素，用元素级命令命中判定。
-                string? cmd = _managerRenderer.HitElementCommand(comp, x, y);
-                if (!string.IsNullOrEmpty(cmd) && cmd.StartsWith("mgr:detail:", StringComparison.Ordinal))
-                    detail = comp;
-            }
-
-        }
+        // 详情图标已移除：不再有详情悬浮态。
         if (_managerHover != comp || _managerInstanceHover != inst
-            || _managerHoverControl != ctrl || _managerHoverControlIndex != ctrlIdx
-            || _managerHoverDetail != detail)
+            || _managerHoverControl != ctrl || _managerHoverControlIndex != ctrlIdx)
         {
             _managerHover = comp;
             _managerInstanceHover = inst;
             _managerHoverControl = ctrl;
             _managerHoverControlIndex = ctrlIdx;
-            _managerHoverDetail = detail;
             Invalidate();
         }
     }
@@ -1290,31 +1271,34 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                 break;
             case Win32.VK_UP:
-                if (_managerSelected > 0)
-                {
-                    _managerSelected--;
-                    EnsureManagerSelectionVisible();
-                    _managerInstanceScroll = 0;
-                    LoadManagerInstances();
-                    Invalidate();
-                }
+                _managerScroll = Math.Max(0, _managerScroll - 1);
+                ClampManagerScroll();
+                Invalidate();
                 break;
             case Win32.VK_DOWN:
-                if (_managerSelected >= 0 && _managerSelected < _managerItems.Count - 1)
-                {
-                    _managerSelected++;
-                    EnsureManagerSelectionVisible();
-                    _managerInstanceScroll = 0;
-                    LoadManagerInstances();
-                    Invalidate();
-                }
+                _managerScroll++;
+                ClampManagerScroll();
+                Invalidate();
+                break;
+            case Win32.VK_PRIOR: // Page Up：上一页（组件清单）
+                _managerScroll = Math.Max(0, _managerScroll - VisibleManagerRows());
+                ClampManagerScroll();
+                Invalidate();
+                break;
+            case Win32.VK_NEXT: // Page Down：下一页（组件清单）
+                _managerScroll += VisibleManagerRows();
+                ClampManagerScroll();
+                Invalidate();
                 break;
             case Win32.VK_SPACE:
             case Win32.VK_RETURN:
-                ToggleManagerItem(_managerSelected);
+                if (_managerSelected >= 0 && _managerSelected < _managerItems.Count)
+                    ToggleManagerItem(_managerSelected);
                 break;
         }
     }
+
+    private int VisibleManagerRows() => Math.Max(1, _managerScene.Layout.VisibleComponentRows);
 
     private void EnsureManagerSelectionVisible()
     {
@@ -1570,6 +1554,21 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         Invalidate();
     }
 
+    private static readonly HashSet<string> _loggedOnce = new(StringComparer.Ordinal);
+
+    /// <summary>关键失败写入 host.log（同键只记一次，不吞掉错误）。</summary>
+    private static void LogOnce(string message)
+    {
+        if (!ConfigPaths.HostLogEnabled) return;
+        if (!_loggedOnce.Add(message)) return;
+        try
+        {
+            Directory.CreateDirectory(ConfigPaths.RootDirectory);
+            File.AppendAllText(ConfigPaths.HostLogFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}\n");
+        }
+        catch { }
+    }
+
     private void Cleanup()
     {
         if (_disposed) return;
@@ -1580,7 +1579,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         if (ReferenceEquals(_lastEditWindow, this)) _lastEditWindow = null;
         SyncCaretTimer(false);
         try { _managerRenderer?.Dispose(); } catch { }
-        try { _renderer.Dispose(); } catch { }
+        try { _renderer?.Dispose(); } catch { }
         if (_quitOnDestroy) Win32.PostQuitMessage(0);
     }
 

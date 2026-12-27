@@ -70,11 +70,14 @@ internal static class WidgetSceneBuilder
                             Key = ekey,
                         });
                     }
-                    bool frac = string.Equals((fe.Units ?? "").Trim(), "cell", StringComparison.OrdinalIgnoreCase);
+                    string units = (fe.Units ?? "").Trim().ToLowerInvariant();
+                    bool frac = units == "cell";
+                    bool physPx = units == "px";
                     sceneElements.Add(new WidgetSceneElement
                     {
                         X = fe.X, Y = fe.Y, W = fe.W, H = fe.H,
                         Fractional = frac,
+                        PhysicalPx = physPx,
                         Col = fe.Col, Row = fe.Row, SpanCols = fe.SpanCols, SpanRows = fe.SpanRows,
                         Text = fe.Text ?? "",
                         SubText = fe.SubText ?? "",
@@ -107,6 +110,8 @@ internal static class WidgetSceneBuilder
                 Tooltip = fi.Tooltip ?? "",
                 SpanCols = fi.SpanCols,
                 SpanRows = fi.SpanRows,
+                GridCol = fi.GridCol,
+                GridRow = fi.GridRow,
                 CellAnchor = string.IsNullOrWhiteSpace(fi.CellAnchor) ? WidgetLayoutSpec.DefaultCellAnchor : fi.CellAnchor,
                 CoverPath = fi.CoverPath ?? "",
                 // 未声明图标/封面、且无真实 target 的纯文本条目（如媒体控制信息区）：
@@ -120,12 +125,34 @@ internal static class WidgetSceneBuilder
         return items;
     }
 
-    /// <summary>让场景网格与条目跨度保持一致（1×1 时与旧铺格逐项一致）。</summary>
+    /// <summary>
+    /// 让场景网格与条目占用一致：条目声明了显式格位（GridCol/GridRow ≥ 0）时按其合并单元格区域落位；
+    /// 否则按行优先 Pack（1×1 时与旧铺格逐项一致）。
+    /// </summary>
     public static void ApplyGrid(WidgetScene scene, List<WidgetSceneItem> items)
     {
+        int cols = Math.Max(1, scene.Columns);
+        bool anyExplicit = false;
+        for (int i = 0; i < items.Count; i++)
+            if (items[i].GridCol >= 0 || items[i].GridRow >= 0) { anyExplicit = true; break; }
+        if (anyExplicit)
+        {
+            var placements = new List<WidgetGridPlacement>(items.Count);
+            for (int i = 0; i < items.Count; i++)
+            {
+                var it = items[i];
+                int c = it.GridCol >= 0 ? it.GridCol : 0;
+                int r = it.GridRow >= 0 ? it.GridRow : i;
+                int sc = Math.Clamp(it.SpanCols <= 0 ? 1 : it.SpanCols, 1, cols);
+                int sr = Math.Clamp(it.SpanRows <= 0 ? 1 : it.SpanRows, 1, WidgetLimits.MaxRows);
+                placements.Add(new WidgetGridPlacement(i, Math.Clamp(c, 0, cols - 1), Math.Max(0, r), sc, sr));
+            }
+            scene.Grid = WidgetGridLayout.FromPlacements(cols, placements);
+            return;
+        }
         var spans = new List<WidgetGridSpan>(items.Count);
         for (int i = 0; i < items.Count; i++)
             spans.Add(new WidgetGridSpan(items[i].SpanCols, items[i].SpanRows));
-        scene.Grid = WidgetGridLayout.Pack(Math.Max(1, scene.Columns), spans);
+        scene.Grid = WidgetGridLayout.Pack(cols, spans);
     }
 }
