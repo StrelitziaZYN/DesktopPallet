@@ -595,6 +595,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             _scene.Status = _externalFrame?.Status ?? "";
             _scene.TitleIcon = _externalFrame?.Icon ?? "";
             _scene.TitleCommandId = _externalFrame?.TitleCommandId ?? "";
+            _scene.SettingsButtonVisible = _externalFrame?.ShowSettingsButton ?? true;
             _scene.IconBadges = _externalFrame?.IconBadges ?? new Dictionary<string, WidgetIconBadgeSpec>(StringComparer.OrdinalIgnoreCase);
             // 槽位（8 区模型）：1 左上返回 topLeft 由宿主固定绘制区承载；2 上边 top / 5 右下 bottomRight / 8 左边 left
             // 为插件开放区，由 widget 在 frame.Slots 中声明图标别名与命令后宿主绘制并回传命令
@@ -655,6 +656,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             _scene.Status = "";
             _scene.TitleIcon = "";
             _scene.TitleCommandId = "";
+            _scene.SettingsButtonVisible = true;
             _scene.TopLeftIcon = "";
             _scene.TopLeftCmd = "";
             _scene.TopLeftTooltip = "";
@@ -1138,6 +1140,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
           .Append('|').Append(_scene.IsEmpty ? 1 : 0).Append('|').Append(_scene.EmptyText)
           .Append('|').Append(_scene.Title).Append('|').Append(_scene.Status).Append('|').Append(_scene.TitleIcon)
           .Append('|').Append(_scene.TitleCommandId)
+          .Append('|').Append(_scene.SettingsButtonVisible ? 1 : 0)
           .Append('|').Append(_scene.TopLeftVisible ? 1 : 0).Append('|').Append(_scene.TopLeftIcon).Append('|').Append(_scene.TopLeftCmd)
           .Append('|').Append(_scene.Items.Count)
           // 交互状态必须纳入签名：否则鼠标移动/悬停变化时签名不变，空闲降载会把这一帧
@@ -1161,8 +1164,10 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 foreach (var e in itEls)
                     sb.Append('~').Append(e.Text).Append(',').Append(e.SubText).Append(',').Append(e.Icon)
                       .Append(',').Append(e.Value.ToString("0.###")).Append(',').Append(e.Anim).Append(',').Append(e.AnimId)
-                      .Append(',').Append(e.X.ToString("0.#")).Append(',').Append(e.Y.ToString("0.#"))
-                      .Append(',').Append(e.W.ToString("0.#")).Append(',').Append(e.H.ToString("0.#"));
+                      .Append(',').Append(e.X.ToString("0.##")).Append(',').Append(e.Y.ToString("0.##"))
+                      .Append(',').Append(e.W.ToString("0.##")).Append(',').Append(e.H.ToString("0.##"))
+                      .Append(',').Append(e.CommandId).Append(',').Append(e.IconOnly ? 1 : 0)
+                      .Append(',').Append(e.Fractional ? 1 : 0).Append(',').Append(e.CellAnchor);
             sb.Append('~').Append(_renderer != null && _renderer.HasBitmap(it.CoverPath.Length > 0 ? it.CoverPath : it.Path) ? 1 : 0);
         }
         return sb.ToString();
@@ -1970,7 +1975,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     {
         if (btn == TrayButton.TopLeft && (!_scene.TopLeftVisible || string.IsNullOrWhiteSpace(_scene.TopLeftCmd)))
             return TrayButton.None;
-        if ((btn == TrayButton.Top || btn == TrayButton.BottomRight || btn == TrayButton.Left)
+        if ((btn == TrayButton.Top || btn == TrayButton.BottomRight || btn == TrayButton.Left || btn == TrayButton.Right)
             && (!_scene.PluginSlots.TryGetValue(btn, out var slot) || string.IsNullOrWhiteSpace(slot.CommandId)))
             return TrayButton.None;
         if (btn >= TrayButton.TopGroupBase && btn < TrayButton.TopGroupBase + TrayButton.TopGroupMax)
@@ -2722,6 +2727,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             case TrayButton.Top:
             case TrayButton.BottomRight:
             case TrayButton.Left:
+            case TrayButton.Right:
                 if (_external != null && _scene.PluginSlots.TryGetValue(button, out var pluginSlot)
                     && !string.IsNullOrWhiteSpace(pluginSlot.CommandId))
                 {
@@ -2730,7 +2736,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 }
                 break;
             case TrayButton.Path:
-                if (_external != null)
+                if (_external != null && _scene.SettingsButtonVisible)
                 {
                     // 外部组件：设置入口 → 把 settings 命令交给 widget，设置页面由 widget 自行绘制
                     Log("widget-settings-requested");

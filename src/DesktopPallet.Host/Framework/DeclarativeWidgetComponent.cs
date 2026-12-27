@@ -183,6 +183,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
             EmptyText = ui?.EmptyText ?? "",
             Status = status,
             TitleCommandId = string.IsNullOrWhiteSpace(ui?.TitleCommand) ? "" : ui!.TitleCommand.Trim(),
+            ShowSettingsButton = ui?.ShowSettingsButton ?? true,
             Sequence = ++_sequence,
         };
         AppendZoneSlots(frame);
@@ -220,6 +221,7 @@ internal sealed class DeclarativeWidgetComponent : IWidgetComponent
                 "top" => "top",
                 "bottomright" => "bottomRight",
                 "left" => "left",
+                "right" => "right",
                 _ => "",
             };
             if (slot.Length == 0) continue;

@@ -104,6 +104,8 @@ internal sealed class WidgetScene
     public bool IsExternal { get; set; }
     /// <summary>外部组件标题栏命令；为空时标题按钮不做交互。</summary>
     public string TitleCommandId { get; set; } = "";
+    /// <summary>区 7 左下角设置入口是否显示（插件 manifest.ui.showSettingsButton 声明）。</summary>
+    public bool SettingsButtonVisible { get; set; } = true;
     /// <summary>左上角槽位（widget 通过 frame.Slots 声明）：图标别名、回传命令；空图标表示不显示。</summary>
     public string TopLeftIcon { get; set; } = "";
     public string TopLeftCmd { get; set; } = "";

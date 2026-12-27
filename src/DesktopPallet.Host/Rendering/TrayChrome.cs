@@ -17,14 +17,15 @@ internal static class TrayZone
     public const int Title = 6;         // 下边：宿主显示插件名 / 文件夹名
     public const int Settings = 7;      // 左下角：宿主插件实例设置按钮
     public const int Left = 8;          // 左边：插件开放
+    public const int RightMiddle = 9;   // 右外延中部：与区 8 水平镜像的插件开放按钮盒（位于区 4 右外延带中段）
 
     /// <summary>宿主保留区：1 / 3 / 4 / 6 / 7。</summary>
     public static bool IsHostZone(int zone) =>
         zone is Back or Close or Scroll or Title or Settings;
 
-    /// <summary>插件开放区：2 / 5 / 8。</summary>
+    /// <summary>插件开放区：2 / 5 / 8 / 9（9 = 右外延中部按钮盒）。</summary>
     public static bool IsPluginZone(int zone) =>
-        zone is Top or BottomRight or Left;
+        zone is Top or BottomRight or Left or RightMiddle;
 }
 
 /// <summary>
@@ -42,6 +43,7 @@ internal static class TrayButton
     public const int Top = TrayZone.Top;
     public const int BottomRight = TrayZone.BottomRight;
     public const int Left = TrayZone.Left;
+    public const int Right = TrayZone.RightMiddle;
     /// <summary>上外延区按钮组：TopGroupBase + 组内序号（与 8 区编号错开）。</summary>
     public const int TopGroupBase = 100;
     public const int TopGroupMax = 5;
@@ -55,7 +57,8 @@ internal readonly record struct ChromeLayout(
     RectangleF TopLeft,
     RectangleF Top,
     RectangleF BottomRight,
-    RectangleF Left)
+    RectangleF Left,
+    RectangleF Right)
 {
     /// <summary>上外延区按钮组内每个按钮的矩形（按声明顺序水平居中固定）。</summary>
     public RectangleF[] TopButtonRects { get; init; } = Array.Empty<RectangleF>();
@@ -71,6 +74,7 @@ internal readonly record struct ChromeLayout(
         TrayZone.Title => Title,
         TrayZone.Settings => Path,
         TrayZone.Left => Left,
+        TrayZone.RightMiddle => Right,
         _ => RectangleF.Empty,
     };
 }
@@ -174,14 +178,19 @@ internal static class TrayChrome
         float leftMaxY = bottomY - 2f * s - btn;
         float leftY = cy - btn / 2f;
         RectangleF leftRect;
-        if (leftMaxY >= leftMinY) leftRect = new RectangleF(4f * s, Math.Clamp(leftY, leftMinY, leftMaxY), btn, btn);
+        float middleY = Math.Clamp(leftY, leftMinY, leftMaxY);
+        if (leftMaxY >= leftMinY) leftRect = new RectangleF(4f * s, middleY, btn, btn);
         else leftRect = RectangleF.Empty;
+        // 右外延中部：与左外延中部（区 8）水平镜像，右内边距与区 3 / 区 5 一致
+        RectangleF rightRect = leftRect.IsEmpty
+            ? RectangleF.Empty
+            : new RectangleF(w - 4f * s - btn, middleY, btn, btn);
 
         // 元素化：全部矩形加上元素在画布内的原点，统一输出为画布坐标。
         RectangleF ToCanvas(RectangleF r) => r.IsEmpty ? r : new RectangleF(r.X + originX, r.Y + originY, r.Width, r.Height);
 
         return new ChromeLayout(ToCanvas(titleRect), ToCanvas(closeRect), ToCanvas(pathRect), ToCanvas(scrollRect),
-            ToCanvas(topLeftRect), ToCanvas(topRect), ToCanvas(bottomRightRect), ToCanvas(leftRect))
+            ToCanvas(topLeftRect), ToCanvas(topRect), ToCanvas(bottomRightRect), ToCanvas(leftRect), ToCanvas(rightRect))
         {
             TopButtonRects = Array.ConvertAll(topButtonRects, ToCanvas),
         };
@@ -193,6 +202,7 @@ internal static class TrayChrome
         for (int i = 0; i < layout.TopButtonRects.Length; i++)
             if (layout.TopButtonRects[i].Contains(x, y)) return TrayButton.TopGroupBase + i;
         if (layout.Close.Contains(x, y)) return TrayButton.Close;
+        if (layout.Right.Contains(x, y)) return TrayButton.Right;
         if (layout.Path.Contains(x, y)) return TrayButton.Path;
         if (layout.BottomRight.Contains(x, y)) return TrayButton.BottomRight;
         if (layout.Title.Contains(x, y)) return TrayButton.Title;

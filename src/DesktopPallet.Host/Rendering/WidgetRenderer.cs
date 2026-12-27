@@ -644,6 +644,29 @@ internal sealed class WidgetRenderer : IDisposable
                         dc.PopAxisAlignedClip();
                         return;
                     }
+                    if (iconOnly)
+                    {
+                        // 纯图标浮层元素（v2.5）：不套用「图标 + 一行文本」的 FitCellContent，
+                        // 否则预留的文本行高会把小浮层（如 0.17×0.24 格）的图标压到约 11px 而不可见。
+                        // 图标按元素矩形短边自适应居中，配通用半透明圆形底衬保证叠在封面/文字上也清晰。
+                        float side = Math.Min(itemW, itemH);
+                        float ix = itemX + (itemW - side) / 2f;
+                        float iy = itemY + (itemH - side) / 2f;
+                        dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
+                        if (side > 2f && !string.IsNullOrEmpty(elIcon))
+                        {
+                            var center = new System.Numerics.Vector2(ix + side / 2f, iy + side / 2f);
+                            var circle = new Ellipse(center, side / 2f, side / 2f);
+                            using var bg = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 215 : 55)));
+                            using var rim = dc.CreateSolidColorBrush(Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 28 : 65)));
+                            dc.FillEllipse(circle, bg);
+                            dc.DrawEllipse(circle, rim, 1f);
+                            dc.DrawText(GlyphForIcon(elIcon), _glyphFormat!,
+                                new Rect(ix, iy, side, side), textBrush);
+                        }
+                        dc.PopAxisAlignedClip();
+                        return;
+                    }
                     float innerW = Math.Max(1f, itemW);
                     float innerH = Math.Max(1f, itemH - padY * 2f);
                     // 项目内容 = 图标 + 名称 + 可选副文本/进度条：按所占单元格实际大小适配（必要时缩小图标），
@@ -913,7 +936,7 @@ internal sealed class WidgetRenderer : IDisposable
         {
             if (id == TrayButton.TopLeft && (!s.TopLeftVisible || string.IsNullOrWhiteSpace(s.TopLeftCmd)))
                 return false;
-            if ((id == TrayButton.Top || id == TrayButton.BottomRight || id == TrayButton.Left)
+            if ((id == TrayButton.Top || id == TrayButton.BottomRight || id == TrayButton.Left || id == TrayButton.Right)
                 && (!s.PluginSlots.TryGetValue(id, out var slot) || string.IsNullOrWhiteSpace(slot.CommandId)))
                 return false;
             if (id >= TrayButton.TopGroupBase && id < TrayButton.TopGroupBase + TrayButton.TopGroupMax)
@@ -923,6 +946,8 @@ internal sealed class WidgetRenderer : IDisposable
                     return false;
             }
             if (id == TrayButton.Title && s.IsExternal && string.IsNullOrWhiteSpace(s.TitleCommandId))
+                return false;
+            if (id == TrayButton.Path && !s.SettingsButtonVisible)
                 return false;
             return true;
         }
@@ -1012,12 +1037,16 @@ internal sealed class WidgetRenderer : IDisposable
         }
 
         DrawButtonBg(chrome.Path, TrayButton.Path);
-        // 区 7（左下角）设置入口：齿轮图标。folder 托盘保留“更改路径”角标，外部组件不显示角标。
-        var pathRect = chrome.Path;
-        glyphs.Add(() => dc.DrawText("\uE713", _btnGlyphFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f, IconTop(pathRect), iconBox, iconBox), iconBrush));
-        if (s.TitleIcon.Length == 0)
+        // 区 7（左下角）设置入口：齿轮图标。folder 托盘保留“更改路径”角标，外部组件不显示角标；
+        // 插件 manifest.ui.showSettingsButton=false 时完全隐藏（无设置项时不给无效入口）。
+        if (s.SettingsButtonVisible)
         {
-            glyphs.Add(() => dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(pathRect) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f), iconBrush));
+            var pathRect = chrome.Path;
+            glyphs.Add(() => dc.DrawText("\uE713", _btnGlyphFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f, IconTop(pathRect), iconBox, iconBox), iconBrush));
+            if (s.TitleIcon.Length == 0)
+            {
+                glyphs.Add(() => dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(pathRect) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f), iconBrush));
+            }
         }
 
         DisplayPainter.DrawFrame(dc, _display, PaintContext(s));

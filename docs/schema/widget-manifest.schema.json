@@ -208,6 +208,10 @@
           ],
           "description": "v1.3：点击标题栏回传宿主的命令；openFolder 需要 Shell 能力位"
         },
+        "showSettingsButton": {
+          "type": "boolean",
+          "description": "v2.5：区 7 左下角设置入口是否显示（默认 true）；无设置项时声明 false 隐藏"
+        },
         "primitives": {
           "type": "array",
           "minItems": 1,
@@ -627,6 +631,9 @@
           "$ref": "#/$defs/zoneSlot"
         },
         "left": {
+          "$ref": "#/$defs/zoneSlot"
+        },
+        "right": {
           "$ref": "#/$defs/zoneSlot"
         }
       },

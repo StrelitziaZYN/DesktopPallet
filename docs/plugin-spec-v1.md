@@ -108,9 +108,9 @@ media-control.zip
 > 悬停透镜（透镜按「指针所在的可交互元素矩形」计算，跨格条目只描那一个元素）。
 > **v0.4.0**：媒体控制的封面与信息条为**纯展示元素**（不声明 `commandId`），功能区不响应
 > 点击与悬停高光；播放控制只通过顶部 `zones.top.buttons`（上一首 / 播放暂停 / 下一首）进行。
-> **v2.5（widget-evo）**：媒体源切换改为功能区左中 / 右中两个箭头浮层按钮（`ui.primitives[].overlay`），
+> **v2.5（widget-evo）**：媒体源切换改为外延区左中 / 右中两个箭头按钮（`zones.left` / `zones.right`），
 > 命令 `media.cycle:prev` / `media.cycle:next`，到首尾回绕；仅 0/1 个会话时无效果且不报错。
-> 媒体源弹窗（`dialogs["mediaSource"]`）与 `selectMediaSource` 效果已下线。
+> 媒体源弹窗（`dialogs["mediaSource"]`）与 `selectMediaSource` 效果已下线；`ui.showSettingsButton: false` 隐藏无用的设置入口。
 
 单个原语即生成完整媒体控制界面，宿主按实例实际 `columns × rows` 决定布局，无需脚本：
 
@@ -118,7 +118,7 @@ media-control.zip
 - **音视频封面**：正方形占格（`spanCols == spanRows`，至少 1×1，网格足够大时为 2×2），采用**黑胶唱片式缓慢旋转**效果 —— 圆形裁剪 + 同心纹路 + 中心标签孔，封面取 GSMTC 缩略图；**播放时旋转，暂停时停止**。封面缓存文件由宿主统一图标管线加载。
 - **歌曲信息（名称、作者）**：正常至少占**一行三列**（`spanCols=3, spanRows=1`），与**进度条共享该单元格**（名称 + 作者 + 0..1 进度条，数据来自 GSMTC TimelineProperties）。
 - **空间不足时的退化**：当三列信息区无法放入可见网格时，歌曲信息移入**封面悬停提示**（鼠标悬停封面显示名称与作者），进度条改为**显示在封面下方**（挂在封面条目的 `Value` 上）。
-- **媒体源选择**：实例私有存储键 `selectedApp` 记录用户选定的媒体源；未设置时自动跟随正在播放的应用。存在多个媒体源时，点击功能区**左中 / 右中箭头浮层按钮**（`media.cycle:prev` / `media.cycle:next`，由 `ui.primitives[].overlay` 声明，图标别名 `prev` / `next`）在媒体源之间循环切换并写回 `selectedApp`；到首尾回绕，0/1 会话时无效果不报错。
+- **媒体源选择**：实例私有存储键 `selectedApp` 记录用户选定的媒体源；未设置时自动跟随正在播放的应用。存在多个媒体源时，点击**外延区左中 / 右中箭头按钮**（`zones.left` / `zones.right`，命令 `media.cycle:prev` / `media.cycle:next`，图标 `prev` / `next`）在媒体源之间循环切换并写回 `selectedApp`；到首尾回绕，0/1 会话时无效果不报错。
 
 宿主落位使用与 §4.2 相同的标准单元格 `Pack` 判定，保证封面、信息区与外延工具区不重叠、不溢出。
 
@@ -183,19 +183,21 @@ media-control.zip
 
 ### 5.2 `zones` —— 8 区模型中的插件开放区
 
-托盘外框由 8 个区组成；宿主占用 1 左上返回、3 右上关闭、4 右滚动条、6 下边标题、7 左下设置，**2 上边、5 右下、8 左边** 开放给插件：
+托盘外框由 8 个区组成；宿主占用 1 左上返回、3 右上关闭、4 右滚动条、6 下边标题、7 左下设置，**2 上边、5 右下、8 左边** 开放给插件；v2.5 追加 **9 右外延中部**（`right`，与区 8 水平镜像，位于右外延带中段）：
 
 | 键 | 区 | 位置 | 尺寸规则 |
 | --- | --- | --- | --- |
 | `top` | 2 | 上外延带内水平居中 | 按钮盒 `32×ChromeScale`，内边距 4 逻辑像素；过窄时收起 |
 | `bottomRight` | 5 | 右下角（与左下设置水平镜像） | 同上 |
 | `left` | 8 | 左外延带内纵向居中 | 同上 |
+| `right` | 9 | 右外延带内纵向居中（与区 8 镜像） | 同上 |
 
 ```jsonc
 "zones": {
-  "top":         { "icon": "playpause", "commandId": "media.toggle", "tooltip": "播放 / 暂停（当前媒体）" },
-  "bottomRight": { "icon": "next",      "commandId": "media.next",   "tooltip": "下一首" },
-  "left":        { "icon": "prev",      "commandId": "media.prev",   "tooltip": "上一首" }
+  "top":         { "icon": "playpause",  "commandId": "media.toggle",     "tooltip": "播放 / 暂停（当前媒体）" },
+  "bottomRight": { "icon": "next",       "commandId": "media.next",       "tooltip": "下一首" },
+  "left":        { "icon": "prev",       "commandId": "media.cycle:prev", "tooltip": "上一个媒体源" },
+  "right":       { "icon": "next",       "commandId": "media.cycle:next", "tooltip": "下一个媒体源" }
 }
 ```
 
@@ -350,7 +352,7 @@ media-control.zip
 2. 入口（v2.0）：`entry` 必须为空，非空报「本版本核心不支持脚本入口（仅支持声明式插件，entry 必须为空）」；`ui` 必填，缺失报「声明式插件必须声明 ui.primitives」；`ui.primitives` 至少一项。
 3. `ui`：`icon` 合法；`titleCommand` ∈ {`openFolder`}（v1.3）；原语 `type ∈ {items, media, media-control, button, value, progress, text}`（`media`/`media-control` 需 `Media` 位）；`items.source ∈ {fs, perf, media, static}`；`fs` 需 `File`、`perf` 需 `Performance`、`media` 需 `Media`；`static` 必须有 `items`；`button` 必须有 `command`；`value`/`progress` 必须有 `field` 且需 `Performance`；`text` 必须有 `text`；`action` 仅 `open`；`hiddenField` 仅 `items.fs` 可声明，且必须引用 `settings.fields[]` 中 `type=toggle` 的键（v1.3）；`orderField` / `enabledField` 仅 `items.source=perf` 支持（v2.0）；布局字段 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值（或空串按默认 `topCenter`），原语及其 `items` 条目均校验。`ui.status` / `settings.status` 为自由文本。
 4. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text, folder, perfItems}`（`folder` 需 `File` 位，v1.3；`perfItems` 需 `Performance` 位且必须声明 `orderField` 与 `enabledField`，v2.0）；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`；`optionsSource` 仅 `media.apps` 且需 `Media`。
-5. `zones`：键 ∈ `{top, bottomRight, left}`；`icon` 合法；`commandId` 必填。声明 `buttons` 时：仅 `top` 区允许、最多 5 项、逐项校验 `icon`（合法别名）与 `commandId`（必填），且忽略单槽位字段。
+5. `zones`：键 ∈ `{top, bottomRight, left, right}`；`icon` 合法；`commandId` 必填。声明 `buttons` 时：仅 `top` 区允许、最多 5 项、逐项校验 `icon`（合法别名）与 `commandId`（必填），且忽略单槽位字段。
 6. `dialogs`（v2.1，`ValidateDialogs`）：`id` 格式合法且唯一；`columns ∈ [1,12]`、`rows ∈ [1,16]`；`elements` 至少一项；逐元素 `type ∈ {text, list, button, input, toggle, progress, image}`、`col/row >= 0`、`spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`col+spanCols <= columns` 且 `row+spanRows <= rows`（越出功能格报错）；`bind ∈ {media.sessions, selectedApp, folderPath, showHidden, perf.items}`；`list` 必须有 `bind`、`button` 必须有 `action`、`toggle` / `input` 需要 `key` 或 `bind`；`icon` 合法。`showDialogSpec` 非空时必须指向已声明 id。**一格式允许多元素或零元素，不做格占用互斥**。
 7. `--pack` 复用同一套 `Validate`（含 `ValidateDialogs`）：非法 dialog 不落位成包。
 
@@ -444,7 +446,7 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 ### 12.4 官方插件接入
 
 - `dp.folder-tray`：`dialogs["settings"]`（4×3）声明 `text` / `button`（`setting:folder:folderPath`）/ `toggle`（`showHidden`）；`showDialogSpec: "settings"`。设置页状态栏文案与字段顺序由声明驱动，命令 id 与 `InstanceStore` 语义不变。
-- `dp.media-control`：媒体源切换已由弹窗改为功能区左中 / 右中箭头浮层按钮（`ui.primitives[0].overlay`，`media.cycle:prev` / `media.cycle:next`）；`dialogs` / `showDialogSpec` 与宿主 `DialogWindow.MediaSource` 模式同步下线。`dialogs[]` 机制本身保留，供其它插件使用。
+- `dp.media-control`：媒体源切换已由弹窗改为外延区左中 / 右中箭头按钮（`zones.left` / `zones.right`，`media.cycle:prev` / `media.cycle:next`）；`dialogs` / `showDialogSpec` 与宿主 `DialogWindow.MediaSource` 模式同步下线，`ui.showSettingsButton: false` 隐藏设置入口。`dialogs[]` 机制本身保留，供其它插件使用。
 - 组件管理（宿主编辑器）不声明化；`WidgetFrame` / ABI v4 字段不变（只增）。
 
 ### 12.5 校验与打包
@@ -479,6 +481,10 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 | `x` / `y` / `w` / `h` | number | 元素矩形；`w/h <= 0` 表示占满剩余 |
 
 元素按声明顺序绘制，命中按逆序（最上层优先）；未命中任何浮层元素时回退条目自身 `commandId`。
+
+纯图标浮层（`text` 为空）走独立的图标居中布局：图标按元素矩形短边自适应，不预留文本行高，配通用半透明圆形底衬；因此小尺寸浮层按钮不会因文本预留被压缩。
+
+`ui.showSettingsButton`（v2.5，可选，默认 `true`）：控制区 7 左下角设置入口是否绘制与响应；插件无设置项时声明 `false` 彻底隐藏该入口。
 
 ## 附录 A · provider 契约（EV-17，冻结只增不改）
 

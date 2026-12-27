@@ -26,6 +26,8 @@ public sealed class WidgetUiSpec
     public string TitleCommand { get; set; } = "";
     /// <summary>常态帧的默认状态栏文案（v2.0，可选）。</summary>
     public string Status { get; set; } = "";
+    /// <summary>区 7 左下角设置入口是否显示（v2.5，可选，默认 true）；无设置项时声明 false 隐藏。</summary>
+    public bool? ShowSettingsButton { get; set; }
     /// <summary>内容原语列表，按顺序铺入功能区网格（每项占一格）。</summary>
     public List<WidgetPrimitiveDef> Primitives { get; set; } = new();
     /// <summary>
@@ -261,7 +263,7 @@ public static class WidgetSpecLinter
     private static readonly string[] ItemSources = { "fs", "perf", "media", "static" };
     private static readonly string[] SettingTypes = { "toggle", "select", "multiSelect", "number", "text", "folder", "perfItems" };
     private static readonly string[] TitleCommands = { "openFolder" };
-    private static readonly string[] ZoneKeys = { "top", "bottomRight", "left" };
+    private static readonly string[] ZoneKeys = { "top", "bottomRight", "left", "right" };
     private static readonly string[] DialogElementTypes =
         { "text", "list", "button", "input", "toggle", "progress", "image" };
     private static readonly string[] DialogBinds =
@@ -560,7 +562,7 @@ public static class WidgetSpecLinter
             string key = kv.Key;
             if (Array.IndexOf(ZoneKeys, key) < 0)
             {
-                errors.Add($"zones.{key}: 未知开放区（允许：top/bottomRight/left，对应 2/5/8 区）");
+                errors.Add($"zones.{key}: 未知开放区（允许：top/bottomRight/left/right，对应 2/5/8/9 区）");
                 continue;
             }
             var z = kv.Value;

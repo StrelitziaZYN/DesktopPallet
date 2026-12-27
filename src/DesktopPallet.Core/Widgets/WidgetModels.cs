@@ -79,6 +79,9 @@ public sealed class WidgetFrame
     /// <summary>非空时点击标题栏向 widget 回传该命令（例如文件夹托盘用 "openFolder"）。</summary>
     public string TitleCommandId { get; set; } = "";
 
+    /// <summary>区 7 左下角设置入口是否显示（v2.5，可选）；默认 true，插件无设置项时可声明 false 隐藏。</summary>
+    public bool ShowSettingsButton { get; set; } = true;
+
     /// <summary>空列表文案（可选）；为空时外部组件显示中性英文兜底。</summary>
     public string EmptyText { get; set; } = "";
 
@@ -242,10 +245,11 @@ public static class WidgetLayoutSpec
     public const int ZoneTitle = 6;
     public const int ZoneSettings = 7;
     public const int ZoneLeft = 8;
+    public const int ZoneRightMiddle = 9;
 
-    /// <summary>可由 widget 声明的槽位：1 左上返回 topLeft、2 上边 top、5 右下 bottomRight、8 左边 left；
-    /// 宿主保留区 3/4/6/7 固定，不由 widget 声明。</summary>
-    public static readonly string[] DeclarableSlots = { "topLeft", "top", "bottomRight", "left" };
+    /// <summary>可由 widget 声明的槽位：1 左上返回 topLeft、2 上边 top、5 右下 bottomRight、
+    /// 8 左边 left、9 右外延中部 right；宿主保留区 3/4/6/7 固定，不由 widget 声明。</summary>
+    public static readonly string[] DeclarableSlots = { "topLeft", "top", "bottomRight", "left", "right" };
 
     /// <summary>规范允许的图标别名（与渲染端 GlyphForIcon 对应）。</summary>
     public static readonly string[] AllowedIcons =
@@ -265,6 +269,7 @@ public static class WidgetLayoutSpec
         "title" => ZoneTitle,
         "settings" => ZoneSettings,
         "left" => ZoneLeft,
+        "right" => ZoneRightMiddle,
         _ => 0,
     };
 
@@ -279,6 +284,7 @@ public static class WidgetLayoutSpec
         (ZoneTitle, "下边", "宿主", "标题：底部居中，宽 = 图标盒 20 + 间距 6 + 实测文字宽 + 左右内边距 7，随内容自适应"),
         (ZoneSettings, "左下角", "宿主", "设置/更改路径按钮：左下角按钮盒，左内边距 4 逻辑像素（槽位 settings）"),
         (ZoneLeft, "左边", "插件", "开放区：左外延带内垂直居中按钮盒（扣上下角区，过窄收起），槽位 left"),
+        (ZoneRightMiddle, "右外延中部", "插件", "开放区：右外延带内垂直居中按钮盒，与区 8 水平镜像，槽位 right"),
     };
 
     /// <summary>默认格内锚点：水平居中、贴单元格顶部（见 WidgetGridLayout.AllowedAnchors）。</summary>

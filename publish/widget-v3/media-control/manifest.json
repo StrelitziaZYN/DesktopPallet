@@ -1,7 +1,7 @@
 {
   "id": "dp.media-control",
   "name": "媒体控制",
-  "description": "黑胶唱片式音视频封面（播放时缓慢旋转）+ 顶部中央播放控制 + 歌曲信息与进度条；功能区左中/右中箭头循环切换媒体源。",
+  "description": "黑胶唱片式音视频封面（播放时缓慢旋转）+ 顶部中央播放控制 + 歌曲信息与进度条；外延区左中/右中箭头循环切换媒体源。",
   "author": "DesktopPallet",
   "version": "2.0.0",
   "kind": "media-control",
@@ -16,41 +16,10 @@
     "title": "媒体控制",
     "icon": "media",
     "emptyText": "当前没有正在播放媒体的应用",
+    "showSettingsButton": false,
     "primitives": [
       {
-        "type": "media-control",
-        "overlay": [
-          {
-            "icon": "prev",
-            "commandId": "media.cycle:prev",
-            "cellAnchor": "center",
-            "units": "cell",
-            "x": 0.01,
-            "y": 0.38,
-            "w": 0.17,
-            "h": 0.24
-          },
-          {
-            "icon": "next",
-            "commandId": "media.cycle:next",
-            "cellAnchor": "center",
-            "units": "cell",
-            "x": 0.82,
-            "y": 0.38,
-            "w": 0.17,
-            "h": 0.24
-          }
-        ]
-      }
-    ]
-  },
-  "settings": {
-    "fields": [
-      {
-        "key": "selectedApp",
-        "type": "text",
-        "label": "当前媒体源",
-        "help": "点击功能区左中/右中箭头在多个媒体源间循环切换；未选择时自动跟随正在播放的应用"
+        "type": "media-control"
       }
     ]
   },
@@ -73,6 +42,16 @@
           "tooltip": "下一首"
         }
       ]
+    },
+    "left": {
+      "icon": "prev",
+      "commandId": "media.cycle:prev",
+      "tooltip": "上一个媒体源"
+    },
+    "right": {
+      "icon": "next",
+      "commandId": "media.cycle:next",
+      "tooltip": "下一个媒体源"
     }
   },
   "texts": {
@@ -84,7 +63,7 @@
     "media.noService": "系统媒体服务无响应",
     "media.selectedNotRunning": "已选媒体源未运行",
     "media.noSession": "未检测到正在播放的媒体",
-    "media.reasonTip.selected": "已选定媒体源：{app}（当前没有活动媒体会话）。请启动该应用播放媒体，或点击功能区左中/右中箭头切换媒体源。",
+    "media.reasonTip.selected": "已选定媒体源：{app}（当前没有活动媒体会话）。请启动该应用播放媒体，或点击外延区左中/右中箭头切换媒体源。",
     "media.reasonTip.default": "{reason}。请确认音乐软件或浏览器正在播放媒体后点击重试。",
     "media.toggle.hint": "单击播放 / 暂停",
     "media.item.suffix": "（{state}）· {hint}",
