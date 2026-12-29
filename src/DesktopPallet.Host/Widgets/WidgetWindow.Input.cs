@@ -371,9 +371,12 @@ internal sealed partial class WidgetWindow
         // 指针/tooltip 用画布坐标（渲染器 O(1) 直接使用）；命中坐标是元素内坐标。
         _scene.PointerX = cx;
         _scene.PointerY = cy;
-        // 鼠标光晕以光标为中心，需随每次移动重绘；tooltip 同样锚定光标
+        // 鼠标光晕以光标为中心，需随每次移动重绘；tooltip 同样锚定光标。
+        // 交互状态已进入 BuildExternalSignature，必须置 _sigDirty 才能越过空闲降载的快速 skip
+        // （否则静止的外部组件托盘要等下一次 provider tick 才出高光，表现为悬停启动延迟）。
         if (hoverChanged || pointerMoved)
         {
+            _sigDirty = true;
             RenderNow("hover");
         }
 

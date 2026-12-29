@@ -1338,6 +1338,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _toastStartMs = Environment.TickCount64;
         _renderer?.SetToast(_toastText, _toastOpacity);
         Win32.SetTimer(_hwnd, (UIntPtr)TIMER_TOAST, 30, IntPtr.Zero);
+        _sigDirty = true;
         RenderNow("toast-start");
     }
 
@@ -1724,6 +1725,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 }
                 else if (id == TIMER_TOAST)
                 {
+                    _sigDirty = true; // toast 文本/透明度变化需越过空闲降载
                     double elapsed = Environment.TickCount64 - _toastStartMs;
                     if (elapsed >= ToastHoldMs + ToastFadeMs)
                     {
@@ -1962,7 +1964,11 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         bool popoverClosed = _scene.FontPopoverVisible && _pressMode != PressMode.FontSlider;
         if (popoverClosed) _scene.FontPopoverVisible = false;
         // 光晕随光标消失：即使此前未命中任何项，也需重绘清除最后一帧光晕
-        if (hadPointer || popoverClosed) RenderNow("hover-leave");
+        if (hadPointer || popoverClosed)
+        {
+            _sigDirty = true;
+            RenderNow("hover-leave");
+        }
     }
 
     private bool HitScrollbar(int x, int y)
