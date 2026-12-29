@@ -11,7 +11,7 @@
 | `z` | patch | UI 小改动、修复问题 |
 
 - 提交标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前 main 为 `V0.4.1`；widget-evo 分支为 `V0.5.0`（provider 化架构更新：宿主退为纯舞台，能力全部下放插件包 provider）。
+- 当前版本为 `V0.5.0`（provider 化架构更新：宿主退为纯舞台，能力全部下放插件包 provider）；之后插件新增（clipboard / focus-timer / notes）随主干演进，尚未打 tag。
 
 ## 更新日志
 

@@ -1,0 +1,81 @@
+# DesktopPallet 架构入口
+
+> 本页是**阅读代码的导航图**：项目分层、关键契约所在位置、改动常落点。  
+> 产品/路线决策见 [WIDGET_EVO_PLAN.md](WIDGET_EVO_PLAN.md)，插件格式见 [plugin-spec-v1.md](plugin-spec-v1.md)，历史重构见 [MIGRATION_ROADMAP.md](MIGRATION_ROADMAP.md)（归档）。
+
+## 1. 分层一览
+
+| 层 | 项目 | 职责 | 规模 |
+| -- | ---- | ---- | ---- |
+| 契约/几何 | `src/DesktopPallet.Core` | 配置模型、布局几何、插件契约 DTO（ABI）、能力口径 | 20 个 `.cs` |
+| 框架 SDK | `src/DesktopPallet.ProviderSdk` | provider 宿主侧公共类型、命名管道协议（长度前缀 JSON） | 12 个 `.cs` |
+| 舞台 | `src/DesktopPallet.Host` | 声明式 UI 引擎、Direct2D/DComp 渲染、窗口/托盘元素化、Shell 交互、设置与对话框 | 58 个 `.cs` |
+| 插件 provider | `src/DesktopPallet.Providers.*` | 进程外 `provider.exe`，每个插件一个，经 `Providers/ProviderProtocol.cs`（`ProviderPipe`）被宿主 `ExternalProvider` 拉起 | 4–11 个 `.cs`/项 |
+| 插件声明 | `publish/widget-v3/<name>/manifest.json` | 纯声明式 UI/设置/对话框/文本；无脚本 | — |
+
+宿主**只留舞台 + provider 契约**，不含任何插件业务代码；插件业务全部在 `Providers.*` 进程外实现。
+
+## 2. 代码导览
+
+### Host（`src/DesktopPallet.Host`）
+
+| 路径 | 内容 |
+| ---- | ---- |
+| `Framework/` | 宿主内组件框架：`IWidgetComponent.cs`、`IWidgetProvider.cs`、`WidgetContracts.cs`、`WidgetProviderAdapter.cs`、`WidgetRegistry.cs`、`InstanceStore.cs`、`WidgetBlobStore.cs` |
+| `Providers/` | 进程外 provider 宿主侧：`ProviderProtocol.cs`（长度前缀 JSON 管道协议）、`ExternalProvider.cs`（拉起并转发给 `provider.exe`） |
+| `Rendering/` | `WidgetRenderer.cs`（DisplayList 帧命令表、`GetScaledTextFormat` 文本缓存）、`WidgetScene.cs` / `WidgetSceneBuilder.cs`、`HoverHighlight.cs`、`LiquidGlass.cs`、`DisplayList.cs`、`DialogRenderer.cs`、`Fluent2.cs` |
+| `Widgets/` | `WidgetWindow.cs`（托盘元素化画布）、`ResidentHost.cs`、`DialogWindow.cs` / `DialogSpec.cs`（纯自绘对话框）、`WidgetManager*.cs`（组件管理与实例监控）、`FileMover.cs`、`ShellWindow.cs` |
+| `Native/` · `Interop/` | Win32 / Direct2D / DirectComposition / Shell P/Invoke 与封装 |
+| `Services/` | 配置、开机启动、主题等宿主服务 |
+| `Probe/` | 命令行工具面（`--lint` / `--pack` / `--list-widgets` / `--purge-widget` 等） |
+| `Program.cs` | 入口与模式分发 |
+
+### Provider SDK（`src/DesktopPallet.ProviderSdk`）
+
+- `ProviderRunner.cs`：provider 进程通用入口（管道循环、帧请求分发）。
+- `Shared/DeclarativeFrameEngine.cs`：**声明式引擎不只在宿主内部**，provider 也直接引用它从 `manifest.json` 构建场景；`Shared/MarkdownParser.cs` 供便签解析 Markdown。
+- 插件 provider 入口：`src/DesktopPallet.Providers.<Name>/Program.cs` + `<Name>Provider.cs`（如 `FolderTrayProvider.cs`、`NotesProvider.cs`）。
+
+### Core（`src/DesktopPallet.Core`）
+
+- `Widgets/WidgetGrid.cs`（网格几何）、`WidgetModels.cs` / `WidgetSpec.cs` / `WidgetInstanceConfig.cs`（声明模型与配置）、`WidgetAbi.cs` / `WidgetCapabilityPolicy.cs`（ABI 与能力位）、`WidgetPackages.cs`（包读取）；另有 `Models.cs`、`Layout.cs`、`ConfigStore.cs`、`ToolPaths.cs`。
+
+## 3. 官方插件现状（`publish/widget-v3/`）
+
+| 插件 | 版本 | 类型 |
+| ---- | ---- | ---- |
+| `dp.folder-tray` | 1.3.0 | 文件夹托盘（fs；需 File/Shell/FileOps） |
+| `dp.media-control` | 2.1.0 | GSMTC 媒体控制（media；需 Media） |
+| `sample.system-resource` | 1.5.0 | 系统指标（perf） |
+| `dp.clipboard` | 1.0.0 | 剪贴板列表 |
+| `dp.focus-timer` | 1.0.0 | 番茄钟（效率） |
+| `dp.notes` | 1.2.0 | Markdown 便签（效率；4×4 默认、单一 `Editable` + `EditableStyles`） |
+
+`publish/widget-v4-templates/` 为 v4 模板（`_template`、`_sample-native`、`_sample-script`），仅供参考，未进入产线清单。
+
+## 4. 关键不变量（改动前先读）
+
+1. **纯声明式 UI**：QuickJS 已移除；插件只有 `manifest.json`，`entry` 必须为空；`--lint` 校验、`--pack` 打包（先 lint）。
+2. **托盘元素化**：全屏透明画布永不 `SetWindowPos`；托盘矩形是画布内元素 `_curX/_curY/_curW/_curH`；`SetWindowRgn` + `HTTRANSPARENT` 虚拟化命中区；`GetOtherTargetRects` 必须读 `_cur*`。
+3. **对话框纯自绘**：`DialogWindow` / `MediaSourceDialog` 用 `WS_EX_NOREDIRECTIONBITMAP` + DComp，禁止 GDI 子窗口（会透出壁纸）。
+4. **DisplayList 同源**：命中、绘制、坐标走同一帧命令表；hover 高亮与命中同源 `_elRects`。
+5. **只增不改**：规范与 provider 契约均为「只增不改」演进；UI 语义扩展（如 `ListRowHeight`、`ValueSuffix`、`FontScale`）必须给默认值，保证其余插件零回归。
+6. **范围**：只做提高桌面体验与工作效率的插件；系统监控与控制类不再新增。
+
+## 5. 按任务找入口
+
+| 想改什么 | 先看 |
+| ---- | ---- |
+| 新增/修改插件 | `docs/plugin-spec-v1.md`、`publish/widget-v3/<name>/manifest.json` |
+| 插件业务逻辑 | `src/DesktopPallet.Providers.<Name>/<Name>Provider.cs`（进程外 provider） |
+| 宿主渲染/元素样式 | `Rendering/WidgetRenderer.cs`、`WidgetScene.cs`、`Core/Widgets/WidgetGrid.cs` |
+| 声明式场景构建 | `ProviderSdk/Shared/DeclarativeFrameEngine.cs`、`Rendering/WidgetSceneBuilder.cs` |
+| provider 通信 | `Host/Providers/ProviderProtocol.cs`、`ExternalProvider.cs`、`ProviderSdk/ProviderRunner.cs` |
+| 命令行工具 | `Probe/`（`--lint` / `--pack` / `--list-widgets`） |
+| 部署目录 | `E:/系统工具/DesktopPallet`（`widgets/*.zip`、`providers/<id>/provider.exe`） |
+
+## 6. 阅读顺序建议（省 token）
+
+1. 本页 → 明确层次与不变量。
+2. `docs/WIDGET_EVO_PLAN.md` §0.0–0.2（完成态/架构/范围收敛）、§2（结论与排序）→ 判断是否在当前路线内。
+3. 按上表只读 1–2 个目标文件；不要整读 `MIGRATION_ROADMAP.md` 与 `WIDGET_EVO_PLAN.md` 全文（各约 38–47 KB）。

@@ -6,7 +6,7 @@
 
 <p align="center">将桌面文件夹平铺成对齐系统网格的半透明托盘，不打开文件管理器即可直接访问。</p>
 
-<p align="center"><b>V0.4.0</b> · <a href="docs/CHANGELOG.md">更新日志</a></p>
+<p align="center"><b>V0.5.0</b> · <a href="docs/CHANGELOG.md">更新日志</a></p>
 
 ---
 
@@ -25,7 +25,7 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 
 - 原生桌面交互：双击/右键打开、拖入拖出移动文件、整格吸附缩放、缓动滚动、系统规范提示。
 - 8 区外延工具区：宿主占 1/3/4/6/7，插件开放 2/5/8。
-- 官方插件 v2.1：`dp.folder-tray`、`dp.media-control`（GSMTC 多应用媒体）、`sample.system-resource`，支持 `ui`/`settings`/`dialogs[]`/`zones`/`texts` 声明与 `--lint`/`--pack`。
+- 官方插件 v2.1：`dp.folder-tray`（文件夹托盘）、`dp.media-control`（GSMTC 多应用媒体）、`sample.system-resource`、`dp.clipboard`、`dp.focus-timer`、`dp.notes`（Markdown 便签），支持 `ui`/`settings`/`dialogs[]`/`zones`/`texts` 声明与 `--lint`/`--pack`。
 - 主题、开机启动、组件管理与实例监控；配置随程序目录便携迁移。
 
 ## 快速开始
@@ -34,12 +34,19 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 
 ## 文档
 
-| 文档 | 内容 |
-| ---- | ---- |
-| [配置与运行](docs/CONFIGURATION.md) | 目录、`config.json`、命令行、Win+D |
-| [构建指南](docs/BUILDING.md) | 构建、AOT 链接、打包、项目结构 |
-| [更新日志与版本规则](docs/CHANGELOG.md) | V0.1–V0.4.0、`V x.y.z` |
-| [官方插件规范 v2.1](docs/plugin-spec-v1.md) · [JSON Schema](docs/schema/widget-manifest.schema.json) · [迁移路线图](docs/MIGRATION_ROADMAP.md) | 规范、校验、演进 |
+**建议阅读顺序**：架构入口 → 当前路线 → 按需查规范。
+
+| 文档 | 用途 | 何时读 |
+| ---- | ---- | ---- |
+| [架构入口](docs/ARCHITECTURE.md) | 分层、代码导览、关键不变量、按任务找入口 | **先读**（约 6 KB） |
+| [widget-evo 任务表](docs/WIDGET_EVO_PLAN.md) | 当前路线、范围收敛、EV 任务状态 | 判断需求是否在路线内；只读 §0.0–0.2、§0、§2 |
+| [官方插件规范 v2.1](docs/plugin-spec-v1.md) | manifest 字段、`ui`/`settings`/`dialogs[]`、lint 规则 | 写/改插件时按章节查 |
+| [JSON Schema](docs/schema/widget-manifest.schema.json) | 结构约束（`$id` = `widget-manifest-v2.1.json`） | 校验字段 |
+| [配置与运行](docs/CONFIGURATION.md) | 目录、`config.json`、命令行、Win+D | 部署/排障 |
+| [构建指南](docs/BUILDING.md) | 构建、AOT 链接、打包 | 构建发布 |
+| [更新日志与版本规则](docs/CHANGELOG.md) | 版本规则、V0.1 起历史 | 发版 |
+| [结构与占用优化清单](docs/OPTIMIZATION_CHECKLIST.md) | 结构合并/清理候选、常驻占用优化项、疑似缺陷 | 准备做重构或性能优化时 |
+| [迁移路线图](docs/MIGRATION_ROADMAP.md) | 历史重构记录（r1 归档） | 仅当需要回溯历史决策 |
 
 ## 许可
 
