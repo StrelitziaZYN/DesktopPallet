@@ -147,11 +147,10 @@ internal static class MetricsResolver
     /// </summary>
     public static string ReadDesktopIconSignature()
     {
-        bool comInitialized = false;
+        // ShellBridge 内部在独立 MTA 线程执行跨进程 COM 并带超时；此处无需再初始化 COM，
+        // 实时查询失败/超时时回退注册表签名。
         try
         {
-            // 轮询运行在线程池 MTA 线程上；已初始化的 STA 线程会返回 RPC_E_CHANGED_MODE，忽略即可
-            comInitialized = Win32.CoInitializeEx(IntPtr.Zero, 0x0) >= 0;
             var live = ShellBridge.QueryDesktopViewMetrics(IntPtr.Zero);
             if (live.Success && live.IconSize > 0)
             {
@@ -161,10 +160,6 @@ internal static class MetricsResolver
         catch
         {
             // 实时查询失败时回退注册表
-        }
-        finally
-        {
-            if (comInitialized) Win32.CoUninitialize();
         }
 
         try

@@ -40,13 +40,75 @@ internal static unsafe class ShellBridge
 {
     private static readonly Guid ClsidShellWindows = new("9BA05972-F6A8-11CF-A442-00A0C90A8F39");
     private static readonly Guid SidSTopLevelBrowser = new("4C96BE40-915C-11CF-99D3-00AA004AE837");
+    /// <summary>单次跨进程 Shell COM 查询的最大等待；超时即回退注册表，避免 Explorer 无响应时拖住调用方。</summary>
+    private const int ProbeTimeoutMs = 1500;
+    /// <summary>挂起查询超过 60s 才允许替换（旧线程无法中止，但至多每分钟一次，不会堆积）。</summary>
+    private const long ProbeReplaceMs = 60_000;
+    private static readonly object ProbeGate = new();
+    private static Thread? _probeThread;
+    private static long _probeStartedTick;
 
     /// <summary>
-    /// 读取桌面 Shell 视图的实时度量。
+    /// 读取桌面 Shell 视图的实时度量（带超时与在飞守卫）。
+    /// 跨进程 COM 在独立 MTA 后台线程执行，调用方最多等待 <see cref="ProbeTimeoutMs"/>；
+    /// Explorer 僵死时返回失败结果，由调用方回退注册表/旧快照，绝不阻塞托盘 UI 线程。
+    /// </summary>
+    public static LiveMetricsResult QueryDesktopViewMetrics(IntPtr defViewHwnd)
+    {
+        lock (ProbeGate)
+        {
+            if (_probeThread != null && _probeThread.IsAlive)
+            {
+                long waited = Environment.TickCount64 - _probeStartedTick;
+                if (waited < ProbeReplaceMs)
+                    return LiveMetricsResult.Fail("", $"probe-busy: previous query in flight ({waited}ms)");
+            }
+        }
+
+        LiveMetricsResult result = LiveMetricsResult.Fail("", "probe-no-result");
+        var thread = new Thread(() =>
+        {
+            bool comInitialized = false;
+            try
+            {
+                // 独立 MTA 线程：CoCreateInstance/ShellWindows 在同线程内创建、使用并释放
+                comInitialized = Win32.CoInitializeEx(IntPtr.Zero, 0x0) >= 0;
+                result = QueryDesktopViewMetricsCore(defViewHwnd);
+            }
+            catch (Exception ex)
+            {
+                result = LiveMetricsResult.Fail("", "probe-exception: " + ex.Message);
+            }
+            finally
+            {
+                try { if (comInitialized) Win32.CoUninitialize(); } catch { }
+                lock (ProbeGate)
+                {
+                    if (ReferenceEquals(_probeThread, Thread.CurrentThread)) _probeThread = null;
+                }
+            }
+        })
+        {
+            IsBackground = true,
+            Name = "DesktopPallet.ShellMetricsProbe",
+        };
+        lock (ProbeGate)
+        {
+            _probeThread = thread;
+            _probeStartedTick = Environment.TickCount64;
+        }
+        thread.Start();
+        if (!thread.Join(ProbeTimeoutMs))
+            return LiveMetricsResult.Fail("", $"probe-timeout: Shell view metrics did not respond (>{ProbeTimeoutMs}ms)");
+        return result;
+    }
+
+    /// <summary>
+    /// 读取桌面 Shell 视图的实时度量核心实现（必须在已初始化 COM 的线程上调用）。
     /// 首选文档化路径：IShellWindows::FindWindowSW(SWC_DESKTOP) → IServiceProvider → IShellBrowser → QueryActiveShellView → IFolderView2；
     /// 失败后再尝试 WM_GETISHELLBROWSER。
     /// </summary>
-    public static LiveMetricsResult QueryDesktopViewMetrics(IntPtr defViewHwnd)
+    private static LiveMetricsResult QueryDesktopViewMetricsCore(IntPtr defViewHwnd)
     {
         var chain = new StringBuilder();
         IShellBrowser* browser = null;

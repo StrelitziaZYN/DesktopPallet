@@ -15,7 +15,7 @@ internal sealed class TrayIcon : IDisposable
     private const uint WM_APP_CONFIG = Win32.WM_APP + 30;
     private const uint TIMER_CONFIG_DEBOUNCE = 5;
     private const uint TIMER_RELOAD_DEBOUNCE = 6;
-    private bool _reloadTimerPending;
+    private volatile bool _reloadTimerPending;
     private const uint TrayId = 1;
     private const int CmdBoot = 101;
     private const int CmdWidgetManager = 102;

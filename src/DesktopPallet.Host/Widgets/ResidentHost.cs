@@ -31,6 +31,7 @@ internal sealed class ResidentHost : IDisposable
     private int _pollTicks;
     private uint _shellNotifyReg;
     private long _lastShellNotifyTick;
+    private int _iconCheckInFlight;
     private bool _reloading;
     private bool _reloadPending;
     private bool _disposed;
@@ -151,17 +152,23 @@ internal sealed class ResidentHost : IDisposable
         long now = Environment.TickCount64;
         if (now - _lastShellNotifyTick < 250) return;
         _lastShellNotifyTick = now;
-        try { CheckIconSignature(); } catch { }
+        ScheduleIconSignatureCheck();
     }
 
-    private void OnMetricsPoll(object? _)
+    private void OnMetricsPoll(object? _) => ScheduleIconSignatureCheck();
+
+    /// <summary>统一后台签名校验：含跨进程 Shell COM 查询，绝不在托盘 UI 线程同步执行（待机唤醒时 Explorer 可能无响应）；
+    /// 校验完只经 PostReloadDebounce 回 UI 线程重载，同一时刻最多一个校验在飞。</summary>
+    private void ScheduleIconSignatureCheck()
     {
         if (_disposed) return;
-        try { CheckIconSignature(); }
-        catch
+        if (Interlocked.Exchange(ref _iconCheckInFlight, 1) != 0) return;
+        _ = Task.Run(() =>
         {
-            // 后台轮询失败不影响宿主
-        }
+            try { CheckIconSignature(); }
+            catch { }
+            finally { Interlocked.Exchange(ref _iconCheckInFlight, 0); }
+        });
     }
 
     /// <summary>读取桌面图标度量签名，变化时才触发去抖重载（通知与低频兜底共用）。</summary>
