@@ -21,6 +21,7 @@ internal sealed class ClipboardProvider : DeclarativeFrameEngine, IWidgetProvide
     private const int MaxTextLength = 1024;
     /// <summary>实例存储单值限额 8192 字节（JSON 字面量），留余量后按 UTF-8 字节裁剪最旧条目。</summary>
     private const int MaxStoredBytes = 7500;
+    /// <summary>单条清单行高（字号倍数）：2.0 × 12 = 24px，均高且紧密排列。</summary>
     private const double RowHeight = 2.0;
     private const string KeyHistory = "clipboard.history";
     private const string CopyCommandPrefix = "clipboard.copy:";
@@ -211,6 +212,8 @@ internal sealed class ClipboardProvider : DeclarativeFrameEngine, IWidgetProvide
         var frame = base.BuildFrame();
         int cols = Math.Max(1, _liveCols > 0 ? _liveCols : (_instance?.Columns ?? Descriptor.Columns));
         int rows = Math.Max(1, _liveRows > 0 ? _liveRows : (_instance?.Rows ?? Descriptor.Rows));
+        // 单个整区 item 承载全部历史：功能区内按清单行自然定位与滚动，
+        // 宿主把外延滚动条映射到同一内容偏移（不按单元格分组、不强行均分）。
         frame.Items.Clear();
         frame.Status = $"{_history.Count}/{MaxEntries} · {Manifest.Text("clipboard.status", "点击写回")}";
         if (_history.Count == 0)
@@ -239,6 +242,8 @@ internal sealed class ClipboardProvider : DeclarativeFrameEngine, IWidgetProvide
             });
         }
         frame.Items.Add(item);
+        frame.ScrollMode = "content";
+        frame.ContentHeight = _history.Count * RowHeight * 12.0;
         return frame;
     }
 

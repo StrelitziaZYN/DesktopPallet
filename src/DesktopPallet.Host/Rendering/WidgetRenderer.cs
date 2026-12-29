@@ -29,8 +29,8 @@ internal sealed class WidgetRenderer : IDisposable
     /// <summary>跑马灯首尾停顿占整个循环周期的比例（每端 1 秒 / 默认 ~8 秒循环 ≈ 1/8）。</summary>
     private const float MarqueePauseFraction = 0.125f;
 
-    /// <summary>文本元素（清单行/只读富文本块）的左右内边距（逻辑像素倍数）。</summary>
-    public const float InlineEditPad = 12f;
+    /// <summary>文本元素（清单行/只读富文本块）的左右内边距（逻辑像素倍数）：贴着功能区边缘对齐。</summary>
+    public const float InlineEditPad = 2f;
 
     private readonly IntPtr _hwnd;
     // 与对话框共用的单一绘制引擎：进程级设备池 + D2D DeviceContext + DComp 合成交换链。
@@ -546,6 +546,35 @@ internal sealed class WidgetRenderer : IDisposable
     }
 
     /// <summary>
+    /// 内容滚动模式的实际内容总高（物理像素）：按与 Draw 完全相同的行宽、字号倍率与自动换行口径测量，
+    /// 宿主据此把外延滚动条范围映射到功能区内容的真实末端。
+    /// </summary>
+    public float MeasureContentHeight(WidgetScene s, float scale)
+    {
+        _previewScale = Math.Clamp(s.PreviewFontScale, 0.5f, 2.2f);
+        float total = 0f;
+        var grid = s.EnsureGrid();
+        for (int i = 0; i < grid.Placements.Count && i < s.Items.Count; i++)
+        {
+            var placement = grid.Placements[i];
+            var elements = s.Items[placement.Index].Elements;
+            if (elements is not { Count: > 0 }) continue;
+            var (_, _, rw, _) = WidgetGridLayout.RectOf(placement, s.CellW, s.CellH,
+                s.GridPackLeft, s.GridPackTop, 0f);
+            float rowPadX = InlineEditPad * scale;
+            float ew = Math.Max(0f, rw - rowPadX * 2f);
+            foreach (var el in elements)
+            {
+                if (el.ListRowHeight <= 0f) continue;
+                float fs = PreviewFs(el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f);
+                float declaredH = (float)el.ListRowHeight * Fluent2.FontSizeBody * fs * scale;
+                total += Math.Max(declaredH, MeasureListRowHeight(el, ew, scale) + 1f * scale);
+            }
+        }
+        return total;
+    }
+
+    /// <summary>
     /// 条目文本绘制：声明了 marquee 动画且文本宽度超出可用宽度时，按该动画相位横向循环滚动，
     /// 否则按静态单行绘制（对齐方式沿用格式）。裁剪由调用方负责。
     /// </summary>
@@ -693,13 +722,16 @@ internal sealed class WidgetRenderer : IDisposable
         Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>> elRectsByPlacement, int index,
         float pointerX, float pointerY,
         WidgetGridPlacement placement, float cellW, float cellH, float pLeft, float pTop, float scroll,
-        out int elIndex)
+        out int elIndex, bool contentScroll = false, float displayTop = 0f, float displayH = 0f)
     {
         elIndex = -1;
         if (pointerX < 0f || pointerY < 0f) return System.Drawing.RectangleF.Empty;
         // 指针不在该条目的合并矩形内时，不认为命中该条目（跨格条目留白区不算交互区）。
-        var (rx, ry, rw, rh) = WidgetGridLayout.RectOf(placement, cellW, cellH, pLeft, pTop, scroll);
+        // 内容滚动时条目矩形不随滚动偏移位移，命中以显示区矩形为准。
+        var (rx, ry, rw, rh) = WidgetGridLayout.RectOf(placement, cellW, cellH, pLeft, pTop, contentScroll ? 0f : scroll);
         var box = new System.Drawing.RectangleF(rx, ry, rw, rh);
+        if (contentScroll)
+            box = new System.Drawing.RectangleF(rx, displayTop, rw, displayH);
         if (!box.Contains(pointerX, pointerY)) return System.Drawing.RectangleF.Empty;
         if (!elRectsByPlacement.TryGetValue(index, out var rects) || rects.Count == 0)
         {
@@ -1182,7 +1214,7 @@ internal sealed class WidgetRenderer : IDisposable
                     // 内容条目登记进帧表：矩形与 WidgetWindow.HitTestItem 同源（WidgetGridLayout.RectOf，
                     // 画布坐标）；外部组件纯展示项（无 target 且无命令）标记不可交互，命中口径一致。
                     var (rx, ry, rw, rh) = WidgetGridLayout.RectOf(placement, cellW, cellH,
-                        pLeft, pTop, s.ScrollOffset);
+                        pLeft, pTop, s.ContentScroll ? 0f : s.ScrollOffset);
                     // 条目可交互：非外部组件；或有 target / 条目命令；或声明了带命令的元素（元素级交互，
                     // 如组件管理的开关/增加托盘/关闭按钮——条目本身无命令但元素有）。
                     bool interactive = !s.IsExternal || item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId)
@@ -1193,7 +1225,10 @@ internal sealed class WidgetRenderer : IDisposable
                         new DisplayEntryState(s.HoverIndex == placement.Index, false, interactive),
                         placement.Index, item.CommandId.Length > 0 ? item.CommandId : null);
                     var elements = item.Elements is { Count: > 0 } es ? es : (IReadOnlyList<WidgetSceneElement>)single;
-                    float listCursorY = 0f;
+                    // 功能区自身内容滚动：内容在显示区内平移（裁到显示区矩形，不裁到条目矩形），
+                    // 外延滚动条的偏移（ScrollOffset/MaxScroll）映射到同一内容位置。
+                    float listCursorY = s.ContentScroll ? -s.ScrollOffset : 0f;
+                    bool contentScroll = s.ContentScroll;
                     for (int elIndex = 0; elIndex < elements.Count; elIndex++)
                     {
                         var el = elements[elIndex];
@@ -1212,9 +1247,9 @@ internal sealed class WidgetRenderer : IDisposable
                             float needed = MeasureListRowHeight(el, ew, scale);
                             float rowH = Math.Max(declaredH, needed + 1f * scale);
                             ey = ry + listCursorY;
-                            eh = Math.Min(rowH, Math.Max(0f, ry + rh - ey));
+                            eh = contentScroll ? rowH : Math.Min(rowH, Math.Max(0f, ry + rh - ey));
                             listCursorY += rowH;
-                            if (eh <= 0.5f || ey + eh > ry + rh + 0.5f) continue;
+                            if (!contentScroll && (eh <= 0.5f || ey + eh > ry + rh + 0.5f)) continue;
                         }
                         else if (el.Col != 0 || el.Row != 0 || el.SpanCols > 0 || el.SpanRows > 0)
                         {
@@ -1238,6 +1273,8 @@ internal sealed class WidgetRenderer : IDisposable
                             ew = el.W <= 0f ? Math.Max(0f, rx + rw - ex) : Math.Min(uW, Math.Max(0f, rx + rw - ex));
                             eh = el.H <= 0f ? Math.Max(0f, ry + rh - ey) : Math.Min(uH, Math.Max(0f, ry + rh - ey));
                         }
+                        // 显示区已 PushAxisAlignedClip：内容滚动时条目不随滚动位移，清单行按 listCursorY
+                        // 在显示区内平移；屏外行直接跳过，可见行保持原始矩形避免文字错位。
                         if (ey + eh <= dTop + 0.5f || ey >= dTop + clipH - 0.5f) continue;
                         if (ex + ew <= dLeft + 0.5f || ex >= dLeft + clipW - 0.5f) continue;
                         DrawElement(item, el, ex, ey, ew, eh, placement.Index, elIndex);
@@ -1265,7 +1302,8 @@ internal sealed class WidgetRenderer : IDisposable
                     && (!dragging || outline != s.DragFromIndex))
                 {
                     var picked = PickElementRect(_elRects, outline, s.PointerX, s.PointerY,
-                        grid.Placements[outline], cellW, cellH, pLeft, pTop, s.ScrollOffset, out int elIdx);
+                        grid.Placements[outline], cellW, cellH, pLeft, pTop, s.ScrollOffset, out int elIdx,
+                        s.ContentScroll, dTop, clipH);
                     if (picked.Width > 0.5f && picked.Height > 0.5f)
                     {
                         var hoveredElements = s.Items[outline].Elements;

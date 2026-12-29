@@ -769,11 +769,24 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _diag.EntryCount = items.Count;
 
         int total = items.Count;
+        // 组件声明了可滚动内容（ScrollMode=content 且 ContentHeight>0）时，走「功能区内容滚动」：
+        // 宿主在功能区内平移内容，并把外延区滚动条映射到同一偏移。否则沿用原「网格整格行」滚动。
+        float declaredContentH = _externalFrame?.ScrollMode.Equals("content", StringComparison.OrdinalIgnoreCase) == true
+            && _externalFrame?.ContentHeight > 0
+            ? (float)_externalFrame.ContentHeight : 0f;
+        _scene.ContentScroll = declaredContentH > 0f;
+        // 内容滚动：以与绘制同源的实测排版高度为准（含字号倍率与换行撑高），
+        // 组件声明的 ContentHeight 仅作为启用该模式的标记与兜底；外延滚动条映射到同一偏移。
+        _scene.ContentHeight = _scene.ContentScroll
+            ? (_renderer?.MeasureContentHeight(_scene, (float)scale) ?? declaredContentH)
+            : 0f;
         // 滚动范围按网格实际占用的整格行数（含跨行元素）计算，滚动偏移恒为整格高度
         int rowCount = total == 0 ? 0 : _scene.Grid.TotalRows;
         float contentH = rowCount * cellH;
         // 滚动范围按目标行数计算（而非动画中的临时高度），始终是整格高度，滚动偏移按整格吸附
-        _scene.MaxScroll = Math.Max(0f, contentH - rows * cellH);
+        _scene.MaxScroll = _scene.ContentScroll
+            ? Math.Max(0f, _scene.ContentHeight - _scene.GridHeight)
+            : Math.Max(0f, contentH - rows * cellH);
         if (_scrollAnimating)
         {
             // 滚动动画进行中：保留中间偏移，仅把起止点夹回新的滚动范围（目标本身仍为整格）
@@ -1073,6 +1086,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
           .Append('|').Append(_isLight ? 'L' : 'D')
           .Append('|').Append(_scene.AccentR).Append('.').Append(_scene.AccentG).Append('.').Append(_scene.AccentB)
           .Append('|').Append(Math.Round(_scene.ScrollOffset)).Append('|').Append(_scene.MaxScroll > 0.5f ? _scene.MaxScroll.ToString("0") : "0")
+          .Append('|').Append(_scene.ContentScroll ? 1 : 0).Append(',').Append(_scene.ContentHeight.ToString("0"))
           .Append('|').Append(_scene.IsEmpty ? 1 : 0).Append('|').Append(_scene.EmptyText)
           .Append('|').Append(_scene.Title).Append('|').Append(_scene.Status).Append('|').Append(_scene.TitleIcon)
           .Append('|').Append(_scene.TitleCommandId)
@@ -2005,6 +2019,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     {
         float max = _scene.MaxScroll;
         if (max <= 0f) return 0f;
+        // 内容滚动：连续像素偏移（内容区自行定位），不对齐整格
+        if (_scene.ContentScroll) return Math.Clamp(offset, 0f, max);
         float step = Math.Max(1, _metrics.CellHeight);
         float snapped = (float)Math.Round(offset / step, MidpointRounding.AwayFromZero) * step;
         return Math.Clamp(snapped, 0f, max);

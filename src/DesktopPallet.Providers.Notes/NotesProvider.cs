@@ -200,6 +200,8 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
             Label = Manifest.Text("notes.fontSize", "字号"),
         };
         string text = _content.Replace("\r\n", "\n").Replace('\r', '\n');
+        // 单个整区 item 承载全部 md 块：内容在功能区内按自身排版定位与滚动，
+        // 宿主把外延滚动条映射到同一内容偏移。
         var item = new WidgetFrameItem
         {
             Text = title,
@@ -208,7 +210,9 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
             CellAnchor = "topLeft",
             Elements = new List<WidgetFrameElement>(),
         };
-        foreach (var block in MarkdownParser.Parse(text))
+        var blocks = MarkdownParser.Parse(text);
+        double contentHeight = 0;
+        foreach (var block in blocks)
         {
             var el = new WidgetFrameElement
             {
@@ -235,8 +239,12 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
                     });
             }
             item.Elements.Add(el);
+            // 预估内容总高（逻辑像素基准：行高倍数 × 12），宿主用 ContentHeight 映射滚动范围
+            contentHeight += block.RowHeight * 12.0;
         }
         frame.Items.Add(item);
+        frame.ScrollMode = "content";
+        frame.ContentHeight = contentHeight;
         frame.EmptyText = "";
         return frame;
     }

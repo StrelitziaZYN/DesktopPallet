@@ -89,6 +89,16 @@ public sealed class WidgetFrame
     /// </summary>
     public WidgetFontScaleSpec? FontScale { get; set; }
 
+    /// <summary>
+    /// 功能区滚动内容声明（框架中立，可选）：组件声明「可滚动内容的布局尺寸」等通用参数，
+    /// 宿主据此在功能区内自行定位与滚动内容，并把它映射到外延区滚动条上。
+    /// ScrollMode：content（功能区自身内容滚动，默认）/ none。
+    /// ContentHeight：内容总高（物理像素，0 表示由组件不声明、宿主按内容自然排布）。
+    /// 组件只声明「内容多大」，滚动位置与滚动条映射由宿主统一完成。
+    /// </summary>
+    public string ScrollMode { get; set; } = "";
+    public double ContentHeight { get; set; }
+
     /// <summary>空列表文案（可选）；为空时外部组件显示中性英文兜底。</summary>
     public string EmptyText { get; set; } = "";
 

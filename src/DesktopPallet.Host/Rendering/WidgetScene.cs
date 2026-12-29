@@ -206,6 +206,10 @@ internal sealed class WidgetScene
 
     public float ScrollOffset { get; set; }
     public float MaxScroll { get; set; }
+    /// <summary>功能区自身内容滚动（组件声明 ScrollMode=content / ContentHeight）：内容在显示区内平移，外延滚动条映射同一偏移。</summary>
+    public bool ContentScroll { get; set; }
+    /// <summary>内容总高（物理像素，来自组件声明 ContentHeight，0 表示未声明）。</summary>
+    public float ContentHeight { get; set; }
     public int HoverIndex { get; set; } = -1;
     public int SelectedIndex { get; set; } = -1;
     /// <summary>最近一次鼠标在窗口客户区的位置（物理像素）；tooltip 以鼠标为锚点显示紧凑距离。</summary>
