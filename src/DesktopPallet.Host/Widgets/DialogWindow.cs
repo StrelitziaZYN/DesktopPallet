@@ -947,8 +947,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                             Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
                         };
                         Win32.ScreenToClient(_hwnd, ref pt);
-                        // 两栏清单带：左栏 = 功能区列 0..2，右栏 = 列 3..6（按格边界划分，与内容布局一致）。
-                        float splitX = WidgetGeometry.ExtX(_metrics) + 3f * _metrics.CellWidth;
+                        // 两栏清单带：左栏 = 功能区列 0..3（4 列），右栏 = 列 4..6（3 列）（按格边界划分，与内容布局一致）。
+                        float splitX = WidgetGeometry.ExtX(_metrics) + WidgetManagerComponent.RightCol * _metrics.CellWidth;
                         if (pt.X >= splitX)
                         {
                             _managerInstanceScroll -= delta / 120;

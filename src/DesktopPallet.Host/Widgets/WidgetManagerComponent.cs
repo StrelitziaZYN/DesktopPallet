@@ -35,20 +35,22 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
     public const float HeaderH = 30f;
     /// <summary>清单左右内边距（物理像素）。</summary>
     public const float PadX = 14f;
-    /// <summary>纵向滚动条距栏右边缘 / 距内容区底部的间距（物理像素）；轨道位于功能区外延带内。</summary>
-    public const float BarRightPad = 4f;
-    public const float BarBottomPad = 10f;
+    /// <summary>纵向滚动条轨道宽度（物理像素）与距外延带边缘的内缩。</summary>
+    public const float BarW = 4f;
 
     private readonly float _cellW;
     private readonly float _cellH;
+    private readonly float _scale;
+    private readonly DesktopMetrics _metrics;
 
     public WidgetManagerComponent(WidgetManagerContext? manager, string theme, double dpiScale, Action<string>? log = null)
         : base(BuildManifest(), null, log)
     {
         _manager = manager;
-        var m = CatalogMetrics();
-        _cellW = Math.Max(1, m.CellWidth);
-        _cellH = Math.Max(1, m.CellHeight);
+        _metrics = CatalogMetrics();
+        _cellW = Math.Max(1, _metrics.CellWidth);
+        _cellH = Math.Max(1, _metrics.CellHeight);
+        _scale = (float)Math.Max(0.5, _metrics.ChromeScale(dpiScale));
     }
 
     /// <summary>内置声明式清单（代码构造，不读磁盘、不参与 --lint 的包扫描）。</summary>
@@ -79,10 +81,22 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         try { return Host.Services.Catalog.Shared.Metrics; } catch { return new DesktopMetrics(48, 112, 147, "default"); }
     }
 
-    /// <summary>左栏清单区域宽（3 列）/ 右栏（4 列）与高（3 行），物理像素。</summary>
-    public float LeftW => 3f * _cellW;
-    public float RightW => 4f * _cellW;
+    /// <summary>左栏扩为 4 列后的右栏起始列（窗口按格边界划分滚轮归属时同样使用）。</summary>
+    public const int RightCol = 4;
+
+    /// <summary>左栏清单区域宽（4 列）/ 右栏（3 列）与高（3 行），物理像素。</summary>
+    public float LeftW => 4f * _cellW;
+    public float RightW => 3f * _cellW;
     public float AreaH => 3f * _cellH;
+
+    /// <summary>外延带几何（物理像素）：左中 / 右中滚动条的外延位置与长度，与 8 区外延模型（TrayChrome）同源。</summary>
+    public float OuterX => WidgetGeometry.ExtX(_metrics);
+    public float OuterY => WidgetGeometry.ExtY(_metrics);
+    public float OuterH => Math.Max(1f, 3f * _cellH - 20f * _scale);
+    public float TotalW => _cellW * 7 + OuterX * 2;
+    public float TotalH => _cellH * 3 + OuterY * 2;
+    /// <summary>外延带内滚动条轨道的水平位置：左中 / 右中与 8 区外延按钮同一竖线（外延带居中）。</summary>
+    public float BandCenterX(bool left) => left ? OuterX / 2f - BarW / 2f : TotalW - OuterX / 2f - BarW / 2f;
 
     public override WidgetFrame GetFrame()
     {
@@ -97,11 +111,11 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         // 内容由组件管理上下文（宿主注入）提供；无上下文时给空态。
         var items = _manager?.LoadItems() ?? (IReadOnlyList<WidgetManagerItem>)Array.Empty<WidgetManagerItem>();
 
-        // 左栏：整个 3 列×3 行 = 一个合并单元格区域（清单容器）。
+        // 左栏：4 列×3 行 = 一个合并单元格区域（清单容器）。
         int visibleRows = Math.Max(1, VisibleComponentRows);
         var left = new WidgetFrameItem
         {
-            SpanCols = 3, SpanRows = 3, GridCol = 0, GridRow = 0,
+            SpanCols = 4, SpanRows = 3, GridCol = 0, GridRow = 0,
             Elements = new List<WidgetFrameElement>(),
         };
         ComponentMaxFirst = Math.Max(0, items.Count - visibleRows);
@@ -125,8 +139,9 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
             }
         }
         frame.Items.Add(left);
-        // 左栏纵向滚动条：轨道在功能区右侧外延带内，与内容区（标题行 → 可见行底部）上下对齐。
-        frame.Scrollbars.Add(BuildBar("left", LeftW, items.Count, visibleRows, ComponentScroll, ComponentBarActive));
+        // 左栏纵向滚动条：位于左外延区垂直中部（外延左中外延带），与工具栏风格一致。
+        frame.Scrollbars.Add(BuildBar("left", LeftW, items.Count, visibleRows, ComponentScroll, ComponentBarActive, leftBand: true));
+        // 右栏横向起点：左栏扩为 4 列后，右栏从第 4 列开始。
 
         // 右栏：4 列×3 行合并区域，展示全部「正在运行」的实例（跨组件汇总）。
         var running = new List<WidgetManagerInstance>();
@@ -142,7 +157,7 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         }
         var right = new WidgetFrameItem
         {
-            SpanCols = 4, SpanRows = 3, GridCol = 3, GridRow = 0,
+            SpanCols = 7 - RightCol, SpanRows = 3, GridCol = RightCol, GridRow = 0,
             Elements = new List<WidgetFrameElement>(),
         };
         int instVisible = Math.Max(1, VisibleInstanceRows);
@@ -167,31 +182,30 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
             }
         }
         frame.Items.Add(right);
-        // 右栏纵向滚动条：轨道在功能区右侧外延带内，与右栏内容区上下对齐。
-        frame.Scrollbars.Add(BuildBar("right", RightW, running.Count, instVisible, InstanceScroll, InstanceBarActive));
+        // 右栏纵向滚动条：位于右外延区垂直中部（外延右中外延带），与工具栏风格一致。
+        frame.Scrollbars.Add(BuildBar("right", RightW, running.Count, instVisible, InstanceScroll, InstanceBarActive, leftBand: false));
         return frame;
     }
 
     /// <summary>
-    /// 栏纵向滚动条声明（物理像素）：轨道位于所在栏功能区右侧外延带内，上下与内容区（标题行 → 可见行底部）对齐；
+    /// 栏纵向滚动条声明（物理像素）：轨道位于窗口外延带内垂直居中（左栏在左外延、右栏在右外延），
+    /// 即与工具栏按钮（左上 / 左中 / 左下）同一竖线；
     /// 滑块长度按「可视行数 / 总行数」计算并夹紧在最小可抓取长度，位置比例 = 首行 / 最大首行。
     /// </summary>
-    private WidgetFrameScrollbar BuildBar(string id, float areaW, int total, int visibleRows, int scroll, bool active)
+    private WidgetFrameScrollbar BuildBar(string id, float areaW, int total, int visibleRows, int scroll, bool active, bool leftBand)
     {
-        float top = HeaderH;
-        float height = Math.Max(1f, visibleRows * RowH - 2f);
-        float thumb = total > 0 ? height * Math.Clamp((float)visibleRows / total, 0f, 1f) : height;
-        thumb = Math.Clamp(thumb, 22f, height);
+        float thumb = total > 0 ? OuterH * Math.Clamp((float)visibleRows / total, 0f, 1f) : OuterH;
+        thumb = Math.Clamp(thumb, 22f, OuterH);
         int maxFirst = Math.Max(0, total - visibleRows);
         float value = maxFirst > 0 ? Math.Clamp((float)scroll / maxFirst, 0f, 1f) : 0f;
         return new WidgetFrameScrollbar
         {
             Id = id,
-            // 所在栏功能区右侧外延带：紧贴栏右边缘外侧（X = 栏宽 + 4px）。
-            X = areaW + BarRightPad,
-            Y = top,
-            Width = 4f,
-            Height = height,
+            X = BandCenterX(leftBand),
+            // 外延带垂直居中（与 8 区外延工具栏同一中轴，即外延区左中 / 右中位置）。
+            Y = (TotalH - OuterH) / 2f,
+            Width = BarW,
+            Height = OuterH,
             ThumbLength = thumb,
             Value = value,
         };
