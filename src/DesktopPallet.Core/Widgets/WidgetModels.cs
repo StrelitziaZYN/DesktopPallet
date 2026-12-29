@@ -82,6 +82,13 @@ public sealed class WidgetFrame
     /// <summary>区 7 左下角设置入口是否显示（v2.5，可选）；默认 true，插件无设置项时可声明 false 隐藏。</summary>
     public bool ShowSettingsButton { get; set; } = true;
 
+    /// <summary>
+    /// 功能区预览字号调节声明（框架中立，可选）：非空时宿主在右下外延区（区 5）提供入口与浮动拖拉条，
+    /// 拖动实时作用于预览区通用样式排版；值由组件自行持久化（每实例隔离），宿主在值稳定后回传 CommandId。
+    /// 宿主只解释「字号倍率」这一通用显示参数，不认识任何组件业务语义。
+    /// </summary>
+    public WidgetFontScaleSpec? FontScale { get; set; }
+
     /// <summary>空列表文案（可选）；为空时外部组件显示中性英文兜底。</summary>
     public string EmptyText { get; set; } = "";
 
@@ -280,6 +287,31 @@ public sealed class WidgetTextStyle
 }
 
 /// <summary>
+/// 功能区预览字号调节声明（框架中立）：组件声明后宿主在右下外延区（区 5）提供入口图标与浮动拖拉条，
+/// 拖动时实时作用于预览区通用样式排版；值由组件自行持久化（每实例隔离），宿主在值稳定后回传 CommandId。
+/// 宿主只解释「字号倍率」这一通用显示参数，不认识任何组件业务语义。
+/// </summary>
+public sealed class WidgetFontScaleSpec
+{
+    /// <summary>当前字号倍率（组件持久化的值，宿主浮动条初值）。</summary>
+    public double Value { get; set; } = 1;
+    /// <summary>复位基准（同时作为浮动条倍率显示的 1.00× 基准）；缺省时回落 Value。</summary>
+    public double Default { get; set; } = 1;
+    /// <summary>最小倍率（浮动条下限）。</summary>
+    public double Min { get; set; } = 0.8;
+    /// <summary>最大倍率（浮动条上限）。</summary>
+    public double Max { get; set; } = 1.8;
+    /// <summary>值稳定后回传给组件的命令 id（Args 携带新倍率字符串，组件据此持久化）。</summary>
+    public string CommandId { get; set; } = "";
+    /// <summary>区 5 入口图标（图标别名或 glyph: 码点）；空时宿主用默认字形。</summary>
+    public string Icon { get; set; } = "";
+    /// <summary>区 5 入口悬停提示。</summary>
+    public string Tooltip { get; set; } = "";
+    /// <summary>浮动条标题文字。</summary>
+    public string Label { get; set; } = "";
+}
+
+/// <summary>
 /// 组件声明的动画：类型 + 速率 + 是否运行。
 /// 宿主不认识任何插件语义，只按 type 套用通用变换（rotate 绕中心旋转、marquee 横向循环、pulse 明暗/缩放呼吸）。
 /// </summary>
@@ -437,6 +469,7 @@ public sealed class WidgetResult
 [JsonSerializable(typeof(WidgetFrameItem))]
 [JsonSerializable(typeof(WidgetFrameSlot))]
 [JsonSerializable(typeof(WidgetTextStyle))]
+[JsonSerializable(typeof(WidgetFontScaleSpec))]
 [JsonSerializable(typeof(WidgetCommand))]
 [JsonSerializable(typeof(WidgetResult))]
 [JsonSerializable(typeof(WidgetHostContext))]

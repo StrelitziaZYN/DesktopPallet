@@ -47,6 +47,8 @@ internal static class TrayButton
     /// <summary>上外延区按钮组：TopGroupBase + 组内序号（与 8 区编号错开）。</summary>
     public const int TopGroupBase = 100;
     public const int TopGroupMax = 5;
+    /// <summary>宿主通用字号入口（区 5，由 frame.FontScale 声明启用）：点击展开字号浮动条，非插件槽位。</summary>
+    public const int FontScale = 300;
 }
 
 internal readonly record struct ChromeLayout(
@@ -85,6 +87,17 @@ internal readonly record struct ChromeLayout(
 /// 2 上边、5 右下、8 左边为插件开放区，宿主不绘制标准按钮。
 /// 所有尺寸以 scale（= DPI 缩放 × 桌面图标逻辑尺寸 / 48）为基准，随桌面图标大小同步缩放。
 /// </summary>
+/// <summary>
+/// 字号浮动条布局（画布坐标，物理像素）：由渲染器按右下外延区按钮盒锚定计算并暴露，
+/// 命中与绘制严格同源。Panel 用于「点击外部收起」判定，Track 为拖拉命中带，Reset 为复位命中区。
+/// </summary>
+internal readonly record struct FontPopoverLayout(
+    RectangleF Panel, RectangleF Track, RectangleF Reset)
+{
+    public static FontPopoverLayout Empty => new(RectangleF.Empty, RectangleF.Empty, RectangleF.Empty);
+    public bool Visible => Panel.Width > 1f;
+}
+
 internal static class TrayChrome
 {
     // 底部工具区图标（标题 / 设置）共用的图标盒与间距系数。

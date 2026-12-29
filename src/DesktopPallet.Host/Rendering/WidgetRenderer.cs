@@ -74,6 +74,12 @@ internal sealed class WidgetRenderer : IDisposable
     /// </summary>
     private ChromeLayout _chrome;
     public ChromeLayout Chrome => _chrome;
+    /// <summary>本帧字号浮动条布局（画布坐标）；未展开时为 Empty，命中与绘制同源。</summary>
+    private FontPopoverLayout _fontPopover = FontPopoverLayout.Empty;
+    public FontPopoverLayout FontPopover => _fontPopover;
+    /// <summary>本帧通用预览字号倍率（作用于清单行/样式块的字号基准）。</summary>
+    private float _previewScale = 1f;
+    private float PreviewFs(float fs) => Math.Clamp(fs * _previewScale, 0.4f, 4f);
 
     private readonly Dictionary<string, ID2D1Bitmap1> _bitmaps = new(StringComparer.OrdinalIgnoreCase);
 
@@ -392,7 +398,7 @@ internal sealed class WidgetRenderer : IDisposable
         float scale, ID2D1Brush brush, bool isLight, byte accentR, byte accentG, byte accentB)
     {
         if (w <= 1f || h <= 1f) return;
-        float fs = el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f;
+        float fs = PreviewFs(el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f);
         float pad = InlineEditPad * scale;
         string block = (el.Block ?? "").Trim().ToLowerInvariant();
         float indent = Math.Clamp(el.Level, 0, 6) * 12f * scale;
@@ -455,7 +461,7 @@ internal sealed class WidgetRenderer : IDisposable
     /// <summary>按组件声明的通用行内样式段构建 DirectWrite 布局（宿主不解释任何业务语义）。</summary>
     private IDWriteTextLayout CreateStyledLayout(string text, float w, float h, WidgetSceneElement el, float scale)
     {
-        float fs = el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f;
+        float fs = PreviewFs(el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f);
         var fmt = GetStyledFormat(fs, scale);
         string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
         var layout = _pool.DWriteFactory.CreateTextLayout(normalized, fmt, Math.Max(1f, w), Math.Max(1f, h));
@@ -798,6 +804,7 @@ internal sealed class WidgetRenderer : IDisposable
         EnsureTextFormats(s.Scale, s.IconSize);
         var dc = _dc;
         float scale = Math.Max(0.5f, s.Scale);
+        _previewScale = Math.Clamp(s.PreviewFontScale, 0.5f, 2.2f);
         RenderFrame.Begin(_surface, _display);
 
         float w = s.Width, h = s.Height;
@@ -945,7 +952,7 @@ internal sealed class WidgetRenderer : IDisposable
                     }
                     // 可编辑元素使用统一内边距：整块纸面无可见边框/高光，文字与点击光标共用缩进基准。
                     float elPadX = padX;
-                    float elFontScale = el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f;
+                    float elFontScale = PreviewFs(el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f);
                     string elAnchor = !string.IsNullOrWhiteSpace(el.CellAnchor)
                         ? el.CellAnchor : (item.CellAnchor ?? WidgetLayoutSpec.DefaultCellAnchor);
                     var (elAnchorH, _) = WidgetGridLayout.ParseAnchor(elAnchor);
@@ -1134,7 +1141,7 @@ internal sealed class WidgetRenderer : IDisposable
                         float ex, ey, ew, eh;
                         if (el.ListRowHeight > 0f)
                         {
-                            float fs = el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f;
+                            float fs = PreviewFs(el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f);
                             float rowH = el.ListRowHeight * Fluent2.FontSizeBody * fs * scale;
                             float rowPadX = InlineEditPad * scale;
                             ex = rx + rowPadX;
@@ -1274,6 +1281,8 @@ internal sealed class WidgetRenderer : IDisposable
                 return false;
             if (id == TrayButton.Path && !s.SettingsButtonVisible)
                 return false;
+            if (id == TrayButton.FontScale)
+                return s.FontScaleSpec != null;
             return true;
         }
 
@@ -1346,6 +1355,16 @@ internal sealed class WidgetRenderer : IDisposable
             string g = GlyphForIcon(icon);
             var r = zoneRect;
             glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(r.X, r.Y, r.Width, r.Height), iconBrush));
+        }
+
+        // 区 5（右下）宿主通用字号入口：组件通过 frame.FontScale 声明后显示，点击展开字号浮动条。
+        // 登记为独立 Button 条目（FontScale=300，非插件槽位），命中/反馈与 chrome 同源。
+        if (s.FontScaleSpec != null && chrome.BottomRight.Width > 1f)
+        {
+            var entry = chrome.BottomRight;
+            DrawButtonBg(entry, TrayButton.FontScale);
+            glyphs.Add(() => dc.DrawText("Aa", _buttonFormat!,
+                new Rect(entry.X, entry.Y, entry.Width, entry.Height), iconBrush));
         }
 
         // 上外延区按钮组（播放控制）：按声明顺序水平居中固定在上外延带顶部中央
@@ -1491,10 +1510,94 @@ internal sealed class WidgetRenderer : IDisposable
             }
         }
 
+        // ---- 字号浮动条（宿主通用能力，canvas 最上层）：由 frame.FontScale 声明启用 ----
+        _fontPopover = FontPopoverLayout.Empty;
+        if (s.FontPopoverVisible && s.FontScaleSpec != null)
+            DrawFontPopover(dc, s, chrome, scale, ox, oy, w, h, textBrush);
+
         RenderFrame.End(_surface, _display);
 
         RenderCount++;
         RenderMsTotal += frameWatch.Elapsed.TotalMilliseconds;
+    }
+
+    /// <summary>
+    /// 绘制字号浮动条（画布坐标）：锚定区 5 按钮盒上方、右对齐；面板内为标题 + 倍率 + 拖拉轨道 + 小/复位/大。
+    /// 同时算出与绘制完全同源的命中矩形，供 WidgetWindow 做点击/拖动/复位判定。
+    /// </summary>
+    private void DrawFontPopover(ID2D1DeviceContext dc, WidgetScene s, ChromeLayout chrome, float scale,
+        float ox, float oy, float w, float h, ID2D1Brush textBrush)
+    {
+        var spec = s.FontScaleSpec!;
+        float pw = 228f * scale;
+        float ph = 84f * scale;
+        var entry = chrome.BottomRight;
+        // 右边缘与入口按钮右边缘对齐，底边落在入口按钮上方 6px；再夹进元素矩形避免被窗口区域裁掉。
+        float px = entry.Right - pw;
+        float py = entry.Top - 6f * scale - ph;
+        px = Math.Clamp(px, ox + 4f * scale, Math.Max(ox + 4f * scale, ox + w - pw - 4f * scale));
+        py = Math.Clamp(py, oy + 4f * scale, Math.Max(oy + 4f * scale, oy + h - ph - 4f * scale));
+        var panel = new System.Drawing.RectangleF(px, py, pw, ph);
+
+        float pad = 14f * scale;
+        float trackX = px + pad;
+        float trackW = Math.Max(1f, pw - pad * 2f);
+        float trackY = py + 44f * scale;
+        var trackHit = new System.Drawing.RectangleF(trackX, trackY - 11f * scale, trackW, 22f * scale);
+        var reset = new System.Drawing.RectangleF(px + pw / 2f - 24f * scale, py + 60f * scale, 48f * scale, 20f * scale);
+        _fontPopover = new FontPopoverLayout(panel, trackHit, reset);
+
+        float radius = Fluent2.CornerLarge * scale;
+        using (var bg = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(255, 255, 255, 240) : Fluent2.C(32, 34, 42, 244)))
+            dc.FillRoundedRectangle(new RoundedRectangle(panel, radius, radius), bg);
+        using (var border = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0, 0, 0, 30) : Fluent2.C(255, 255, 255, 42)))
+            dc.DrawRoundedRectangle(new RoundedRectangle(panel, radius, radius), border, 1f * scale);
+
+        if (_popLabelFormat != null)
+        {
+            using var labelBrush = dc.CreateSolidColorBrush(Fluent2.TextPrimary(s.IsLight));
+            dc.DrawText(spec.Label.Length > 0 ? spec.Label : "字号", _popLabelFormat,
+                new Rect(px + pad, py + 8f * scale, pw * 0.55f, 22f * scale), labelBrush);
+        }
+        if (_buttonFormat != null)
+        {
+            double baseline = spec.Default > 0 ? spec.Default : (spec.Value > 0 ? spec.Value : 1);
+            string valueText = (s.PreviewFontScale / Math.Max(0.01f, (float)baseline)).ToString("0.00") + "×";
+            using var valueBrush = dc.CreateSolidColorBrush(Fluent2.TextSecondary(s.IsLight));
+            dc.DrawText(valueText, _buttonFormat,
+                new Rect(px + pw - pad - 56f * scale, py + 8f * scale, 56f * scale, 22f * scale), valueBrush);
+        }
+
+        double min = spec.Min, max = spec.Max;
+        if (max - min < 0.0001) { min = spec.Value - 0.2; max = spec.Value + 0.2; }
+        float t = (float)Math.Clamp((s.PreviewFontScale - min) / (max - min), 0.0, 1.0);
+        float knobX = trackX + t * trackW;
+        float trackH = 4f * scale;
+        var trackRect = new System.Drawing.RectangleF(trackX, trackY - trackH / 2f, trackW, trackH);
+        using (var groove = dc.CreateSolidColorBrush(Fluent2.ControlTrack(s.IsLight)))
+            dc.FillRoundedRectangle(new RoundedRectangle(trackRect, trackH / 2f, trackH / 2f), groove);
+        if (knobX > trackX + 0.5f)
+        {
+            var filled = new System.Drawing.RectangleF(trackX, trackRect.Y, knobX - trackX, trackH);
+            using var fill = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB, 220));
+            dc.FillRoundedRectangle(new RoundedRectangle(filled, trackH / 2f, trackH / 2f), fill);
+        }
+        float kr = 7f * scale;
+        var knobCenter = new Vector2(knobX, trackY);
+        using (var knobBrush = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, 255)))
+            dc.FillEllipse(new Ellipse(knobCenter, kr, kr), knobBrush);
+        using (var knobRim = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB, 235)))
+            dc.DrawEllipse(new Ellipse(knobCenter, kr, kr), knobRim, 1.5f * scale);
+
+        if (_buttonFormat != null)
+        {
+            using var hintBrush = dc.CreateSolidColorBrush(Fluent2.TextSecondary(s.IsLight));
+            dc.DrawText("小", _buttonFormat, new Rect(px + pad, py + 60f * scale, 40f * scale, 20f * scale), hintBrush);
+            dc.DrawText("大", _buttonFormat, new Rect(px + pw - pad - 40f * scale, py + 60f * scale, 40f * scale, 20f * scale), hintBrush);
+            using var resetBrush = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB, 235));
+            dc.DrawText("复位", _buttonFormat,
+                new Rect(reset.X, reset.Y, reset.Width, reset.Height), resetBrush);
+        }
     }
 
     private bool _disposed;

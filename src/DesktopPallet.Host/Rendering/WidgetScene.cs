@@ -217,6 +217,16 @@ internal sealed class WidgetScene
     public int HoverButton { get; set; } = TrayButton.None;
     public int PressedButton { get; set; } = TrayButton.None;
 
+    /// <summary>
+    /// 通用预览字号倍率（框架中立）：由组件通过 frame.FontScale 声明后，宿主右下外延区提供浮动拖拉条，
+    /// 拖动时本值实时作用于预览区通用样式排版；1 = 基准字号。
+    /// </summary>
+    public float PreviewFontScale { get; set; } = 1f;
+    /// <summary>组件声明的字号规格（null = 不显示右下字号入口与浮动条）。</summary>
+    public WidgetFontScaleSpec? FontScaleSpec { get; set; }
+    /// <summary>字号浮动条当前是否展开。</summary>
+    public bool FontPopoverVisible { get; set; }
+
     /// <summary>拖拽文件经过本托盘时的落点高亮。</summary>
     public bool DropHighlight { get; set; }
 

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
 using DesktopPallet.Core;
@@ -75,6 +76,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         DragItem,
         Scrollbar,
         WidgetItem,
+        FontSlider,
     }
 
     private static readonly Dictionary<IntPtr, WidgetWindow> Instances = new();
@@ -155,6 +157,10 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private WidgetWindow? _dropTarget;
     private bool _hoverTimerOn;
     private ChromeLayout _chrome;
+
+    /// <summary>最近一次从 provider 帧同步到的字号规格 Value（NaN = 尚未同步）。
+    /// 用于把组件持久值初始化到宿主实时倍率，同时避免组件定时 tick 覆盖拖动中的实时值。</summary>
+    private double _fontScaleSyncedValue = double.NaN;
 
 
     // 过渡动画：当前窗口几何 -> 目标几何（按整格/吸附网格），60fps 定时平滑收敛
@@ -600,6 +606,28 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             _scene.TitleCommandId = _externalFrame?.TitleCommandId ?? "";
             _scene.SettingsButtonVisible = _externalFrame?.ShowSettingsButton ?? true;
             _scene.IconBadges = _externalFrame?.IconBadges ?? new Dictionary<string, WidgetIconBadgeSpec>(StringComparer.OrdinalIgnoreCase);
+            // 框架中立字号规格：组件通过 frame.FontScale 声明，宿主只把它映射为「右下入口 + 浮动条」的通用能力。
+            // Value 是组件持久值；仅在首次出现或组件值变化时同步到宿主实时倍率，
+            // 且拖动浮动条期间不同步（否则组件定时 tick 会把正在拖动的实时值拉回旧值）。
+            var fontSpec = _externalFrame?.FontScale;
+            _scene.FontScaleSpec = fontSpec;
+            if (fontSpec != null)
+            {
+                double persisted = fontSpec.Value > 0 ? fontSpec.Value
+                    : (fontSpec.Default > 0 ? fontSpec.Default : 1.0);
+                if (double.IsNaN(_fontScaleSyncedValue) || Math.Abs(persisted - _fontScaleSyncedValue) > 0.0005)
+                {
+                    _fontScaleSyncedValue = persisted;
+                    if (_pressMode != PressMode.FontSlider)
+                        _scene.PreviewFontScale = (float)Math.Clamp(persisted, 0.5, 2.2);
+                }
+            }
+            else
+            {
+                _fontScaleSyncedValue = double.NaN;
+                _scene.PreviewFontScale = 1f;
+                _scene.FontPopoverVisible = false;
+            }
             // 槽位（8 区模型）：1 左上返回 topLeft 由宿主固定绘制区承载；2 上边 top / 5 右下 bottomRight / 8 左边 left
             // 为插件开放区，由 widget 在 frame.Slots 中声明图标别名与命令后宿主绘制并回传命令
             string slotIcon = "", slotCmd = "", slotTooltip = "";
@@ -667,6 +695,10 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             _scene.PluginSlots.Clear();
             _scene.TopButtons.Clear();
             _scene.IconBadges = new Dictionary<string, WidgetIconBadgeSpec>(StringComparer.OrdinalIgnoreCase);
+            _scene.FontScaleSpec = null;
+            _scene.FontPopoverVisible = false;
+            _scene.PreviewFontScale = 1f;
+            _fontScaleSyncedValue = double.NaN;
         }
         _scene.Metrics = _metrics;
         _scene.Columns = cols;
@@ -1052,7 +1084,16 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
           .Append('|').Append(_scene.HoverIndex).Append(',').Append(_scene.HoverButton)
           .Append(',').Append(_scene.PointerX).Append(',').Append(_scene.PointerY)
           .Append(',').Append(_scene.SelectedIndex).Append(',').Append(_scene.PressedButton)
-          .Append(',').Append(_scene.DragFromIndex).Append(',').Append(_scene.DragToIndex);
+          .Append(',').Append(_scene.DragFromIndex).Append(',').Append(_scene.DragToIndex)
+          // 字号浮动条状态必须纳入签名：拖动实时倍率 / 浮层展开都会改变画面，
+          // 否则空闲降载会跳过这一帧，浮动条不出现、拖拉不跟手。
+          .Append('|').Append(_scene.PreviewFontScale.ToString("0.###", CultureInfo.InvariantCulture))
+          .Append('|').Append(_scene.FontPopoverVisible ? 1 : 0)
+          .Append('|').Append(_scene.FontScaleSpec != null
+              ? _scene.FontScaleSpec.Value.ToString("0.###", CultureInfo.InvariantCulture) + ','
+                + _scene.FontScaleSpec.Default.ToString("0.###", CultureInfo.InvariantCulture) + ','
+                + _scene.FontScaleSpec.CommandId + ',' + _scene.FontScaleSpec.Label
+              : "-");
         foreach (var kv in _scene.IconBadges) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Glyph).Append(':').Append(kv.Value.Text);
         foreach (var kv in _scene.PluginSlots) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Icon).Append(':').Append(kv.Value.CommandId);
         for (int t = 0; t < _scene.TopButtons.Count; t++) sb.Append('|').Append(_scene.TopButtons[t].Icon).Append(':').Append(_scene.TopButtons[t].CommandId);
@@ -1651,6 +1692,17 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         var shellResult = HandleShellMessage(hWnd, msg, wParam, lParam, out bool shellHandled);
         if (shellHandled) return shellResult;
 
+        // 字号浮动条「失焦收起」（双触发之二）：窗口停用 / 失去焦点时关闭浮层。
+        // 托盘窗口带 WS_EX_NOACTIVATE，最可靠的失焦信号是 WM_MOUSELEAVE → OnPointerLeave；
+        // 这里补齐 WM_ACTIVATE(WA_INACTIVE) / WM_KILLFOCUS，覆盖系统激活变化。
+        // 不拦截 WM_CAPTURECHANGED：ReleaseCapture 会同步回送该消息，会误把松手当成失焦。
+        if (_scene.FontPopoverVisible && _pressMode != PressMode.FontSlider
+            && (msg == Win32.WM_KILLFOCUS
+                || (msg == Win32.WM_ACTIVATE && (wParam.ToInt64() & 0xFFFF) == 0)))
+        {
+            CloseFontPopover("blur");
+        }
+
         switch (msg)
         {
             case Win32.WM_PAINT:
@@ -1915,6 +1967,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         }
         if (btn == TrayButton.Title && _external != null && string.IsNullOrWhiteSpace(_externalFrame?.TitleCommandId))
             return TrayButton.None;
+        // 宿主通用字号入口：仅在组件声明 frame.FontScale 时参与命中（与渲染端 ChromeButtonEnabled 同源）。
+        if (btn == TrayButton.FontScale && _scene.FontScaleSpec == null)
+            return TrayButton.None;
         return btn;
     }
 
@@ -1926,8 +1981,11 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _scene.PointerY = -1;
         _scene.HoverIndex = -1;
         _scene.HoverButton = TrayButton.None;
+        // 失焦收起：指针离开托盘即关闭字号浮动条（拖动轨道期间不收起）。
+        bool popoverClosed = _scene.FontPopoverVisible && _pressMode != PressMode.FontSlider;
+        if (popoverClosed) _scene.FontPopoverVisible = false;
         // 光晕随光标消失：即使此前未命中任何项，也需重绘清除最后一帧光晕
-        if (hadPointer) RenderNow("hover-leave");
+        if (hadPointer || popoverClosed) RenderNow("hover-leave");
     }
 
     private bool HitScrollbar(int x, int y)
@@ -2054,10 +2112,95 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         Log($"resize-start: edges={edges} cols={_resizeStartCols} rows={_resizeStartRows}");
     }
 
+    /// <summary>收起字号浮动条（双触发之一：点击外部 / 失焦）。返回是否真的发生了收起。</summary>
+    private bool CloseFontPopover(string reason)
+    {
+        if (!_scene.FontPopoverVisible) return false;
+        _scene.FontPopoverVisible = false;
+        _renderDirty = true;
+        Log($"font-popover-close: {reason}");
+        RenderNow("font-popover-close");
+        return true;
+    }
+
+    /// <summary>按画布 X 把浮动条轨道位置映射为实时字号倍率（与 DrawFontPopover 的 knob 计算严格互逆）。
+    /// FontPopoverLayout 全部为画布坐标，与 ClientXY(lParam) 同源，无需二次换算。</summary>
+    private void ApplyFontScaleFromTrack(float canvasX)
+    {
+        var spec = _scene.FontScaleSpec;
+        if (spec == null) return;
+        var pop = _renderer?.FontPopover ?? FontPopoverLayout.Empty;
+        if (pop.Track.Width <= 1f) return;
+        double min = spec.Min, max = spec.Max;
+        if (max - min < 0.0001) { min = spec.Value - 0.2; max = spec.Value + 0.2; }
+        float t = Math.Clamp((canvasX - pop.Track.X) / pop.Track.Width, 0f, 1f);
+        float v = (float)(min + t * (max - min));
+        if (Math.Abs(v - _scene.PreviewFontScale) < 0.0005f) return;
+        _scene.PreviewFontScale = v;
+        _renderDirty = true;
+        RenderNow("font-slider");
+    }
+
+    /// <summary>把当前实时倍率按 CommandId 回传给组件持久化（每实例隔离）。</summary>
+    private void CommitFontScale()
+    {
+        var spec = _scene.FontScaleSpec;
+        if (spec == null) return;
+        if (string.IsNullOrWhiteSpace(spec.CommandId))
+        {
+            RenderNow("font-slider-end");
+            return;
+        }
+        string val = _scene.PreviewFontScale.ToString("0.###", CultureInfo.InvariantCulture);
+        // 组件下一帧的 Value 即本次提交值：预先记录，避免 UpdateLayout 再触发一次同值同步。
+        _fontScaleSyncedValue = _scene.PreviewFontScale;
+        Log($"font-scale-commit: {val}");
+        InvokeWidgetCommand(spec.CommandId, val);
+    }
+
+    /// <summary>复位到组件声明的 Default，并即时持久化（浮动条保持展开）。</summary>
+    private void ResetFontScale()
+    {
+        var spec = _scene.FontScaleSpec;
+        if (spec == null) return;
+        double baseline = spec.Default > 0 ? spec.Default : (spec.Value > 0 ? spec.Value : 1.0);
+        float v = (float)Math.Clamp(baseline, 0.5, 2.2);
+        _scene.PreviewFontScale = v;
+        _renderDirty = true;
+        Log($"font-scale-reset: {v:0.###}");
+        RenderNow("font-reset");
+        CommitFontScale();
+    }
+
     private void OnLButtonDown(IntPtr lParam)
     {
         var (cx, cy) = ClientXY(lParam);       // 画布坐标（= 屏幕 − 画布原点）
         var (x, y) = CanvasToElem(cx, cy);     // 命中用元素内坐标（与绘制相对同一原点）
+
+        // 字号浮动条优先命中：面板/轨道/复位均在画布坐标，与 _renderer.FontPopover 同源。
+        // 放在 resize 边缘与 chrome 命中之前，避免贴右下的面板被边缘缩放或插件槽位抢走。
+        var pop = _renderer?.FontPopover ?? FontPopoverLayout.Empty;
+        if (pop.Visible && _scene.FontPopoverVisible)
+        {
+            if (pop.Track.Contains(cx, cy))
+            {
+                _pressMode = PressMode.FontSlider;
+                _dragMoved = false;
+                Win32.GetCursorPos(out _pressCursor);
+                Win32.SetCapture(_hwnd);
+                ApplyFontScaleFromTrack(cx);
+                return;
+            }
+            if (pop.Reset.Contains(cx, cy))
+            {
+                ResetFontScale();
+                return;
+            }
+            if (pop.Panel.Contains(cx, cy)) return;   // 面板内空白：保持展开，消费本次点击
+            // 点击外部：双触发收起之一，收起后本次点击不再向下传递（light dismiss）。
+            CloseFontPopover("click-outside");
+            return;
+        }
 
         int edges = HitResizeEdges(x, y);
         if (edges != 0)
@@ -2259,6 +2402,11 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 case PressMode.Scrollbar:
                     var track = _chrome.ScrollTrack;
                     SetScrollFromTrack(Math.Clamp((cx - track.X) / Math.Max(1f, track.Height), 0f, 1f));
+                    return;
+
+                case PressMode.FontSlider:
+                    // 画布坐标直入：轨道矩形本身是画布坐标，与登记/绘制同源，实时重绘预览字号。
+                    ApplyFontScaleFromTrack(cx);
                     return;
             }
         }
@@ -2578,6 +2726,11 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             case PressMode.Scrollbar:
                 RenderNow("scroll-end");
                 break;
+            case PressMode.FontSlider:
+                // 松手后值稳定：回传组件命令持久化（每实例隔离）；浮动条仍保持展开，
+                // 由「点击外部 / 失焦」双触发收起。
+                CommitFontScale();
+                break;
             case PressMode.WidgetItem:
                 if (_dragMoved)
                 {
@@ -2675,6 +2828,16 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 Log("change-path-requested");
                 ChangePathRequested?.Invoke(_args.Id);
                 break;
+            case TrayButton.FontScale:
+                // 宿主通用字号入口：切换浮动条，不回传组件命令（值稳定后才由 FinalizePress/Reset 回传）。
+                if (_scene.FontScaleSpec != null)
+                {
+                    _scene.FontPopoverVisible = !_scene.FontPopoverVisible;
+                    _renderDirty = true;
+                    Log($"font-popover: {(_scene.FontPopoverVisible ? "open" : "close")}");
+                    RenderNow("font-popover");
+                }
+                break;
             default:
                 if (button >= TrayButton.TopGroupBase && button < TrayButton.TopGroupBase + TrayButton.TopGroupMax)
                 {
@@ -2718,6 +2881,20 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private void OnLButtonDblClk(IntPtr lParam)
     {
         var (x, y) = ClientXY(lParam);
+        // 浮动条展开时优先消费双击（CS_DBLCLKS 会把第二击变成 DBLCLK 而非 DOWN/UP），
+        // 否则快速点击轨道会漏掉一次倍率提交。
+        if (_scene.FontPopoverVisible)
+        {
+            var fpop = _renderer?.FontPopover ?? FontPopoverLayout.Empty;
+            if (fpop.Visible)
+            {
+                if (fpop.Reset.Contains(x, y)) { ResetFontScale(); return; }
+                if (fpop.Track.Contains(x, y)) { ApplyFontScaleFromTrack(x); CommitFontScale(); return; }
+                if (fpop.Panel.Contains(x, y)) return;
+                CloseFontPopover("click-outside");
+                return;
+            }
+        }
         if (_external != null)
         {
             // 外部组件：窗口类带 CS_DBLCLKS 时，系统把第二击变成 WM_LBUTTONDBLCLK 而不再发 WM_LBUTTONDOWN/UP，
@@ -2750,6 +2927,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private void OnRButtonUp(IntPtr lParam)
     {
         var (x, y) = ClientXY(lParam);
+        // 右键菜单属于「失焦/点击外部」，先收起浮动条再走 Shell 菜单路径。
+        if (_scene.FontPopoverVisible) CloseFontPopover("context-menu");
         int index = HitTestItem(x, y);
         Win32.GetCursorPos(out var pt);
 

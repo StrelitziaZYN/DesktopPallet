@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using DesktopPallet.Core;
@@ -17,6 +18,10 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
 {
     private const string KeyOrder = "notes.order";
     private const string KeyActive = "notes.active";
+    private const string KeyFontScale = "notes.fontScale";
+    private const double DefaultFontScale = 1.15;
+    private const double FontScaleMin = 0.8;
+    private const double FontScaleMax = 1.8;
     private const int MaxLines = 200;
     private const int MaxLineChars = 200;
 
@@ -27,6 +32,8 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
     private string _content = "";
     private string _contentStamp = "";
     private bool _listMode;
+    // 预览字号倍率：持久化在实例级 store（每实例隔离），随帧下发给宿主作为浮动条初值。
+    private double _fontScale = DefaultFontScale;
 
     public override string Kind => "native";
 
@@ -37,6 +44,7 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
             ? ConfigPaths.SafeDirName(InstanceId)
             : ConfigPaths.SafeDirName(Descriptor.Id);
         _notesDir = Path.Combine(ConfigPaths.RootDirectory, "widget-data", scope, "notes");
+        _fontScale = ReadFontScale();
         EmitLog($"provider started: {Descriptor.Id} instance={InstanceId} dir={_notesDir}");
         EnsureLoaded();
     }
@@ -50,6 +58,15 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
             ? null : JsonSerializer.Deserialize(init.Instance, SdkJsonContext.Default.WidgetInstanceConfig);
 
     private string NotePath(string id) => Path.Combine(_notesDir, ConfigPaths.SafeDirName(id) + ".md");
+
+    /// <summary>从实例级 store 读取持久化的预览字号倍率；缺省/非法时回落到默认基准。</summary>
+    private double ReadFontScale()
+    {
+        string raw = _store.GetString(KeyFontScale, "");
+        return double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double v)
+            ? Math.Clamp(v, FontScaleMin, FontScaleMax)
+            : DefaultFontScale;
+    }
 
     private static string StampOf(string path)
     {
@@ -164,12 +181,24 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
         int rows = Math.Max(1, _liveRows > 0 ? _liveRows : (_instance?.Rows ?? Descriptor.Rows));
         string title = TitleOf(_content);
         frame.Title = title;
-        frame.Status = $"{_order.IndexOf(_activeId) + 1}/{_order.Count} · 系统编辑器中打开";
+        frame.Status = $"{_order.IndexOf(_activeId) + 1}/{_order.Count} · 只读预览";
         frame.Items.Clear();
         // 整个合并单元格 = 单一只读预览区：标准解析由 ProviderSdk 共享组件完成，
         // 本组件只把解析结果映射为框架中立的通用显示原语（Block/Level/TextStyles），
         // 宿主按原语做通用绘制、不认识 Markdown 语义，也不创建任何原生编辑控件。
-        // 点击任意块（或标题栏 titleCommand）回传 notes.openExternal，由系统默认编辑器打开 .md 文件。
+        // 预览内容不参与交互、不画悬停反馈、不触发进入编辑器；仅标题栏 titleCommand 是唯一打开路径。
+        // 字号倍率：本组件持久化到实例级 store，随帧下发给宿主作为浮动条初值；宿主拖动后回传命令落盘。
+        frame.FontScale = new WidgetFontScaleSpec
+        {
+            Value = _fontScale,
+            Default = DefaultFontScale,
+            Min = FontScaleMin,
+            Max = FontScaleMax,
+            CommandId = "notes.fontScale",
+            Icon = "Aa",
+            Tooltip = Manifest.Text("notes.fontSize", "字号"),
+            Label = Manifest.Text("notes.fontSize", "字号"),
+        };
         string text = _content.Replace("\r\n", "\n").Replace('\r', '\n');
         var item = new WidgetFrameItem
         {
@@ -177,7 +206,6 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
             SpanCols = cols,
             SpanRows = rows,
             CellAnchor = "topLeft",
-            CommandId = "notes.openExternal",
             Elements = new List<WidgetFrameElement>(),
         };
         foreach (var block in MarkdownParser.Parse(text))
@@ -187,10 +215,9 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
                 Text = block.Text,
                 Block = block.Kind,
                 Level = block.Level,
-                FontScale = block.FontScale * 1.15,
+                FontScale = block.FontScale,
                 ListRowHeight = block.RowHeight,
                 CellAnchor = "centerLeft",
-                CommandId = "notes.openExternal",
             };
             if (block.Spans.Count > 0)
             {
@@ -309,10 +336,22 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
                 LoadActiveContent(force: true);
                 return new WidgetResult { Handled = true };
             }
+            if (id == "notes.fontScale")
+            {
+                // 宿主浮动条拖动稳定后回传新倍率：持久化到实例级 store，下一帧据此更新预览。
+                string raw = command?.Args ?? "";
+                if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double v))
+                {
+                    _fontScale = Math.Clamp(v, FontScaleMin, FontScaleMax);
+                    _store.SetString(KeyFontScale, _fontScale.ToString("0.###", CultureInfo.InvariantCulture));
+                    EmitLog($"notes-font-scale: {_fontScale:0.###}");
+                }
+                return new WidgetResult { Handled = true };
+            }
             if (id == "notes.openExternal")
             {
                 // 只预览 + 外部编辑器：由 Windows 系统默认关联决定打开 .md 的程序，不指定编辑器。
-                // 标题栏 ui.titleCommand 与正文整区只读预览元素共用此命令。
+                // 仅标题栏 ui.titleCommand 触发此命令；正文只读预览不参与交互。
                 string path = NotePath(_activeId);
                 try
                 {
