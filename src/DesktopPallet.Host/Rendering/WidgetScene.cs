@@ -89,6 +89,8 @@ internal sealed class WidgetSceneElement
     public float FontScale { get; init; } = 1f;
     /// <summary>清单行固定高度（字号倍数，0 = 普通元素）：宿主按此顺序自动紧挨排列。</summary>
     public float ListRowHeight { get; init; }
+    /// <summary>清单行文本溢出策略：空/grow = 按换行结果撑高；ellipsis = 固定行高、居中换行、末行省略。</summary>
+    public string TextOverflow { get; init; } = "";
     /// <summary>组件声明的通用行内样式段（字号/粗体/斜体/等宽/删除线），只读渲染。</summary>
     public List<WidgetTextStyle>? TextStyles { get; init; }
     /// <summary>通用块级语义（paragraph/heading/list/quote/code/rule/task 等），宿主只按枚举排版。</summary>

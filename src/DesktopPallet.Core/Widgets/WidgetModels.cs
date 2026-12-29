@@ -242,6 +242,13 @@ public sealed class WidgetFrameElement
     /// </summary>
     public double ListRowHeight { get; set; }
     /// <summary>
+    /// 清单行文本溢出策略（框架中立，仅 ListRowHeight &gt; 0 时生效）：
+    /// 空 / "grow"（默认）= 行矩形按自动换行后的实际高度撑高，完整显示、不省略；
+    /// "ellipsis" = 行高固定为 ListRowHeight 声明值，文本左对齐垂直居中自动换行，
+    /// 超出可用高度时在末行末尾显示省略号。宿主只解释「撑高 / 固定 + 省略」这一通用排版行为。
+    /// </summary>
+    public string TextOverflow { get; set; } = "";
+    /// <summary>
     /// 通用行内样式段（框架中立、只读）：组件按自身语法声明字符区间的字号与通用字形样式，
     /// 宿主只按段应用通用样式、不认识任何插件语义。Start/Length 为元素 Text 的 UTF-16 下标。
     /// </summary>

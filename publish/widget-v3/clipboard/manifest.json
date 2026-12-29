@@ -1,0 +1,52 @@
+{
+  "id": "dp.clipboard",
+  "name": "剪贴板历史",
+  "description": "自动记录最近 20 条复制的文本，每条占一行；文本左对齐垂直居中自动换行，显示不下的在文末用省略号，图片等非文本内容不加入历史；点击任一条写回系统剪贴板。",
+  "author": "DesktopPallet",
+  "version": "1.0.0",
+  "kind": "clipboard",
+  "icon": "glyph:E77F",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 63,
+  "columns": 4,
+  "rows": 4,
+  "intervalMs": 500,
+  "ui": {
+    "title": "剪贴板历史",
+    "icon": "glyph:E77F",
+    "emptyText": "复制文本后在此显示历史",
+    "showSettingsButton": false,
+    "status": "点击写回",
+    "primitives": [
+      {
+        "type": "text",
+        "text": "剪贴板历史",
+        "spanCols": 4,
+        "spanRows": 4,
+        "cellAnchor": "topLeft"
+      }
+    ]
+  },
+  "zones": {
+    "top": {
+      "buttons": [
+        {
+          "icon": "glyph:E74D",
+          "commandId": "clipboard.clear",
+          "tooltip": "清空历史"
+        }
+      ]
+    }
+  },
+  "texts": {
+    "clipboard.status": "点击写回",
+    "clipboard.empty": "复制文本后在此显示历史",
+    "clipboard.copied": "已写回剪贴板",
+    "clipboard.cleared": "已清空历史"
+  },
+  "provider": {
+    "kind": "native",
+    "file": "provider.exe"
+  }
+}

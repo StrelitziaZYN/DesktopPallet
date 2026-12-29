@@ -28,3 +28,6 @@ publish/widget-v3/media-control/*
 !publish/widget-v3/system-resource/
 publish/widget-v3/system-resource/*
 !publish/widget-v3/system-resource/manifest.json
+!publish/widget-v3/clipboard/
+publish/widget-v3/clipboard/*
+!publish/widget-v3/clipboard/manifest.json

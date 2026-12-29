@@ -91,6 +91,7 @@ internal static class WidgetSceneBuilder
                         ContentWidthRatio = fe.ContentWidthRatio is > 0 and <= 1 ? (float)fe.ContentWidthRatio : 1f,
                         FontScale = fe.FontScale is > 0 and <= 3 ? (float)fe.FontScale : 1f,
                         ListRowHeight = fe.ListRowHeight is > 0 and <= 6 ? (float)fe.ListRowHeight : 0f,
+                        TextOverflow = fe.TextOverflow ?? "",
                         TextStyles = fe.TextStyles,
                         Block = fe.Block ?? "",
                         Level = Math.Clamp(fe.Level, 0, 6),

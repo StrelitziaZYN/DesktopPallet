@@ -377,17 +377,22 @@ internal sealed class WidgetRenderer : IDisposable
         return fmt;
     }
 
-    /// <summary>清单行格式：左对齐、顶部对齐、自动换行；行高由组件按字号倍数声明，宿主按换行结果自动撑高。</summary>
-    private IDWriteTextFormat GetListRowFormat(float fontScale, float scale)
+    /// <summary>
+    /// 清单行格式：左对齐、自动换行。grow 模式顶部对齐且不裁剪（行矩形按换行结果撑高）；
+    /// ellipsis 模式垂直居中并声明字符级 trimming，配合固定行高的布局矩形在末行末尾显示省略号。
+    /// </summary>
+    private IDWriteTextFormat GetListRowFormat(float fontScale, float scale, bool ellipsis)
     {
         float fs = Math.Clamp(fontScale, 0.5f, 3f);
-        string key = $"{(int)Math.Round(fs * 100)}|{scale:0.##}";
+        string key = $"{(int)Math.Round(fs * 100)}|{scale:0.##}|{(ellipsis ? "E" : "G")}";
         if (_listRowFormats.TryGetValue(key, out var cached)) return cached;
         var fmt = _pool.DWriteFactory.CreateTextFormat(_textFont, FontWeight.Normal, FontStyle.Normal,
             FontStretch.Normal, Fluent2.FontSizeBody * scale * fs);
         fmt.WordWrapping = WordWrapping.Wrap;
         fmt.TextAlignment = TextAlignment.Leading;
-        fmt.ParagraphAlignment = ParagraphAlignment.Near;
+        fmt.ParagraphAlignment = ellipsis ? ParagraphAlignment.Center : ParagraphAlignment.Near;
+        if (ellipsis)
+            fmt.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
         _listRowFormats[key] = fmt;
         return fmt;
     }
@@ -429,7 +434,16 @@ internal sealed class WidgetRenderer : IDisposable
             }
             float textX = x + pad + indent;
             float textW = Math.Max(1f, w - pad * 2f - indent);
-            if (el.TextStyles is { Count: > 0 })
+            bool ellipsis = string.Equals(el.TextOverflow, "ellipsis", StringComparison.OrdinalIgnoreCase);
+            if (ellipsis)
+            {
+                // 固定行高：布局矩形高度 = 行高，DWrite 对超出可见行的末行按 trimming 补省略号；
+                // ParagraphAlignment.Center 使不足整行高的文本垂直居中（与 TextBlock 的标准组合一致）。
+                var fmt = GetListRowFormat(fs, scale, ellipsis: true);
+                using var layout = _pool.DWriteFactory.CreateTextLayout(el.Text, fmt, textW, Math.Max(1f, h));
+                dc.DrawTextLayout(new Vector2(textX, y), layout, brush);
+            }
+            else if (el.TextStyles is { Count: > 0 })
             {
                 var layout = CreateStyledLayout(el.Text, textW, h, el, scale);
                 dc.DrawTextLayout(new Vector2(textX, y), layout, brush);
@@ -437,7 +451,7 @@ internal sealed class WidgetRenderer : IDisposable
             }
             else
             {
-                dc.DrawText(el.Text, GetListRowFormat(fs, scale), new Rect(textX, y, textW, h), brush);
+                dc.DrawText(el.Text, GetListRowFormat(fs, scale, ellipsis: false), new Rect(textX, y, textW, h), brush);
             }
         }
         dc.PopAxisAlignedClip();
@@ -494,6 +508,8 @@ internal sealed class WidgetRenderer : IDisposable
     private float MeasureListRowHeight(WidgetSceneElement el, float w, float scale)
     {
         if (w <= 1f || string.IsNullOrEmpty(el.Text)) return 0f;
+        // 固定行高 + 末尾省略模式不撑高，测量无意义。
+        if (string.Equals(el.TextOverflow, "ellipsis", StringComparison.OrdinalIgnoreCase)) return 0f;
         string block = (el.Block ?? "").Trim().ToLowerInvariant();
         if (block == "rule") return 0f;
         // 与 DrawListRow 的内边距 / 缩进 / 行内宽度口径逐项一致。
@@ -515,7 +531,7 @@ internal sealed class WidgetRenderer : IDisposable
             }
             else
             {
-                var fmt = GetListRowFormat(fs, scale);
+                var fmt = GetListRowFormat(fs, scale, ellipsis: false);
                 using var layout = _pool.DWriteFactory.CreateTextLayout(el.Text, fmt, textW, 4096f);
                 height = layout.Metrics.Height;
             }
@@ -1191,7 +1207,8 @@ internal sealed class WidgetRenderer : IDisposable
                             float rowPadX = InlineEditPad * scale;
                             ex = rx + rowPadX;
                             ew = Math.Max(0f, rw - rowPadX * 2f);
-                            // 自动换行：把固定行高撑高到实际排版高度，避免字号放大后换行出的行被单行矩形裁掉。
+                            // grow 模式按自动换行结果撑高，避免放大字号后换行出的行被单行矩形裁掉；
+                            // ellipsis 模式测量返回 0，保持 ListRowHeight 声明的固定行高。
                             float needed = MeasureListRowHeight(el, ew, scale);
                             float rowH = Math.Max(declaredH, needed + 1f * scale);
                             ey = ry + listCursorY;

@@ -1115,7 +1115,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                       .Append(',').Append(e.Fractional ? 1 : 0).Append(',').Append(e.CellAnchor)
                       .Append(',').Append(e.FontScale.ToString("0.##"))
                       .Append(',').Append(e.Block ?? "").Append(',').Append(e.Level)
-                      .Append(',').Append(e.TextStyles?.Count ?? 0);
+                      .Append(',').Append(e.TextStyles?.Count ?? 0)
+                      .Append(',').Append(e.ListRowHeight.ToString("0.##"))
+                      .Append(',').Append(e.TextOverflow);
             sb.Append('~').Append(_renderer != null && _renderer.HasBitmap(it.CoverPath.Length > 0 ? it.CoverPath : it.Path) ? 1 : 0);
         }
         return sb.ToString();
