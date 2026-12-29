@@ -43,13 +43,15 @@ internal static class HoverHighlight
     /// 透镜出现的 swell 收敛：参考组件库 hover 弹簧（HOVER_SCALE 1.04 / HOVER_GROW 0.08，
     /// 宽高相位不同），从略大的玻璃体以 easeOutCubic 收敛到目标单元格。
     /// </summary>
-    public static HoverHighlightState InterpolateLens(RectangleF target, float progress, float scale, bool strong)
+    public static HoverHighlightState InterpolateLens(RectangleF target, float progress, float scale, bool strong,
+        float expandY = 10f)
     {
         float t = Math.Clamp(progress, 0f, 1f);
         float eased = 1f - (1f - t) * (1f - t) * (1f - t);
         float s = Math.Max(0.5f, scale);
         float ex = 6f * s * (1f - eased);
-        float ey = 10f * s * (1f - eased);
+        // expandY=0 用于紧挨排列的清单行：保留水平收敛与渐入动画，竖向不外扩覆盖相邻行。
+        float ey = Math.Clamp(expandY, 0f, 20f) * s * (1f - eased);
         var rect = new RectangleF(
             target.X - ex,
             target.Y - ey,
@@ -217,10 +219,12 @@ internal sealed class HoverHighlightGroup
         => UseCore(key, target, scale, strong, false);
 
     /// <summary>透镜 swell 收敛（宽高不同幅度），用于悬浮单元格的 clear glass lens。</summary>
-    public HoverHighlightState UseLens(string key, RectangleF target, float scale, bool strong = false)
-        => UseCore(key, target, scale, strong, true);
+    public HoverHighlightState UseLens(string key, RectangleF target, float scale, bool strong = false,
+        float expandY = 10f)
+        => UseCore(key, target, scale, strong, true, expandY);
 
-    private HoverHighlightState UseCore(string key, RectangleF target, float scale, bool strong, bool lens)
+    private HoverHighlightState UseCore(string key, RectangleF target, float scale, bool strong, bool lens,
+        float expandY = 10f)
     {
         _seen.Add(key);
         if (!_entries.TryGetValue(key, out var entry))
@@ -237,7 +241,7 @@ internal sealed class HoverHighlightGroup
         float progress = (float)Math.Clamp(ms / HoverHighlight.FocusDurationMs, 0.0, 1.0);
         if (progress < 1f) Active = true;
         return lens
-            ? HoverHighlight.InterpolateLens(entry.Target, progress, scale, strong)
+            ? HoverHighlight.InterpolateLens(entry.Target, progress, scale, strong, expandY)
             : HoverHighlight.Interpolate(entry.Target, progress, scale, strong);
     }
 

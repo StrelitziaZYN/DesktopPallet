@@ -18,6 +18,8 @@ internal sealed class WidgetSceneItem
 
     // ---- 外部组件（WidgetFrame）扩展字段；文件夹托盘保持默认值，绘制行为不变 ----
     public string SubText { get; init; } = "";
+    /// <summary>值字段的常驻后缀（如「分钟」）：与数值字段拼接显示，插件选项值保持纯数值。</summary>
+    public string ValueSuffix { get; init; } = "";
     public string IconKey { get; init; } = "";
     public double Value { get; init; } = -1;
     public string CommandId { get; init; } = "";
@@ -68,8 +70,8 @@ internal sealed class WidgetSceneElement
     public int Row { get; init; }
     public int SpanCols { get; init; }
     public int SpanRows { get; init; }
-    /// <summary>元素自身内容（空串/-1/空图标表示沿用所在条目的默认内容）。</summary>
-    public string Text { get; init; } = "";
+    /// <summary>元素自身内容（空串/-1/空图标表示沿用所在条目的默认内容）；内联编辑期由宿主就地更新。</summary>
+    public string Text { get; set; } = "";
     public string SubText { get; init; } = "";
     public string Icon { get; init; } = "";
     public double Value { get; init; } = -1;
@@ -81,8 +83,22 @@ internal sealed class WidgetSceneElement
     public bool IconOnly { get; init; }
     /// <summary>元素内容在自身矩形内的九宫格锚点；空时沿用所在条目。</summary>
     public string CellAnchor { get; init; } = "";
+    /// <summary>元素内容框占自身矩形宽度的比例（0..1，默认 1）。</summary>
+    public float ContentWidthRatio { get; init; } = 1f;
+    /// <summary>声明式内联编辑：宿主在该元素上直接绘制文本与光标，不创建原生文本框。</summary>
+    public bool Editable { get; init; }
+    /// <summary>元素文本字号比例（默认 1）。</summary>
+    public float FontScale { get; init; } = 1f;
+    /// <summary>清单行固定高度（字号倍数，0 = 普通元素）：宿主按此顺序自动紧挨排列。</summary>
+    public float ListRowHeight { get; init; }
+    /// <summary>可编辑文本块的行距倍数（默认 1.35）。</summary>
+    public float LineHeightScale { get; init; } = 1.35f;
+    /// <summary>组件声明的可编辑文本通用格式段（字号比例/粗体）。</summary>
+    public List<WidgetEditableStyle>? EditableStyles { get; init; }
     /// <summary>通用控件语义（toggle / button / status）；空表示按通用元素渲染。</summary>
     public string Control { get; init; } = "";
+    /// <summary>值字段的常驻后缀（如「分钟」）：与文本字段（数值）在同一行拼接显示，插件选项值保持纯数值。</summary>
+    public string ValueSuffix { get; init; } = "";
 }
 
 /// <summary>插件开放区槽位（8 区模型 2/5/8）：由 widget 通过 frame.Slots 声明，宿主绘制并回传命令。</summary>
@@ -203,6 +219,14 @@ internal sealed class WidgetScene
 
     /// <summary>拖拽文件经过本托盘时的落点高亮。</summary>
     public bool DropHighlight { get; set; }
+
+    /// <summary>托盘内联编辑态：宿主自绘光标，不出现文本框。</summary>
+    public bool InlineEditActive { get; set; }
+    public int InlineEditItem { get; set; } = -1;
+    public int InlineEditElement { get; set; } = -1;
+    /// <summary>光标在可编辑文本缓冲区中的 UTF-16 字符下标。</summary>
+    public int InlineEditCaret { get; set; }
+    public bool InlineCaretVisible { get; set; }
 
     public bool IsEmpty { get; set; }
     public string EmptyText { get; set; } = "";

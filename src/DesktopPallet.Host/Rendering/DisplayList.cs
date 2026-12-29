@@ -206,7 +206,8 @@ internal sealed class DisplayList
     /// 键 → Id 的映射跨帧稳定，保证动画状态机与条目表身份一致。
     /// </summary>
     public HoverHighlightState HoverState(string key, RectangleF rect, float scale,
-        bool strong = false, bool lens = false, DisplayEntryKind kind = DisplayEntryKind.Overlay)
+        bool strong = false, bool lens = false, DisplayEntryKind kind = DisplayEntryKind.Overlay,
+        float lensExpandY = 10f)
     {
         int id = ResolveId(key);
         if (_byId.TryGetValue(id, out int idx))
@@ -219,7 +220,7 @@ internal sealed class DisplayList
             Add(id, kind, rect, key);
         }
         return lens
-            ? _hover.UseLens(key, rect, scale, strong)
+            ? _hover.UseLens(key, rect, scale, strong, lensExpandY)
             : _hover.Use(key, rect, scale, strong);
     }
 }

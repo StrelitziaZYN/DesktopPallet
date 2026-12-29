@@ -69,7 +69,9 @@ public static class ProviderRunner
                         break;
                     case "invoke":
                         if (provider == null) throw new InvalidOperationException("provider not initialized");
-                        resp.Result = JsonSerializer.Serialize(provider.Invoke(req.Command),
+                        var cmd = new WidgetCommand { Id = req.Command ?? "", Args = req.CommandArgs ?? "" };
+                        resp.Result = JsonSerializer.Serialize(
+                            provider is IWidgetCommandProvider cp ? cp.Invoke(cmd) : provider.Invoke(cmd.Id),
                             WidgetJsonContext.Default.WidgetResult);
                         break;
                     case "tick":

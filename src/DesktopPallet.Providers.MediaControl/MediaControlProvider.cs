@@ -157,6 +157,7 @@ internal sealed class MediaControlProvider : DeclarativeFrameEngine, IWidgetProv
             {
                 Col = 1, Row = 0, SpanCols = infoCols, SpanRows = 1,
                 Text = title, SubText = artist, Value = progress,
+                ContentWidthRatio = 0.8,
                 Anim = new WidgetAnimDef { Type = "marquee", Speed = DefaultAnimSpeed("marquee"), Running = true },
             });
             item = new WidgetFrameItem
@@ -184,6 +185,7 @@ internal sealed class MediaControlProvider : DeclarativeFrameEngine, IWidgetProv
                 {
                     Col = 0, Row = coverN, SpanCols = coverN, SpanRows = 1,
                     Text = title, SubText = artist, Value = progress,
+                    ContentWidthRatio = 0.8,
                     Anim = new WidgetAnimDef { Type = "marquee", Speed = DefaultAnimSpeed("marquee"), Running = true },
                 });
             }

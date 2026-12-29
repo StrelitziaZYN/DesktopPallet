@@ -29,6 +29,18 @@ internal sealed class WidgetRenderer : IDisposable
     /// <summary>跑马灯首尾停顿占整个循环周期的比例（每端 1 秒 / 默认 ~8 秒循环 ≈ 1/8）。</summary>
     private const float MarqueePauseFraction = 0.125f;
 
+    /// <summary>可编辑元素的左右内边距（逻辑像素倍数）：整块编辑区与光标定位共用同一基准。</summary>
+    public const float InlineEditPad = 12f;
+
+    /// <summary>条目是否包含可编辑元素：整块文本编辑区不参与任何悬停高光、 tooltip 与玻璃透镜反馈，仅显示输入光标。</summary>
+    private static bool IsEditableItem(WidgetSceneItem item)
+    {
+        if (item.Elements == null) return false;
+        for (int i = 0; i < item.Elements.Count; i++)
+            if (item.Elements[i].Editable) return true;
+        return false;
+    }
+
     private readonly IntPtr _hwnd;
     // 与对话框共用的单一绘制引擎：进程级设备池 + D2D DeviceContext + DComp 合成交换链。
     private readonly GlassSurface _surface;
@@ -58,6 +70,19 @@ internal sealed class WidgetRenderer : IDisposable
     private float _titleMeasureScale = -1f;
     private float _titleMeasureWidth;
     private readonly Dictionary<string, float> _labelHeightCache = new(StringComparer.Ordinal);
+    /// <summary>元素级 FontScale 的文本格式缓存（键 = 对齐|正文/副文本|百分比|DPI，DPI 变化时随 DisposeTextFormats 清空）。</summary>
+    private readonly Dictionary<string, IDWriteTextFormat> _scaledLabelFormats = new(StringComparer.Ordinal);
+    /// <summary>可编辑文本块的格式缓存（键 = 字号百分比|行距百分比|DPI 缩放）。</summary>
+    private readonly Dictionary<string, IDWriteTextFormat> _editableFormats = new(StringComparer.Ordinal);
+    /// <summary>清单行格式缓存（键 = 字号百分比|DPI 缩放），垂直居中单行、超宽省略。</summary>
+    private readonly Dictionary<string, IDWriteTextFormat> _listRowFormats = new(StringComparer.Ordinal);
+    /// <summary>最近一帧可编辑文本块的 DirectWrite 布局：点击与光标移动的命中测试与绘制完全同源。</summary>
+    private IDWriteTextLayout? _editLayout;
+    private string _editLayoutText = "";
+    private Vector2 _editLayoutOrigin;
+    private Vector2 _editLayoutSize;
+    private WidgetSceneElement? _editLayoutEl;
+    private float _editLayoutScale = 1f;
 
     /// <summary>
     /// 最近一帧实际使用的工具区布局（含标题文字实测宽度，决定标题阴影框宽度）。
@@ -74,8 +99,8 @@ internal sealed class WidgetRenderer : IDisposable
     public bool HoverAnimating => _display.HoverAnimating;
     public DisplayList Display => _display;
 
-    /// <summary>最近一帧各条目内元素矩形与交互命令（与绘制/悬停同源，用于元素级点击回传）。</summary>
-    private Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>> _elRects = new();
+    /// <summary>最近一帧各条目内元素矩形、交互命令与可编辑标记（与绘制/悬停同源，用于元素级点击回传）。</summary>
+    private Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId, bool Editable)>> _elRects = new();
 
     /// <summary>命中条目内声明了 commandId 的可交互元素（按绘制顺序自顶向下）。</summary>
     public string? HitElementCommand(int itemIndex, float x, float y)
@@ -88,6 +113,88 @@ internal sealed class WidgetRenderer : IDisposable
                 return r.CommandId;
         }
         return null;
+    }
+
+    /// <summary>命中条目内声明为可编辑的元素（自顶向下）；返回元素序号与命令 id，供托盘内联编辑定位。</summary>
+    public bool HitEditableElement(int itemIndex, float x, float y, out int elementIndex, out string commandId)
+    {
+        elementIndex = -1;
+        commandId = "";
+        if (!_elRects.TryGetValue(itemIndex, out var rects)) return false;
+        for (int i = rects.Count - 1; i >= 0; i--)
+        {
+            var r = rects[i];
+            if (r.Editable && r.Rect.Contains(x, y))
+            {
+                elementIndex = i;
+                commandId = r.CommandId;
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>可编辑元素矩形（画布坐标），供点击位置换算光标列。</summary>
+    public bool TryGetElementRect(int itemIndex, int elementIndex, out System.Drawing.RectangleF rect)
+    {
+        rect = default;
+        if (!_elRects.TryGetValue(itemIndex, out var rects) || elementIndex < 0 || elementIndex >= rects.Count) return false;
+        rect = rects[elementIndex].Rect;
+        return true;
+    }
+
+    /// <summary>估算文本前缀宽度，用于自绘光标列定位（不创建任何原生文本框）。</summary>
+    public float MeasurePrefixWidth(string prefix, bool leftAlign, float fontScale = 1f)
+    {
+        if (string.IsNullOrEmpty(prefix)) return 0f;
+        var fmt = leftAlign ? GetScaledLabelFormat(fontScale, _formatScale) : _labelFormat;
+        return fmt != null ? MeasureTextWidth(prefix, fmt) : 0f;
+    }
+
+    /// <summary>点击画布坐标 → 可编辑文本缓冲区字符下标（与渲染布局同源，含自动换行）。</summary>
+    public int HitTestEditablePoint(float canvasX, float canvasY, string text)
+    {
+        var layout = EnsureEditableLayout(text);
+        if (layout == null) return text.Length;
+        layout.HitTestPoint(canvasX - _editLayoutOrigin.X, canvasY - _editLayoutOrigin.Y,
+            out var isTrailingHit, out _, out var hit);
+        return Math.Clamp((int)hit.TextPosition + (isTrailingHit ? 1 : 0), 0, text.Length);
+    }
+
+    /// <summary>上/下方向键：按 DirectWrite 视觉行移动光标，保留水平列位置。</summary>
+    public int MoveInlineCaretVertical(int caret, int delta, string text)
+    {
+        var layout = EnsureEditableLayout(text);
+        if (layout == null || text.Length == 0) return Math.Clamp(caret + delta, 0, text.Length);
+        int pos = Math.Clamp(caret, 0, text.Length);
+        layout.HitTestTextPosition((uint)pos, pos == text.Length, out float x, out float y, out var hit);
+        float lineH = hit.Height > 0.5f ? hit.Height : 20f;
+        float targetY = delta > 0 ? y + lineH + 1f : y - 2f;
+        layout.HitTestPoint(x, targetY, out var isTrailingHit, out _, out var target);
+        return Math.Clamp((int)target.TextPosition + (isTrailingHit ? 1 : 0), 0, text.Length);
+    }
+
+    /// <summary>Home / End：移动到当前视觉行的行首或行尾。</summary>
+    public int InlineLineBoundary(int caret, bool end, string text)
+    {
+        var layout = EnsureEditableLayout(text);
+        if (layout == null || text.Length == 0) return end ? text.Length : 0;
+        int pos = Math.Clamp(caret, 0, text.Length);
+        layout.HitTestTextPosition((uint)pos, pos == text.Length, out _, out float y, out var hit);
+        layout.HitTestPoint(end ? 100000f : -1f, y + hit.Height * 0.5f,
+            out var isTrailingHit, out _, out var target);
+        return Math.Clamp((int)target.TextPosition + (isTrailingHit ? 1 : 0), 0, text.Length);
+    }
+
+    private IDWriteTextLayout? EnsureEditableLayout(string text)
+    {
+        if (_editLayout != null && _editLayoutEl != null
+            && string.Equals(_editLayoutText, text, StringComparison.Ordinal)) return _editLayout;
+        if (_editLayoutEl == null) return null;
+        _editLayout?.Dispose();
+        _editLayout = CreateEditableLayout(text, _editLayoutSize.X, _editLayoutSize.Y, _editLayoutEl, _editLayoutScale);
+        _editLayoutText = text;
+        return _editLayout;
     }
 
     // 图标字体优先 Segoe Fluent Icons（Win11），缺失时回退 Segoe MDL2 Assets（Win10）；
@@ -307,6 +414,14 @@ internal sealed class WidgetRenderer : IDisposable
 
     private void DisposeTextFormats()
     {
+        foreach (var fmt in _scaledLabelFormats.Values) fmt.Dispose();
+        _scaledLabelFormats.Clear();
+        foreach (var fmt in _editableFormats.Values) fmt.Dispose();
+        _editableFormats.Clear();
+        foreach (var fmt in _listRowFormats.Values) fmt.Dispose();
+        _listRowFormats.Clear();
+        _editLayout?.Dispose();
+        _editLayout = null;
         _labelFormat?.Dispose(); _labelFormat = null;
         _labelHeightCache.Clear();
         _glyphFormat?.Dispose(); _glyphFormat = null;
@@ -325,6 +440,139 @@ internal sealed class WidgetRenderer : IDisposable
         _popLabelFormat?.Dispose(); _popLabelFormat = null;
         _iconBadgeFormat?.Dispose(); _iconBadgeFormat = null;
         _tooltipFormat?.Dispose(); _tooltipFormat = null;
+    }
+
+    /// <summary>按元素字号比例取得左对齐文本格式（1.0 直接复用 _labelLeftFormat）。</summary>
+    private IDWriteTextFormat GetScaledLabelFormat(float fontScale, float scale)
+        => GetScaledTextFormat(fontScale, scale, center: false, caption: false);
+
+    /// <summary>
+    /// 按元素字号比例取得正文/副文本格式（1.0 复用静态格式）：对齐方式由锚点决定，副文本与主文本同比缩放。
+    /// </summary>
+    private IDWriteTextFormat GetScaledTextFormat(float fontScale, float scale, bool center, bool caption)
+    {
+        float fs = Math.Clamp(fontScale, 0.5f, 3f);
+        int pct = (int)Math.Round(fs * 100f);
+        if (pct == 100 && Math.Abs(scale - _formatScale) < 0.001f)
+            return caption ? (center ? _subFormat! : _subLeftFormat!) : (center ? _labelFormat! : _labelLeftFormat!);
+        string key = $"{(center ? "C" : "L")}|{(caption ? "S" : "B")}|{pct}|{scale:0.##}";
+        if (_scaledLabelFormats.TryGetValue(key, out var cached)) return cached;
+        float basePx = caption ? Fluent2.FontSizeCaption : Fluent2.FontSizeBody;
+        var fmt = _pool.DWriteFactory.CreateTextFormat(_textFont, FontWeight.Normal, FontStyle.Normal,
+            FontStretch.Normal, basePx * scale * fs);
+        fmt.WordWrapping = caption ? WordWrapping.NoWrap : WordWrapping.Wrap;
+        fmt.TextAlignment = center ? TextAlignment.Center : TextAlignment.Leading;
+        fmt.ParagraphAlignment = ParagraphAlignment.Near;
+        fmt.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+        _scaledLabelFormats[key] = fmt;
+        return fmt;
+    }
+
+    /// <summary>清单行格式：左对齐、垂直居中、单行省略；行高由组件按字号倍数声明，宿主自动排列。</summary>
+    private IDWriteTextFormat GetListRowFormat(float fontScale, float scale)
+    {
+        float fs = Math.Clamp(fontScale, 0.5f, 3f);
+        string key = $"{(int)Math.Round(fs * 100)}|{scale:0.##}";
+        if (_listRowFormats.TryGetValue(key, out var cached)) return cached;
+        var fmt = _pool.DWriteFactory.CreateTextFormat(_textFont, FontWeight.Normal, FontStyle.Normal,
+            FontStretch.Normal, Fluent2.FontSizeBody * scale * fs);
+        fmt.WordWrapping = WordWrapping.NoWrap;
+        fmt.TextAlignment = TextAlignment.Leading;
+        fmt.ParagraphAlignment = ParagraphAlignment.Center;
+        fmt.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+        _listRowFormats[key] = fmt;
+        return fmt;
+    }
+
+    /// <summary>清单行绘制：整行矩形只画一行垂直居中的文本，无图标占位、无进度条、无灰块。</summary>
+    private void DrawListRow(ID2D1DeviceContext dc, WidgetSceneElement el, float x, float y, float w, float h,
+        float scale, ID2D1Brush brush)
+    {
+        if (w <= 1f || h <= 1f) return;
+        float fs = el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f;
+        float pad = InlineEditPad * scale;
+        dc.PushAxisAlignedClip(new Vortice.RawRectF(x, y, x + w, y + h), AntialiasMode.Aliased);
+        dc.DrawText(el.Text, GetListRowFormat(fs, scale),
+            new Rect(x + pad, y, Math.Max(1f, w - pad * 2f), h), brush);
+        dc.PopAxisAlignedClip();
+    }
+
+    /// <summary>可编辑文本块格式：自动换行、左对齐、组件声明的均匀行距（字号比例 + 行距比例 + DPI）。</summary>
+    private IDWriteTextFormat GetEditableFormat(float fontScale, float lineHeightScale, float scale)
+    {
+        float fs = Math.Clamp(fontScale, 0.5f, 3f);
+        float lh = Math.Clamp(lineHeightScale, 0.8f, 3f);
+        string key = $"{(int)Math.Round(fs * 100)}|{(int)Math.Round(lh * 100)}|{scale:0.##}";
+        if (_editableFormats.TryGetValue(key, out var cached)) return cached;
+        float fontPx = Fluent2.FontSizeBody * scale * fs;
+        var fmt = _pool.DWriteFactory.CreateTextFormat(_textFont, FontWeight.Normal, FontStyle.Normal,
+            FontStretch.Normal, fontPx);
+        fmt.WordWrapping = WordWrapping.Wrap;
+        fmt.TextAlignment = TextAlignment.Leading;
+        fmt.ParagraphAlignment = ParagraphAlignment.Near;
+        fmt.SetLineSpacing(LineSpacingMethod.Uniform, fontPx * lh, Math.Min(fontPx * 1.05f, fontPx * lh));
+        _editableFormats[key] = fmt;
+        return fmt;
+    }
+
+    /// <summary>按组件声明的通用格式段构建 DirectWrite 多行布局（宿主不解释 Markdown 等插件语义）。</summary>
+    private IDWriteTextLayout? CreateEditableLayout(string text, float w, float h, WidgetSceneElement el, float scale)
+    {
+        float fs = el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f;
+        float lh = el.LineHeightScale > 0f ? Math.Clamp(el.LineHeightScale, 0.8f, 3f) : 1.35f;
+        var fmt = GetEditableFormat(fs, lh, scale);
+        string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var layout = _pool.DWriteFactory.CreateTextLayout(normalized, fmt, Math.Max(1f, w), Math.Max(1f, h));
+        float basePx = Fluent2.FontSizeBody * scale * fs;
+        if (el.EditableStyles is { Count: > 0 } styles)
+        {
+            foreach (var st in styles)
+            {
+                if (st == null || st.Length <= 0 || st.Start < 0 || st.Start >= normalized.Length) continue;
+                int len = Math.Min(st.Length, normalized.Length - st.Start);
+                var range = new TextRange((uint)st.Start, (uint)len);
+                float sfs = st.FontScale > 0f ? (float)Math.Clamp(st.FontScale, 0.5, 3.0) : 1f;
+                if (Math.Abs(sfs - 1f) > 0.001f) layout.SetFontSize(basePx * sfs, range);
+                if (st.Bold) layout.SetFontWeight(FontWeight.SemiBold, range);
+            }
+        }
+        return layout;
+    }
+
+    /// <summary>
+    /// 单一可编辑文本区：整个元素矩形即输入区域，显示格式由组件声明的通用格式段把控；
+    /// 宿主只绘制文字与一条细竖线光标，不产生边框、高光或任何原生文本框。
+    /// </summary>
+    private void DrawEditableBlock(ID2D1DeviceContext dc, WidgetSceneElement el, WidgetScene s,
+        float itemX, float itemY, float itemW, float itemH, float scale, ID2D1Brush textBrush,
+        int itemIndex, int elIndex)
+    {
+        float pad = InlineEditPad * scale;
+        float textX = itemX + pad, textY = itemY + pad;
+        float textW = Math.Max(1f, itemW - pad * 2f), textH = Math.Max(1f, itemH - pad * 2f);
+        string text = el.Text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var layout = CreateEditableLayout(text, textW, textH, el, scale);
+        if (layout == null) return;
+        _editLayout?.Dispose();
+        _editLayout = layout;
+        _editLayoutText = text;
+        _editLayoutOrigin = new Vector2(textX, textY);
+        _editLayoutSize = new Vector2(textW, textH);
+        _editLayoutEl = el;
+        _editLayoutScale = scale;
+
+        dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
+        dc.DrawTextLayout(_editLayoutOrigin, layout, textBrush);
+        if (s.InlineEditActive && s.InlineEditItem == itemIndex && s.InlineEditElement == elIndex
+            && s.InlineCaretVisible)
+        {
+            int caret = Math.Clamp(s.InlineEditCaret, 0, text.Length);
+            layout.HitTestTextPosition((uint)caret, caret == text.Length, out float px, out float py, out var hit);
+            float caretH = hit.Height > 0.5f ? hit.Height : Fluent2.FontSizeBody * scale * (el.FontScale > 0f ? el.FontScale : 1f) * 1.2f;
+            using var caretBrush = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB));
+            dc.FillRectangle(new Rect(textX + px, textY + py, Math.Max(1f, 1.6f * scale), caretH), caretBrush);
+        }
+        dc.PopAxisAlignedClip();
     }
 
     /// <summary>
@@ -407,15 +655,16 @@ internal sealed class WidgetRenderer : IDisposable
     }
 
     /// <summary>测量条目标签（按当前列宽换行）的实际排版高度，用于悬停/选中框贴齐标签底部。</summary>
-    private float MeasureLabelHeight(string text, float width)
+    private float MeasureLabelHeight(string text, float width, float fontScale = 1f)
     {
-        if (_labelFormat == null || string.IsNullOrEmpty(text)) return 0f;
-        string key = width.ToString("0.##") + "|" + text;
+        var fmt = Math.Abs(fontScale - 1f) < 0.001f ? _labelFormat : GetScaledLabelFormat(fontScale, _formatScale);
+        if (fmt == null || string.IsNullOrEmpty(text)) return 0f;
+        string key = width.ToString("0.##") + "|" + text + "|" + fontScale.ToString("0.##");
         if (_labelHeightCache.TryGetValue(key, out var cached)) return cached;
         float height;
         try
         {
-            using var layout = _pool.DWriteFactory.CreateTextLayout(text, _labelFormat, Math.Max(1f, width), 4096f);
+            using var layout = _pool.DWriteFactory.CreateTextLayout(text, fmt, Math.Max(1f, width), 4096f);
             height = layout.Metrics.Height;
         }
         catch
@@ -471,7 +720,7 @@ internal sealed class WidgetRenderer : IDisposable
     /// 元素按声明顺序取最后一个命中的（后声明者在视觉上靠上，与绘制顺序一致）。
     /// </summary>
     private static System.Drawing.RectangleF PickElementRect(
-        Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>> elRectsByPlacement, int index,
+        Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId, bool Editable)>> elRectsByPlacement, int index,
         float pointerX, float pointerY,
         WidgetGridPlacement placement, float cellW, float cellH, float pLeft, float pTop, float scroll,
         out int elIndex)
@@ -490,7 +739,7 @@ internal sealed class WidgetRenderer : IDisposable
         // 只认「声明为交互」的元素：指针落在纯展示元素上不画高光。
         for (int i = rects.Count - 1; i >= 0; i--)
         {
-            var (r, interactive, _) = rects[i];
+            var (r, interactive, _, _) = rects[i];
             if (!interactive || r.Width <= 0.5f || r.Height <= 0.5f) continue;
             if (r.Contains(pointerX, pointerY))
             {
@@ -711,17 +960,26 @@ internal sealed class WidgetRenderer : IDisposable
                 // 同一组透镜状态（按元素矩形计算，见下方循环），保证两者矩形、圆角与渐入渐出完全同步。
                 bool dragging = s.DragFromIndex >= 0;
                 int outline = dragging ? s.DragToIndex : s.HoverIndex;
+                // 可编辑文本区（如便签）：整块功能区只有输入光标反馈，不出现高光框/玻璃透镜。
+                if (outline >= 0 && outline < total && IsEditableItem(s.Items[outline])) outline = -1;
                 float cellRadius = 8f * scale;
                 var lenses = new List<(System.Drawing.RectangleF Rect, float Strength)>();
                 // 悬停/拖动落点目标元素矩形：由内容循环按「元素占位」填充后统一取透镜状态。
                 var lensTargets = new Dictionary<int, System.Drawing.RectangleF>();
                 // 每个条目内各元素矩形（按声明顺序）+ 是否交互与命令，用于把指针映射到「声明为交互的元素」上。
-                _elRects = new Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>>();
+                _elRects = new Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId, bool Editable)>>();
 
                 // 规范 v2.1：元素层绘制的唯一实现。1 格 1 元素时传入的矩形 == 合并矩形，视觉零回归。
                 // 元素可自带内容（文本/副文本/图标/数值/动画），未声明的维度沿用所在条目。
-                void DrawElement(WidgetSceneItem item, WidgetSceneElement el, float itemX, float itemY, float itemW, float itemH)
+                void DrawElement(WidgetSceneItem item, WidgetSceneElement el, float itemX, float itemY, float itemW, float itemH,
+                    int itemIndex, int elIndex)
                 {
+                    // 清单行：插件只声明固定高度（字号倍数）与内容，宿主按声明顺序紧挨排列并垂直居中文本。
+                    if (el.ListRowHeight > 0f)
+                    {
+                        DrawListRow(dc, el, itemX, itemY, itemW, itemH, scale, textBrush);
+                        return;
+                    }
                     // 元素是有自己内容的视觉单元：封面元素只画封面，信息元素只画自己的文本/进度条。
                     // 二者互不继承对方内容（信息区不再把条目封面再画一遍；封面也不带标题/作者）。
                     string elAnim = el.AnimId >= 0 ? el.Anim : item.Anim;
@@ -729,11 +987,21 @@ internal sealed class WidgetRenderer : IDisposable
                     bool isCover = elAnim == AnimType.Rotate;
                     bool iconOnly = el.IconOnly;
                     string elName = iconOnly || isCover ? "" : (el.Text.Length > 0 ? el.Text : item.Name);
-                    string elSub = iconOnly || isCover ? "" : (el.SubText.Length > 0 ? el.SubText : item.SubText);
+                    // 常驻后缀（如「分钟」）：属值字段的独立文本字段，以最具体的声明优先（元素 > 条目）。
+                    string elUnit = iconOnly || isCover ? "" : (el.ValueSuffix.Length > 0 ? el.ValueSuffix : item.ValueSuffix);
+                    string elSubText = iconOnly || isCover ? "" : (el.SubText.Length > 0 ? el.SubText : item.SubText);
+                    string elSub = elSubText;
                     string elIcon = iconOnly ? el.Icon : (isCover ? el.Icon : (el.Icon.Length > 0 ? el.Icon : item.IconKey));
                     double elValue = iconOnly || isCover ? -1 : (el.Value >= 0 ? el.Value : item.Value);
                     bool hasSub = elSub.Length > 0;
                     bool hasValue = elValue >= 0;
+                    // 单一可编辑文本区：整个元素矩形就是一个输入区域，显示格式由组件声明的通用格式段把控。
+                    if (el.Editable)
+                    {
+                        DrawEditableBlock(dc, el, s, itemX, itemY, itemW, itemH, scale,
+                            textBrush, itemIndex, elIndex);
+                        return;
+                    }
                     // 通用控件语义（框架中立）：toggle / button / status，按控件外观绘制在元素矩形内。
                     string control = (el.Control ?? "").Trim().ToLowerInvariant();
                     if (control.Length > 0)
@@ -777,11 +1045,25 @@ internal sealed class WidgetRenderer : IDisposable
                         dc.PopAxisAlignedClip();
                         return;
                     }
-                    float innerW = Math.Max(1f, itemW);
+                    // 可编辑元素使用统一内边距：整块纸面无可见边框/高光，文字与点击光标共用缩进基准。
+                    float elPadX = el.Editable ? InlineEditPad * scale : padX;
+                    float elFontScale = el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f;
+                    string elAnchor = !string.IsNullOrWhiteSpace(el.CellAnchor)
+                        ? el.CellAnchor : (item.CellAnchor ?? WidgetLayoutSpec.DefaultCellAnchor);
+                    var (elAnchorH, _) = WidgetGridLayout.ParseAnchor(elAnchor);
+                    bool leftAlign = elAnchorH == 0;
+                    IDWriteTextFormat nameFmt = GetScaledTextFormat(elFontScale, scale, center: !leftAlign, caption: false);
+                    float elLineH = lineH * elFontScale;
+                    float elSubH = subH * elFontScale;
+                    // 元素内容宽度比例（0..1，默认 1）：组件可声明把文本/进度条收窄到自身单元格宽度的指定比例并居中，
+                    // 不改变元素占位与命中区。补足 padX*2 使最终内容框 boxW == itemW * ratio。
+                    float widthRatio = el.ContentWidthRatio > 0f ? Math.Clamp(el.ContentWidthRatio, 0.1f, 1f) : 1f;
+                    float innerW = Math.Max(1f, itemW * widthRatio + (widthRatio < 1f ? elPadX * 2f : 0f));
+                    float innerX = itemX + (itemW - innerW) / 2f;
                     float innerH = Math.Max(1f, itemH - padY * 2f);
                     // 项目内容 = 图标 + 名称 + 可选副文本/进度条：按所占单元格实际大小适配（必要时缩小图标），
                     // 内容框再按插件声明的 cellAnchor 九宫格锚点放入单元格，保证不越出单元格。
-                    float measuredTextH = MeasureLabelHeight(elName, Math.Max(1f, innerW - padX * 2f));
+                    float measuredTextH = MeasureLabelHeight(elName, Math.Max(1f, innerW - elPadX * 2f), elFontScale);
                     // 圆形封面以所占单元格矩形为准（随桌面格尺寸/跨格数变化），普通条目仍用桌面图标尺寸。
                     float preferredIcon = elAnim == AnimType.Rotate ? Math.Min(itemW, itemH) * 0.9f : iconSize;
                     // 元素是否有图标：显式声明了图标 / 条目自带图标资源（Shell 图标位图、真实 target、
@@ -795,26 +1077,20 @@ internal sealed class WidgetRenderer : IDisposable
                         || (!string.IsNullOrEmpty(item.IconKey) && !item.Iconless)
                         || item.HasTarget;
                     var fit = WidgetGridLayout.FitCellContent(
-                        innerW, innerH, preferredIcon, scale, measuredTextH, hasSub, hasValue, padX, hasIcon);
+                        innerW, innerH, preferredIcon, scale, measuredTextH, hasSub, hasValue, elPadX, hasIcon, elFontScale);
                     // 内容框宽度：多行/含副文本/进度条时占满可用宽度；单行短文本收紧到内容实际宽度，
                     // 使 cellAnchor 的水平方向（left/center/right）真正影响内容块在单元格内的位置。
                     float boxW = Math.Max(1f, fit.BoxWidth);
-                    if (!hasSub && !hasValue && measuredTextH <= lineH * 1.25f && _labelFormat != null)
+                    if (!hasSub && !hasValue && measuredTextH <= elLineH * 1.25f && nameFmt != null)
                     {
-                        float naturalTextW = MeasureTextWidth(elName, _labelFormat);
+                        float naturalTextW = MeasureTextWidth(elName, nameFmt);
                         float iconReserve = hasIcon ? Math.Min(iconSize, boxW) : 0f;
                         float desiredW = Math.Max(iconReserve, naturalTextW + 4f * scale);
                         boxW = Math.Clamp(desiredW, Math.Min(boxW, iconReserve), boxW);
                     }
                     // 锚点语义（规范 v2.1）：九宫格锚点同时决定水平与垂直定位，内容框在单元格内按声明放置。
-                    // 图标-文字条目默认 topCenter：图标贴单元格顶部固定对齐，文字从图标下方起排，
-                    // 因此同一行内不同文本行数（1 行 / 2 行）的条目图标保持同一水平线；
-                    // 文本高度由 FitCellContent 按剩余空间夹取，不超出单元格。
-                    // 多行信息块元素（如封面旁的信息区）显式声明 center 时才做垂直居中。
-                    string elAnchor = !string.IsNullOrWhiteSpace(el.CellAnchor)
-                        ? el.CellAnchor : (item.CellAnchor ?? WidgetLayoutSpec.DefaultCellAnchor);
                     var (contentX, contentY) = WidgetGridLayout.PlaceContent(
-                        itemX, itemY, itemW, itemH, boxW, fit.ContentHeight, elAnchor, padX, padY);
+                        innerX, itemY, innerW, itemH, boxW, fit.ContentHeight, elAnchor, elPadX, padY);
                     float iconDraw = hasIcon ? fit.IconSize : 0f;
                     // 无图标元素：直接从内容框顶部起排文字/进度条（媒体控制信息区上移）。
                     float labelTop = contentY + iconDraw + (hasIcon ? fit.GapY : 0f);
@@ -842,8 +1118,14 @@ internal sealed class WidgetRenderer : IDisposable
                         if ((useCoverBitmap || useShellIconBitmap)
                             && item.Path.Length > 0 && _bitmaps.TryGetValue(item.Path, out var bmp))
                         {
-                            float bw = bmp.Size.Width, bh = bmp.Size.Height;
-                            dc.DrawBitmap(bmp, new Rect(iconLeft, contentY, iconDraw, iconDraw), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
+                            // 原比例（contain）居中绘制：不把任意长宽比的 Shell 缩略图拉伸成正方形，
+                            // 与文件资源管理器的缩略图显示保持一致；正方形图标下与填充效果等价。
+                            float bw = Math.Max(1f, bmp.Size.Width), bh = Math.Max(1f, bmp.Size.Height);
+                            float fitScale = Math.Min(iconDraw / bw, iconDraw / bh);
+                            float drawW = bw * fitScale, drawH = bh * fitScale;
+                            float drawX = iconLeft + (iconDraw - drawW) / 2f;
+                            float drawY = contentY + (iconDraw - drawH) / 2f;
+                            dc.DrawBitmap(bmp, new Rect(drawX, drawY, drawW, drawH), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
                         }
                         else if (!string.IsNullOrEmpty(elIcon))
                         {
@@ -872,30 +1154,41 @@ internal sealed class WidgetRenderer : IDisposable
                     {
                         // 外部组件：支持副文本（第二行）与 0..1 数值进度条；无 Value 时只显示文字
                         float extraH = (hasSub ? subH : 0f) + (hasValue ? barH + 4f * scale : 0f);
-                        float nameH = extraH > 0f ? Math.Min(labelH, lineH * 1.32f) : labelH;
-                        // 水平左锚点（*Left）用左对齐格式：行内信息块（组件管理行、实例行）按起点对齐。
-                        var (anchorH, _) = WidgetGridLayout.ParseAnchor(elAnchor);
-                        bool leftAlign = anchorH == 0;
-                        var nameFmt = leftAlign ? (_labelLeftFormat ?? _labelFormat!) : _labelFormat!;
+                        float nameH = extraH > 0f ? Math.Min(labelH, elLineH * 1.32f) : labelH;
                         // 文本布局框均裁剪在自身行框内，长文件名不会压到副文本/进度条
                         dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, labelTop, contentX + boxW, labelTop + Math.Max(1f, nameH)), AntialiasMode.Aliased);
-                        DrawItemText(dc, item, el, elName, nameFmt, contentX, labelTop, boxW, Math.Max(1f, nameH), textBrush, s, scale);
+                        DrawItemText(dc, item, el, elName, nameFmt!, contentX, labelTop, boxW, Math.Max(1f, nameH), textBrush, s, scale);
                         dc.PopAxisAlignedClip();
 
                         float labelBottom = labelTop + labelH;
                         float extraTop = labelTop + nameH;
                         if (hasSub && _subFormat != null && extraTop + 1f < labelBottom)
                         {
-                            var subFmt = leftAlign ? (_subLeftFormat ?? _subFormat) : _subFormat;
-                            float subLineH = Math.Min(subH, Math.Max(1f, labelBottom - extraTop));
+                            var subFmt = GetScaledTextFormat(elFontScale, scale, center: !leftAlign, caption: true);
+                            float subLineH = Math.Min(elSubH, Math.Max(1f, labelBottom - extraTop));
                             dc.PushAxisAlignedClip(new Vortice.RawRectF(contentX, extraTop, contentX + boxW, extraTop + subLineH), AntialiasMode.Aliased);
-                            DrawItemText(dc, item, el, elSub, subFmt, contentX, extraTop, boxW, subLineH, subBrush, s, scale);
+                            // 数值字段 + 常驻单位字段：同一行内拼接（数值居中、单位紧随其后），插件只维护纯数值。
+                            if (elUnit.Length > 0 && elSubText.Length > 0)
+                            {
+                                float numW = MeasureTextWidth(elSubText, subFmt);
+                                float unitW = MeasureTextWidth(elUnit, subFmt);
+                                float totalW = numW + unitW + 2f * scale;
+                                float startX = contentX + Math.Max(0f, (boxW - totalW) / 2f);
+                                DrawItemText(dc, item, el, elSubText, subFmt, startX, extraTop, numW + 1f * scale, subLineH, subBrush, s, scale);
+                                DrawItemText(dc, item, el, elUnit, subFmt, startX + numW + 2f * scale, extraTop, Math.Max(1f, unitW + 2f * scale), subLineH, subBrush, s, scale);
+                            }
+                            else
+                            {
+                                DrawItemText(dc, item, el, elSub, subFmt, contentX, extraTop, boxW, subLineH, subBrush, s, scale);
+                            }
                             dc.PopAxisAlignedClip();
-                            extraTop += subH;
+                            extraTop += elSubH;
                         }
                         if (hasValue && extraTop + barH <= labelBottom + 1f)
                         {
-                            float barW = Math.Max(1f, boxW - 8f * scale);
+                            // 声明了内容宽度比例时进度条与文本同宽（精确占单元格宽度的 ratio）；
+                            // 默认仍保留两侧 4px 内缩。
+                            float barW = Math.Max(1f, widthRatio < 1f ? boxW : boxW - 8f * scale);
                             float barX = contentX + (boxW - barW) / 2f;
                             float barY = Math.Min(extraTop + 2f * scale, Math.Max(labelTop, labelBottom - barH));
                             using var barTrack = dc.CreateSolidColorBrush(Fluent2.ControlTrack(s.IsLight));
@@ -928,19 +1221,33 @@ internal sealed class WidgetRenderer : IDisposable
                     // 如组件管理的开关/增加托盘/关闭按钮——条目本身无命令但元素有）。
                     bool interactive = !s.IsExternal || item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId)
                         || HasElementCommand(item.Elements);
+                    bool editableItem = IsEditableItem(item);
                     _display.Add(DisplayIds.TrayItemBase + placement.Index, DisplayEntryKind.TrayItem,
                         new System.Drawing.RectangleF(rx, ry, rw, rh),
                         $"tray:item:{placement.Index}",
-                        new DisplayEntryState(s.HoverIndex == placement.Index, false, interactive),
+                        new DisplayEntryState(!editableItem && s.HoverIndex == placement.Index, false, interactive),
                         placement.Index, item.CommandId.Length > 0 ? item.CommandId : null);
                     var elements = item.Elements is { Count: > 0 } es ? es : (IReadOnlyList<WidgetSceneElement>)single;
-                    foreach (var el in elements)
+                    float listCursorY = 0f;
+                    for (int elIndex = 0; elIndex < elements.Count; elIndex++)
                     {
-                        // 元素矩形：优先按组件声明的「单元格占位」取（col/row/spanCols/spanRows，
-                        // 相对条目合并矩形）；未声明时回退到 units 坐标（Fractional=true 为合并矩形分数，
-                        // 否则逻辑像素随 scale 缩放），w/h ≤ 0 表示占满剩余。
+                        var el = elements[elIndex];
+                        // 元素矩形：清单行由宿主按「固定高度 = ListRowHeight × 字号 X」从条目顶部
+                        // 紧挨自动排列（不读 X/Y/W/H 与格坐标，不依赖宿主格高）；其余保持原占位/坐标口径。
                         float ex, ey, ew, eh;
-                        if (el.Col != 0 || el.Row != 0 || el.SpanCols > 0 || el.SpanRows > 0)
+                        if (el.ListRowHeight > 0f)
+                        {
+                            float fs = el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f;
+                            float rowH = el.ListRowHeight * Fluent2.FontSizeBody * fs * scale;
+                            float rowPadX = InlineEditPad * scale;
+                            ex = rx + rowPadX;
+                            ew = Math.Max(0f, rw - rowPadX * 2f);
+                            ey = ry + listCursorY;
+                            eh = Math.Min(rowH, Math.Max(0f, ry + rh - ey));
+                            listCursorY += rowH;
+                            if (eh <= 0.5f || ey + eh > ry + rh + 0.5f) continue;
+                        }
+                        else if (el.Col != 0 || el.Row != 0 || el.SpanCols > 0 || el.SpanRows > 0)
                         {
                             int ec = Math.Clamp(placement.Col + el.Col, placement.Col, Math.Max(placement.Col, placement.EndCol - 1));
                             int er = Math.Clamp(placement.Row + el.Row, placement.Row, Math.Max(placement.Row, placement.EndRow - 1));
@@ -964,12 +1271,12 @@ internal sealed class WidgetRenderer : IDisposable
                         }
                         if (ey + eh <= dTop + 0.5f || ey >= dTop + clipH - 0.5f) continue;
                         if (ex + ew <= dLeft + 0.5f || ex >= dLeft + clipW - 0.5f) continue;
-                        DrawElement(item, el, ex, ey, ew, eh);
-                        // 记录本条目内每个元素的矩形（含占位声明）+ 交互声明，
-                        // 供「指针落在哪个（可交互）元素」的悬停高光判定使用。
+                        DrawElement(item, el, ex, ey, ew, eh, placement.Index, elIndex);
+                        // 记录本条目内每个元素的矩形（含占位声明）+ 交互/可编辑声明，
+                        // 供「指针落在哪个（可交互）元素」的悬停高光判定与内联编辑定位使用。
                         if (!_elRects.TryGetValue(placement.Index, out var rects))
                         {
-                            rects = new List<(System.Drawing.RectangleF, bool, string)>(elements.Count);
+                            rects = new List<(System.Drawing.RectangleF, bool, string, bool)>(elements.Count);
                             _elRects[placement.Index] = rects;
                         }
                         // 元素交互口径：组件在该元素上声明了 CommandId；或单元素条目（1 格 1 元素）
@@ -979,7 +1286,7 @@ internal sealed class WidgetRenderer : IDisposable
                             || (elements.Count == 1
                                 && (item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId)
                                     || !string.IsNullOrWhiteSpace(item.Action)));
-                        rects.Add((new System.Drawing.RectangleF(ex, ey, ew, eh), elInteractive, el.CommandId));
+                        rects.Add((new System.Drawing.RectangleF(ex, ey, ew, eh), elInteractive, el.CommandId, el.Editable));
                     }
                 }
 
@@ -992,7 +1299,12 @@ internal sealed class WidgetRenderer : IDisposable
                         grid.Placements[outline], cellW, cellH, pLeft, pTop, s.ScrollOffset, out int elIdx);
                     if (picked.Width > 0.5f && picked.Height > 0.5f)
                     {
-                        var lens = _display.HoverState($"elem:{outline}:{elIdx}", picked, scale, dragging, lens: true);
+                        var hoveredElements = s.Items[outline].Elements;
+                        // 紧挨排列的清单行：竖向零外扩，保留水平收敛与渐入动画但不覆盖相邻行文字。
+                        float expandY = elIdx >= 0 && hoveredElements != null && elIdx < hoveredElements.Count
+                            && hoveredElements[elIdx].ListRowHeight > 0f ? 0f : 10f;
+                        var lens = _display.HoverState($"elem:{outline}:{elIdx}", picked, scale, dragging,
+                            lens: true, lensExpandY: expandY);
                         lenses.Add((lens.Rect, lens.Alpha * (dragging ? 1.25f : 1f)));
                     }
                 }
@@ -1189,7 +1501,9 @@ internal sealed class WidgetRenderer : IDisposable
         {
             string tip = "";
             float tipCx = 0f, tipTop = 0f, tipBottom = 0f;
-            if (s.HoverIndex >= 0 && s.HoverIndex < s.Items.Count && !string.IsNullOrEmpty(s.Items[s.HoverIndex].Tooltip))
+            if (s.HoverIndex >= 0 && s.HoverIndex < s.Items.Count
+                && !IsEditableItem(s.Items[s.HoverIndex])
+                && !string.IsNullOrEmpty(s.Items[s.HoverIndex].Tooltip))
             {
                 var tipGrid = s.EnsureGrid();
                 if (s.HoverIndex < tipGrid.Placements.Count)

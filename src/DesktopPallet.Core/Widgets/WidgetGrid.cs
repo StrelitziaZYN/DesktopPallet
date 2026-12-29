@@ -279,13 +279,16 @@ public sealed class WidgetGridLayout
     public static WidgetCellContentFit FitCellContent(
         float itemW, float itemH, float preferredIcon, float scale,
         float measuredTextHeight, bool hasSubText, bool hasValue, float padX = 0f,
-        bool hasIcon = true)
+        bool hasIcon = true, float fontScale = 1f)
     {
         float s = Math.Max(0.5f, scale);
+        float fs = Math.Clamp(fontScale, 0.5f, 3f);
         float gapY = hasIcon ? 5.0f * s : 0f;
         float barH = 4.0f * s;
-        float subH = 10.5f * s * 1.35f;
-        float lineH = 12.0f * s * 1.34f;
+        float subH = 10.5f * s * 1.35f * fs;
+        // 与渲染端 elLineH = lineH * elFontScale 同口径：放大字号时行高同步放大，
+        // 否则 labelH 小于字形所需高度，DrawText 文本会被裁剪框切掉顶部。
+        float lineH = 12.0f * s * 1.34f * fs;
         // 含副文本/进度条时名称行按 1.32 行高排版（与渲染端 nameH 口径一致），并预留行间距与进度条高度。
         // extraH 与渲染端 extraH（barH + 4f*scale）严格同口径，保证内容框高度与绘制高度一致、居中不偏。
         float nameWithExtra = lineH * 1.32f;

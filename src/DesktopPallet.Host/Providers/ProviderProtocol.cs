@@ -63,6 +63,8 @@ public sealed class ProviderRequest
 {
     public string Op { get; set; } = "";
     public string Command { get; set; } = "";
+    /// <summary>交互命令可选参数（WidgetCommand.Args），随命令原样转发。</summary>
+    public string CommandArgs { get; set; } = "";
     public string Config { get; set; } = "";
     public string Context { get; set; } = "";
     public string Manifest { get; set; } = "";

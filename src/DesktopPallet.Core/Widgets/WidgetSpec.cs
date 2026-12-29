@@ -181,6 +181,11 @@ public sealed class WidgetSettingField
     public List<string> Options { get; set; } = new();
     /// <summary>动态选项源：v1 支持 media.apps（当前有媒体会话的应用）。</summary>
     public string OptionsSource { get; set; } = "";
+    /// <summary>
+    /// 值的常驻单位后缀（只增不改，框架中立）：如「分钟」。选项值仍为纯数值，
+    /// 宿主在渲染 select 当前值时把「数值字段」与本字段（单位字段）拼接为同一行显示。
+    /// </summary>
+    public string ValueSuffix { get; set; } = "";
 }
 
 /// <summary>
@@ -589,8 +594,8 @@ public static class WidgetSpecLinter
         if (t.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)) return true;
         if (t.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase)
             || t.StartsWith("explorer.exe ", StringComparison.OrdinalIgnoreCase)) return true;
-        // 舞台通用语义：打开已存在的本地文件夹（如文件夹托盘的“打开文件夹”），不含任意可执行文件。
-        try { if (Path.IsPathFullyQualified(t) && Directory.Exists(t)) return true; }
+        // 舞台通用语义：打开已存在的本地文件夹或文件（如文件夹托盘的“打开文件夹”、便签编辑 .md）。
+        try { if (Path.IsPathFullyQualified(t) && (Directory.Exists(t) || File.Exists(t))) return true; }
         catch { }
         return false;
     }
@@ -602,7 +607,7 @@ public static class WidgetSpecLinter
         if (!cmd.StartsWith(ShellOpenPrefix, StringComparison.OrdinalIgnoreCase)) return;
         string target = cmd.Substring(ShellOpenPrefix.Length).Trim();
         if (!IsAllowedShellOpenTarget(target))
-            errors.Add($"{at}: shell.open: 目标形式不合法 '{target}'（允许 https?://、ms-settings:、explorer.exe）");
+            errors.Add($"{at}: shell.open: 目标形式不合法 '{target}'（允许 https?://、ms-settings:、explorer.exe、已存在的本地绝对路径）");
     }
 
     /// <summary>provider 声明的形式校验（只增不改、零门控）：不做审核/能力位检查，仅校验 kind 与文件存在性形式。</summary>

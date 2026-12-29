@@ -49,7 +49,9 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
     });
 
     public WidgetResult Invoke(WidgetCommand command) =>
-        _provider.Invoke(command?.Id ?? "");
+        _provider is IWidgetCommandProvider cp
+            ? cp.Invoke(command)
+            : _provider.Invoke(command?.Id ?? "");
 
     public void OnTick() => _provider.OnTick();
 

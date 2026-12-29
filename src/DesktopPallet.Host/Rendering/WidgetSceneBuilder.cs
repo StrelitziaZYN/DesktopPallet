@@ -88,7 +88,14 @@ internal static class WidgetSceneBuilder
                         CommandId = fe.CommandId ?? "",
                         IconOnly = fe.IconOnly,
                         CellAnchor = fe.CellAnchor ?? "",
+                        ContentWidthRatio = fe.ContentWidthRatio is > 0 and <= 1 ? (float)fe.ContentWidthRatio : 1f,
+                        Editable = fe.Editable,
+                        FontScale = fe.FontScale is > 0 and <= 3 ? (float)fe.FontScale : 1f,
+                        ListRowHeight = fe.ListRowHeight is > 0 and <= 6 ? (float)fe.ListRowHeight : 0f,
+                        LineHeightScale = fe.LineHeightScale is > 0.5 and <= 3 ? (float)fe.LineHeightScale : 1.35f,
+                        EditableStyles = fe.EditableStyles,
                         Control = fe.Control ?? "",
+                        ValueSuffix = fe.ValueSuffix ?? "",
                     });
                 }
             }
@@ -104,6 +111,7 @@ internal static class WidgetSceneBuilder
                 HasTarget = scopeEntry != null,
                 Action = fi.Action ?? "",
                 SubText = fi.SubText ?? "",
+                ValueSuffix = fi.ValueSuffix ?? "",
                 IconKey = fi.Icon ?? "",
                 Value = fi.Value,
                 CommandId = fi.CommandId ?? "",

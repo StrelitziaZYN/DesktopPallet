@@ -12,7 +12,7 @@ namespace DesktopPallet.ProviderSdk;
 /// manifest.ui 声明内容原语（条目网格/媒体/按钮/数值/进度/文本），编译为 display-list 帧；
 /// manifest.settings 由引擎统一渲染设置表单。纯声明式引擎，不认识任何具体业务能力。
 /// </summary>
-public class DeclarativeFrameEngine : IWidgetProvider, IDisposable
+public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, IDisposable
 {
     private const int ScopeEntryLimit = 2000;
 
@@ -162,7 +162,7 @@ public class DeclarativeFrameEngine : IWidgetProvider, IDisposable
         ? _instance.DisplayName
         : DefaultTitle;
 
-    protected WidgetFrame BuildFrame()
+    protected virtual WidgetFrame BuildFrame()
     {
         var ui = _manifest.Ui;
         string status = ui?.Status ?? "";
@@ -548,10 +548,13 @@ public class DeclarativeFrameEngine : IWidgetProvider, IDisposable
                 {
                     string current = _store.GetString(f.Key,
                         !string.IsNullOrWhiteSpace(f.Default) ? f.Default : (f.Options.Count > 0 ? f.Options[0] : ""));
+                    // 常驻单位字段：选项值保持纯数值，单位由字段声明单独给出，宿主把两个字段拼接显示。
+                    string valueSuffix = (f.ValueSuffix ?? "").Trim();
                     frame.Items.Add(new WidgetFrameItem
                     {
                         Text = string.IsNullOrWhiteSpace(f.Label) ? f.Key : f.Label,
                         SubText = current.Length > 0 ? current : _manifest.Text("settings.unselected", "Not selected"),
+                        ValueSuffix = valueSuffix,
                         Icon = "settings",
                         CommandId = "setting:cycle:" + f.Key,
                         Tooltip = string.IsNullOrWhiteSpace(f.Help)

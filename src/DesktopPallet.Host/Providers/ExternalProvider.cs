@@ -13,7 +13,7 @@ namespace DesktopPallet.Host.Providers;
 /// 经命名管道长度前缀 JSON 转发 IWidgetProvider 的四个方法与舞台级效果。
 /// 不含任何具体业务能力分支，官方插件与第三方走同一条路径。
 /// </summary>
-internal sealed class ExternalProvider : IWidgetProvider, IDisposable
+internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider, IDisposable
 {
     private readonly Process _process;
     private readonly NamedPipeClientStream _pipe;
@@ -89,9 +89,16 @@ internal sealed class ExternalProvider : IWidgetProvider, IDisposable
         return JsonSerializer.Deserialize(r.Frame, WidgetJsonContext.Default.WidgetFrame) ?? new WidgetFrame();
     }
 
-    public WidgetResult Invoke(string command)
+    public WidgetResult Invoke(string command) => Invoke(new WidgetCommand { Id = command ?? "" });
+
+    public WidgetResult Invoke(WidgetCommand command)
     {
-        var r = RoundTrip(new ProviderRequest { Op = "invoke", Command = command });
+        var r = RoundTrip(new ProviderRequest
+        {
+            Op = "invoke",
+            Command = command?.Id ?? "",
+            CommandArgs = command?.Args ?? "",
+        });
         if (!r.Ok) { _log?.Invoke($"provider-invoke-error: {r.Error}"); return new WidgetResult { Handled = false }; }
         Drain(r);
         return JsonSerializer.Deserialize(r.Result, WidgetJsonContext.Default.WidgetResult)

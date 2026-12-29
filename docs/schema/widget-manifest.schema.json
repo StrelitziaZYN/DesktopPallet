@@ -563,6 +563,10 @@
             "media.apps"
           ]
         },
+        "valueSuffix": {
+          "type": "string",
+          "description": "v2.1：值的常驻单位后缀（如「分钟」），宿主拼接在数值字段之后显示，选项值保持纯数值"
+        },
         "orderField": {
           "type": "string",
           "minLength": 1,

@@ -25,6 +25,15 @@ public interface IWidgetProvider
     string GetConfig();
 }
 
+/// <summary>
+/// 可选扩展契约：支持带参数的交互命令（如内联编辑回传完整文本）。
+/// 不修改冻结的 <see cref="IWidgetProvider"/>；未实现者仍走无参 Invoke(string)。
+/// </summary>
+public interface IWidgetCommandProvider
+{
+    WidgetResult Invoke(WidgetCommand command);
+}
+
 /// <summary>宿主下发给 provider 的只读舞台上下文（仅几何/主题/实例元数据，无业务能力）。</summary>
 public sealed class ProviderContext
 {
