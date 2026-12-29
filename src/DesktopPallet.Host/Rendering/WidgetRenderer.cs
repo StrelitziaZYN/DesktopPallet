@@ -96,6 +96,10 @@ internal sealed class WidgetRenderer : IDisposable
     // 画刷池：按 ARGB 缓存 ID2D1SolidColorBrush 跨帧复用，替代每帧几十次 CreateSolidColorBrush/Release。
     // 键为打包的 32 位颜色值（D2D 颜色仅入不查表，同色复用完全安全）。
     private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = new();
+    /// <summary>圆盘封面的裁剪图层与椭圆遮罩（首次使用时创建，随渲染器释放；几何每帧仅 SetEllipse 更新）。</summary>
+    private ID2D1Layer? _discLayer;
+    private ID2D1EllipseGeometry? _discMask;
+    private (float X, float Y, float R) _discMaskKey;
     private ID2D1SolidColorBrush Brush(ID2D1DeviceContext dc, Color4 c)
     {
         uint key = ((uint)(byte)Math.Clamp(c.R * 255f + 0.5f, 0, 255) << 24)
@@ -851,8 +855,18 @@ internal sealed class WidgetRenderer : IDisposable
         if (r < 2f) return;
         var center = new System.Numerics.Vector2(iconLeft + r, contentY + r);
         var ellipse = new Ellipse(center, r, r);
-        using var layer = dc.CreateLayer();
-        using var mask = _pool.D2DFactory.CreateEllipseGeometry(ellipse);
+        // 图层与椭圆遮罩几何跨帧复用（原每帧新建/释放两次 COM 对象；D2D Layer 可在同 DC 上重复 Push）。
+        if (_discLayer == null) _discLayer = dc.CreateLayer();
+        // 几何无 SetEllipse（D2D 椭圆几何不可变）：按圆心/半径缓存，覆盖满/换尺寸时才重建。
+        var maskKey = (center.X, center.Y, r);
+        if (_discMask == null || _discMaskKey != maskKey)
+        {
+            _discMask?.Dispose();
+            _discMask = _pool.D2DFactory.CreateEllipseGeometry(ellipse);
+            _discMaskKey = maskKey;
+        }
+        var layer = _discLayer;
+        var mask = _discMask;
         var lp = new LayerParameters
         {
             ContentBounds = new Vortice.RawRectF(iconLeft, contentY, iconLeft + iconDraw, contentY + iconDraw),
@@ -1792,6 +1806,9 @@ internal sealed class WidgetRenderer : IDisposable
         DisposeTextFormats();
         foreach (var b in _brushes.Values) { try { b.Dispose(); } catch { } }
         _brushes.Clear();
+        try { _discMask?.Dispose(); } catch { }
+        try { _discLayer?.Dispose(); } catch { }
+        _discMask = null; _discLayer = null;
         ClearIcons();
         _surface.Dispose();
     }
