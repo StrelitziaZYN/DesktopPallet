@@ -93,6 +93,20 @@ internal sealed class WidgetRenderer : IDisposable
     // 统一悬浮高光动画：功能区块与可交互按钮共用同一套「大范围收敛到目标」聚焦过渡。
     /// <summary>本帧内容层条目表（命中/悬停状态与悬浮动画的唯一来源）。</summary>
     private readonly DisplayList _display = new();
+    // 画刷池：按 ARGB 缓存 ID2D1SolidColorBrush 跨帧复用，替代每帧几十次 CreateSolidColorBrush/Release。
+    // 键为打包的 32 位颜色值（D2D 颜色仅入不查表，同色复用完全安全）。
+    private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = new();
+    private ID2D1SolidColorBrush Brush(ID2D1DeviceContext dc, Color4 c)
+    {
+        uint key = ((uint)(byte)Math.Clamp(c.R * 255f + 0.5f, 0, 255) << 24)
+                 | ((uint)(byte)Math.Clamp(c.G * 255f + 0.5f, 0, 255) << 16)
+                 | ((uint)(byte)Math.Clamp(c.B * 255f + 0.5f, 0, 255) << 8)
+                 | (byte)Math.Clamp(c.A * 255f + 0.5f, 0, 255);
+        if (_brushes.TryGetValue(key, out var b)) return b;
+        b = dc.CreateSolidColorBrush(c);
+        _brushes[key] = b;
+        return b;
+    }
     /// <summary>未声明 elements[] 的条目退化用的空元素单例（只读，不参与变更，避免每帧分配）。</summary>
     private static readonly IReadOnlyList<WidgetSceneElement> SingleElement = new[] { new WidgetSceneElement() };
     public bool HoverAnimating => _display.HoverAnimating;
@@ -426,14 +440,14 @@ internal sealed class WidgetRenderer : IDisposable
         dc.PushAxisAlignedClip(new Vortice.RawRectF(x, y, x + w, y + h), AntialiasMode.Aliased);
         if (block == "rule")
         {
-            using var ruleBrush = dc.CreateSolidColorBrush(isLight ? Fluent2.C(0, 0, 0, 60) : Fluent2.C(255, 255, 255, 70));
+            var ruleBrush = Brush(dc, isLight ? Fluent2.C(0, 0, 0, 60) : Fluent2.C(255, 255, 255, 70));
             dc.FillRectangle(new Rect(x + pad, y + h * 0.5f, Math.Max(1f, w - pad * 2f), Math.Max(1f, scale)), ruleBrush);
         }
         else
         {
             if (block == "code")
             {
-                using var bg = dc.CreateSolidColorBrush(isLight ? Fluent2.C(0, 0, 0, 16) : Fluent2.C(255, 255, 255, 22));
+                var bg = Brush(dc, isLight ? Fluent2.C(0, 0, 0, 16) : Fluent2.C(255, 255, 255, 22));
                 dc.FillRoundedRectangle(new RoundedRectangle(
                     new System.Drawing.RectangleF(x + pad, y + 1f * scale,
                         Math.Max(1f, w - pad * 2f), Math.Max(1f, h - 2f * scale)),
@@ -441,7 +455,7 @@ internal sealed class WidgetRenderer : IDisposable
             }
             if (block == "quote")
             {
-                using var bar = dc.CreateSolidColorBrush(Fluent2.C(accentR, accentG, accentB, 110));
+                var bar = Brush(dc, Fluent2.C(accentR, accentG, accentB, 110));
                 dc.FillRectangle(new Rect(x + pad + indent, y + 2f * scale,
                     Math.Max(1f, 2f * scale), Math.Max(1f, h - 4f * scale)), bar);
                 indent += 8f * scale;
@@ -785,13 +799,13 @@ internal sealed class WidgetRenderer : IDisposable
                 // 控件尺寸由元素矩形决定（矩形即控件槽位，可随合并单元格区域自适应）。
                 float tw = Math.Max(1f, w), th = Math.Max(1f, h);
                 float r = th / 2f;
-                using var track = dc.CreateSolidColorBrush(on ? accent : Fluent2.ControlTrack(light));
+                var track = Brush(dc, on ? accent : Fluent2.ControlTrack(light));
                 dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, tw, th), r, r), track);
                 float inset = Math.Max(2f, th * 0.15f);
                 float knobR = Math.Max(1f, (th - inset * 2f) / 2f);
                 float kcx = on ? x + tw - inset - knobR : x + inset + knobR;
                 float kcy = y + th / 2f;
-                using var knob = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255));
+                var knob = Brush(dc, Fluent2.C(255, 255, 255));
                 dc.FillRoundedRectangle(new RoundedRectangle(
                     new System.Drawing.RectangleF(kcx - knobR, kcy - knobR, knobR * 2f, knobR * 2f), knobR, knobR), knob);
                 break;
@@ -799,9 +813,9 @@ internal sealed class WidgetRenderer : IDisposable
             case "button":
             {
                 float radius = Math.Min(Math.Max(1f, h) / 2f, 11f * s2);
-                using var bg = dc.CreateSolidColorBrush(light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x33, 0x33, 0x33));
+                var bg = Brush(dc, light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x33, 0x33, 0x33));
                 dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), radius, radius), bg);
-                using var border = dc.CreateSolidColorBrush(light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40));
+                var border = Brush(dc, light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40));
                 dc.DrawRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), radius, radius), border, 1f);
                 string label = el.Text ?? "";
                 if (label.Length > 0 && _buttonFormat != null)
@@ -817,7 +831,7 @@ internal sealed class WidgetRenderer : IDisposable
                     var (ah, _) = WidgetGridLayout.ParseAnchor(el.CellAnchor);
                     var fmt = ah == 0 ? (_subLeftFormat ?? _subFormat)
                         : ah == 2 ? (_subRightFormat ?? _subFormat) : _subFormat;
-                    using var sb = dc.CreateSolidColorBrush(el.Value >= 0.5f ? accent : Fluent2.TextSecondary(light));
+                    var sb = Brush(dc, el.Value >= 0.5f ? accent : Fluent2.TextSecondary(light));
                     dc.DrawText(label, fmt, new Rect(x, y, w, h), sb);
                 }
                 break;
@@ -850,7 +864,7 @@ internal sealed class WidgetRenderer : IDisposable
         dc.PushLayer(lp, layer);
         try
         {
-            using var disc = dc.CreateSolidColorBrush(Fluent2.C(0x14, 0x14, 0x18, 255));
+            var disc = Brush(dc, Fluent2.C(0x14, 0x14, 0x18, 255));
             dc.FillEllipse(ellipse, disc);
             float angle = anim == AnimType.Rotate ? s.AnimPhase(animId) * (MathF.PI / 180f) : 0f;
             if (angle != 0f) dc.Transform = Matrix3x2.CreateRotation(angle, center);
@@ -873,13 +887,13 @@ internal sealed class WidgetRenderer : IDisposable
                     dc.DrawText(GlyphForIcon(iconKey), _glyphFormat,
                         new Rect(iconLeft, contentY, iconDraw, iconDraw), textBrush);
                 }
-                using var groove = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, 30));
+                var groove = Brush(dc, Fluent2.C(255, 255, 255, 30));
                 float step = Math.Max(2f, r * 0.085f);
                 for (float rr = r * 0.44f; rr < r * 0.95f; rr += step)
                     dc.DrawEllipse(new Ellipse(center, rr, rr), groove, 0.8f * scale);
-                using var label = dc.CreateSolidColorBrush(Fluent2.C(0x2A, 0x2A, 0x30, 235));
+                var label = Brush(dc, Fluent2.C(0x2A, 0x2A, 0x30, 235));
                 dc.FillEllipse(new Ellipse(center, r * 0.30f, r * 0.30f), label);
-                using var hole = dc.CreateSolidColorBrush(Fluent2.C(0xF2, 0xF2, 0xF2, 210));
+                var hole = Brush(dc, Fluent2.C(0xF2, 0xF2, 0xF2, 210));
                 dc.FillEllipse(new Ellipse(center, Math.Max(1f, r * 0.045f), Math.Max(1f, r * 0.045f)), hole);
             }
             finally { dc.Transform = Matrix3x2.Identity; }
@@ -931,7 +945,7 @@ internal sealed class WidgetRenderer : IDisposable
                 s.AccentR, s.AccentG, s.AccentB);
 
         Color4 textColor = Fluent2.TextPrimary(s.IsLight);
-        using var textBrush = dc.CreateSolidColorBrush(textColor);
+        var textBrush = Brush(dc, textColor);
 
         float cellW = s.CellW;
         float cellH = s.CellH;
@@ -969,8 +983,8 @@ internal sealed class WidgetRenderer : IDisposable
             if (total > 0)
             {
                 var grid = s.EnsureGrid();
-                using var loadingBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0, 0, 0, 16) : Fluent2.C(255, 255, 255, 20));
-                using var subBrush = dc.CreateSolidColorBrush(Fluent2.TextSecondary(s.IsLight));
+                var loadingBrush = Brush(dc, s.IsLight ? Fluent2.C(0, 0, 0, 16) : Fluent2.C(255, 255, 255, 20));
+                var subBrush = Brush(dc, Fluent2.TextSecondary(s.IsLight));
 
                 float subH = 10.5f * scale * 1.35f;
                 float barH = 4f * scale;
@@ -1047,8 +1061,8 @@ internal sealed class WidgetRenderer : IDisposable
                         {
                             var center = new System.Numerics.Vector2(ix + side / 2f, iy + side / 2f);
                             var circle = new Ellipse(center, side / 2f, side / 2f);
-                            using var bg = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 215 : 55)));
-                            using var rim = dc.CreateSolidColorBrush(Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 28 : 65)));
+                            var bg = Brush(dc, Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 215 : 55)));
+                            var rim = Brush(dc, Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 28 : 65)));
                             dc.FillEllipse(circle, bg);
                             dc.DrawEllipse(circle, rim, 1f);
                             dc.DrawText(GlyphForIcon(elIcon), _glyphFormat!,
@@ -1203,8 +1217,8 @@ internal sealed class WidgetRenderer : IDisposable
                             float barW = Math.Max(1f, widthRatio < 1f ? boxW : boxW - 8f * scale);
                             float barX = contentX + (boxW - barW) / 2f;
                             float barY = Math.Min(extraTop + 2f * scale, Math.Max(labelTop, labelBottom - barH));
-                            using var barTrack = dc.CreateSolidColorBrush(Fluent2.ControlTrack(s.IsLight));
-                            using var barFill = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB));
+                            var barTrack = Brush(dc, Fluent2.ControlTrack(s.IsLight));
+                            var barFill = Brush(dc, Fluent2.C(s.AccentR, s.AccentG, s.AccentB));
                             var trackRect = new System.Drawing.RectangleF(barX, barY, barW, barH);
                             dc.FillRoundedRectangle(new RoundedRectangle(trackRect, barH / 2f, barH / 2f), barTrack);
                             float t = Math.Clamp((float)elValue, 0f, 1f);
@@ -1332,7 +1346,7 @@ internal sealed class WidgetRenderer : IDisposable
             }
             else if (_hintFormat != null)
             {
-                using var emptyBrush = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0x5B, 0x5B, 0x5B, 200) : Fluent2.C(0xB0, 0xB0, 0xB0, 200));
+                var emptyBrush = Brush(dc, s.IsLight ? Fluent2.C(0x5B, 0x5B, 0x5B, 200) : Fluent2.C(0xB0, 0xB0, 0xB0, 200));
                 dc.DrawText(s.EmptyText, _hintFormat, new Rect(dLeft + 8f * scale, dTop, Math.Max(1f, gridW - 16f * scale), gridH), emptyBrush);
             }
 
@@ -1401,7 +1415,7 @@ internal sealed class WidgetRenderer : IDisposable
         }
 
         // ---- 外延工具区（8 区模型）：1 左上返回 / 3 右上关闭 / 4 右滚动条 / 6 下边标题 / 7 左下设置 ----
-        using var iconBrush = dc.CreateSolidColorBrush(Fluent2.IconDefault(s.IsLight));
+        var iconBrush = Brush(dc, Fluent2.IconDefault(s.IsLight));
         float btnRadius = Fluent2.CornerLarge * scale;
 
         // 外延按钮交互规则：与 WidgetWindow.FilterChromeButton 严格同源，
@@ -1543,8 +1557,8 @@ internal sealed class WidgetRenderer : IDisposable
         // ---- 拖拽文件经过时的落点高亮（选中框）：一律使用「带透明度的白色」，不注入系统强调色 ----
         if (s.DropHighlight)
         {
-            using var dropFill = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 40 : 30)));
-            using var dropBorder = dc.CreateSolidColorBrush(Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 210 : 170)));
+            var dropFill = Brush(dc, Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 40 : 30)));
+            var dropBorder = Brush(dc, Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 210 : 170)));
             float inset = 1.5f * scale;
             var dropRect = new System.Drawing.RectangleF(ox + inset, oy + inset, Math.Max(1f, w - inset * 2f), Math.Max(1f, h - inset * 2f));
             dc.FillRoundedRectangle(new RoundedRectangle(dropRect, radius, radius), dropFill);
@@ -1640,14 +1654,14 @@ internal sealed class WidgetRenderer : IDisposable
                     if (boxY + boxH > elemB) boxY = tipTop - boxH - 4f * scale;
                     boxY = Math.Clamp(boxY, elemT, Math.Max(elemT, elemB - boxH));
                 }
-                using var tipShadow = dc.CreateSolidColorBrush(Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 46 : 80)));
+                var tipShadow = Brush(dc, Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 46 : 80)));
                 FillRound(dc, new System.Drawing.RectangleF(boxX - 1f * scale, boxY + 2f * scale, boxW + 2f * scale, boxH + 1f * scale), 7f * scale, tipShadow);
                 var tipRect = new System.Drawing.RectangleF(boxX, boxY, boxW, boxH);
-                using var tipBg = dc.CreateSolidColorBrush(Fluent2.TooltipSurface);
+                var tipBg = Brush(dc, Fluent2.TooltipSurface);
                 FillRound(dc, tipRect, 6f * scale, tipBg);
-                using var tipBorder = dc.CreateSolidColorBrush(Fluent2.TooltipBorder);
+                var tipBorder = Brush(dc, Fluent2.TooltipBorder);
                 dc.DrawRoundedRectangle(new RoundedRectangle(tipRect, 6f * scale, 6f * scale), tipBorder, 1f * scale);
-                using var tipText = dc.CreateSolidColorBrush(Fluent2.TooltipText);
+                var tipText = Brush(dc, Fluent2.TooltipText);
                 dc.DrawTextLayout(new System.Numerics.Vector2(boxX + padX, boxY + padY), layout, tipText);
             }
         }
@@ -1700,7 +1714,7 @@ internal sealed class WidgetRenderer : IDisposable
 
         if (_popLabelFormat != null)
         {
-            using var labelBrush = dc.CreateSolidColorBrush(Fluent2.TextPrimary(s.IsLight));
+            var labelBrush = Brush(dc, Fluent2.TextPrimary(s.IsLight));
             dc.DrawText(spec.Label.Length > 0 ? spec.Label : "字号", _popLabelFormat,
                 new Rect(px + pad, py + 8f * scale, pw * 0.55f, 22f * scale), labelBrush);
         }
@@ -1708,7 +1722,7 @@ internal sealed class WidgetRenderer : IDisposable
         {
             double baseline = spec.Default > 0 ? spec.Default : (spec.Value > 0 ? spec.Value : 1);
             string valueText = (s.PreviewFontScale / Math.Max(0.01f, (float)baseline)).ToString("0.00") + "×";
-            using var valueBrush = dc.CreateSolidColorBrush(Fluent2.TextSecondary(s.IsLight));
+            var valueBrush = Brush(dc, Fluent2.TextSecondary(s.IsLight));
             dc.DrawText(valueText, _buttonFormat,
                 new Rect(px + pw - pad - 56f * scale, py + 8f * scale, 56f * scale, 22f * scale), valueBrush);
         }
@@ -1724,7 +1738,7 @@ internal sealed class WidgetRenderer : IDisposable
         if (knobX > trackX + 0.5f)
         {
             var filled = new System.Drawing.RectangleF(trackX, trackRect.Y, knobX - trackX, trackH);
-            using var fill = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB, 220));
+            var fill = Brush(dc, Fluent2.C(s.AccentR, s.AccentG, s.AccentB, 220));
             dc.FillRoundedRectangle(new RoundedRectangle(filled, trackH / 2f, trackH / 2f), fill);
         }
         float kr = 7f * scale;
@@ -1736,10 +1750,10 @@ internal sealed class WidgetRenderer : IDisposable
 
         if (_buttonFormat != null)
         {
-            using var hintBrush = dc.CreateSolidColorBrush(Fluent2.TextSecondary(s.IsLight));
+            var hintBrush = Brush(dc, Fluent2.TextSecondary(s.IsLight));
             dc.DrawText("小", _buttonFormat, new Rect(px + pad, py + 60f * scale, 40f * scale, 20f * scale), hintBrush);
             dc.DrawText("大", _buttonFormat, new Rect(px + pw - pad - 40f * scale, py + 60f * scale, 40f * scale, 20f * scale), hintBrush);
-            using var resetBrush = dc.CreateSolidColorBrush(Fluent2.C(s.AccentR, s.AccentG, s.AccentB, 235));
+            var resetBrush = Brush(dc, Fluent2.C(s.AccentR, s.AccentG, s.AccentB, 235));
             dc.DrawText("复位", _buttonFormat,
                 new Rect(reset.X, reset.Y, reset.Width, reset.Height), resetBrush);
         }
@@ -1776,6 +1790,8 @@ internal sealed class WidgetRenderer : IDisposable
         // 只释放窗口级资源；共享设备由 RenderDevicePool 引用计数管理，
         // 最后一个渲染器释放时才统一销毁设备。
         DisposeTextFormats();
+        foreach (var b in _brushes.Values) { try { b.Dispose(); } catch { } }
+        _brushes.Clear();
         ClearIcons();
         _surface.Dispose();
     }
