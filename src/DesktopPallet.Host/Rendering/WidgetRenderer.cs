@@ -55,6 +55,7 @@ internal sealed class WidgetRenderer : IDisposable
     private IDWriteTextFormat? _popLabelFormat;
     private IDWriteTextFormat? _iconBadgeFormat;
     private IDWriteTextFormat? _tooltipFormat;
+    private IDWriteTextFormat? _toastFormat;
     private float _formatScale = -1f;
     private float _formatIconSize = -1f;
     private string _titleMeasureText = "";
@@ -82,6 +83,10 @@ internal sealed class WidgetRenderer : IDisposable
     /// <summary>本帧通用预览字号倍率（作用于清单行/样式块的字号基准）。</summary>
     private float _previewScale = 1f;
     private float PreviewFs(float fs) => Math.Clamp(fs * _previewScale, 0.4f, 4f);
+    /// <summary>命令反馈浮窗（由 WidgetResult.Message 驱动，宿主通用能力，不感知具体插件）。</summary>
+    private string _toastText = "";
+    private float _toastOpacity;
+    public void SetToast(string text, float opacity) { _toastText = text ?? ""; _toastOpacity = Math.Clamp(opacity, 0f, 1f); }
 
     private readonly Dictionary<string, ID2D1Bitmap1> _bitmaps = new(StringComparer.OrdinalIgnoreCase);
 
@@ -318,6 +323,12 @@ internal sealed class WidgetRenderer : IDisposable
         _tooltipFormat.TextAlignment = TextAlignment.Leading;
         _tooltipFormat.ParagraphAlignment = ParagraphAlignment.Near;
 
+        // 命令反馈浮窗：水平/垂直居中
+        _toastFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.SemiBold, FontStyle.Normal, FontStretch.Normal, 12f * scale);
+        _toastFormat.WordWrapping = WordWrapping.NoWrap;
+        _toastFormat.TextAlignment = TextAlignment.Center;
+        _toastFormat.ParagraphAlignment = ParagraphAlignment.Center;
+
         _formatScale = scale;
         _formatIconSize = iconSizePx;
     }
@@ -349,6 +360,7 @@ internal sealed class WidgetRenderer : IDisposable
         _popLabelFormat?.Dispose(); _popLabelFormat = null;
         _iconBadgeFormat?.Dispose(); _iconBadgeFormat = null;
         _tooltipFormat?.Dispose(); _tooltipFormat = null;
+        _toastFormat?.Dispose(); _toastFormat = null;
     }
 
     /// <summary>按元素字号比例取得左对齐文本格式（1.0 直接复用 _labelLeftFormat）。</summary>
@@ -1618,6 +1630,9 @@ internal sealed class WidgetRenderer : IDisposable
         if (s.FontPopoverVisible && s.FontScaleSpec != null)
             DrawFontPopover(dc, s, chrome, scale, ox, oy, w, h, textBrush);
 
+        // ---- 命令反馈浮窗（canvas 最上层）：由 WidgetResult.Message 驱动，自动淡出 ----
+        DrawToast(dc, s, scale);
+
         RenderFrame.End(_surface, _display);
 
         RenderCount++;
@@ -1701,6 +1716,28 @@ internal sealed class WidgetRenderer : IDisposable
             dc.DrawText("复位", _buttonFormat,
                 new Rect(reset.X, reset.Y, reset.Width, reset.Height), resetBrush);
         }
+    }
+
+    /// <summary>绘制命令反馈浮窗：功能区显示区居中胶囊，按 opacity 淡出；最上层绘制，不参与命中。</summary>
+    private void DrawToast(ID2D1DeviceContext dc, WidgetScene s, float scale)
+    {
+        if (_toastOpacity <= 0.01f || string.IsNullOrEmpty(_toastText) || _toastFormat == null) return;
+        float boxH = 34f * scale;
+        float padX = 18f * scale;
+        float boxW = Math.Min(Math.Max(40f, s.GridWidth - 16f * scale),
+            Math.Max(96f * scale, _toastText.Length * 14f * scale + padX * 2f));
+        float cx = s.DisplayLeft + s.GridWidth / 2f;
+        float cy = s.DisplayTop + s.GridHeight / 2f;
+        var rect = new System.Drawing.RectangleF(cx - boxW / 2f, cy - boxH / 2f, boxW, boxH);
+        float r = boxH / 2f;
+        byte a = (byte)Math.Round(230f * _toastOpacity);
+        using (var bg = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(32, 34, 42, a) : Fluent2.C(242, 244, 250, a)))
+            dc.FillRoundedRectangle(new RoundedRectangle(rect, r, r), bg);
+        using (var border = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(0, 0, 0, (byte)(a / 8)) : Fluent2.C(255, 255, 255, (byte)(a / 6))))
+            dc.DrawRoundedRectangle(new RoundedRectangle(rect, r, r), border, 1f * scale);
+        byte ta = (byte)Math.Round(255f * _toastOpacity);
+        using (var text = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(255, 255, 255, ta) : Fluent2.C(28, 30, 38, ta)))
+            dc.DrawText(_toastText, _toastFormat, new Rect(rect.X, rect.Y, rect.Width, rect.Height), text);
     }
 
     private bool _disposed;

@@ -266,6 +266,7 @@ internal sealed class ClipboardProvider : DeclarativeFrameEngine, IWidgetProvide
                     SetStatusOverride(Manifest.Text("clipboard.copied", "已写回剪贴板"));
                 }
                 EmitLog($"clipboard-copy: index={idx} ok={ok}");
+                return new WidgetResult { Handled = true, Message = ok ? "复制成功" : "" };
             }
             return new WidgetResult { Handled = true };
         }

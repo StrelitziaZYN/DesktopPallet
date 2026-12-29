@@ -57,9 +57,15 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private const uint TIMER_HOVER = 6;
     private const uint TIMER_SPIN = 7;
     private const uint TIMER_SNAP_ANIM = 8;
+    private const uint TIMER_TOAST = 9;
+    private const long ToastHoldMs = 1000;
+    private const long ToastFadeMs = 250;
     private const int AnimationIntervalMs = 15;
     private const int HoverAnimationIntervalMs = 15;
     private bool _spinTimerOn;
+    private string _toastText = "";
+    private float _toastOpacity;
+    private long _toastStartMs;
     private const double ScrollAnimationMs = 180.0;
 
     private const int EdgeLeft = 1;
@@ -1103,6 +1109,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
           // 否则空闲降载会跳过这一帧，浮动条不出现、拖拉不跟手。
           .Append('|').Append(_scene.PreviewFontScale.ToString("0.###", CultureInfo.InvariantCulture))
           .Append('|').Append(_scene.FontPopoverVisible ? 1 : 0)
+          .Append('|').Append(_toastText).Append(':').Append(_toastOpacity.ToString("0.##", CultureInfo.InvariantCulture))
           .Append('|').Append(_scene.FontScaleSpec != null
               ? _scene.FontScaleSpec.Value.ToString("0.###", CultureInfo.InvariantCulture) + ','
                 + _scene.FontScaleSpec.Default.ToString("0.###", CultureInfo.InvariantCulture) + ','
@@ -1294,6 +1301,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         {
             var result = _external.Invoke(new WidgetCommand { Id = commandId, Args = args });
             Log($"widget-invoke: {commandId} handled={result.Handled}");
+            if (result.Handled && !string.IsNullOrWhiteSpace(result.Message)) StartToast(result.Message);
         }
         catch (Exception ex)
         {
@@ -1301,6 +1309,17 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         }
         RefreshExternal();
         RenderNow("widget-invoke");
+    }
+
+    /// <summary>命令反馈浮窗：停留 1 秒后 250ms 淡出消失（内容来自 WidgetResult.Message）。</summary>
+    private void StartToast(string text)
+    {
+        _toastText = text;
+        _toastOpacity = 1f;
+        _toastStartMs = Environment.TickCount64;
+        _renderer?.SetToast(_toastText, _toastOpacity);
+        Win32.SetTimer(_hwnd, (UIntPtr)TIMER_TOAST, 30, IntPtr.Zero);
+        RenderNow("toast-start");
     }
 
     private string ReadClipboardText()
@@ -1784,6 +1803,26 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                     // 通用动画时钟：按组件声明的速率推进各动画相位；无活动动画时停表
                     AnimClock.Step(_scene.Animations);
                     RenderNow("anim-tick");
+                }
+                else if (id == TIMER_TOAST)
+                {
+                    double elapsed = Environment.TickCount64 - _toastStartMs;
+                    if (elapsed >= ToastHoldMs + ToastFadeMs)
+                    {
+                        Win32.KillTimer(_hwnd, (UIntPtr)TIMER_TOAST);
+                        _toastText = "";
+                        _toastOpacity = 0f;
+                        _renderer?.SetToast("", 0f);
+                        RenderNow("toast-end");
+                    }
+                    else
+                    {
+                        _toastOpacity = elapsed <= ToastHoldMs
+                            ? 1f
+                            : (float)(1.0 - (elapsed - ToastHoldMs) / ToastFadeMs);
+                        _renderer?.SetToast(_toastText, _toastOpacity);
+                        RenderNow("toast-tick");
+                    }
                 }
                 return IntPtr.Zero;
             }
