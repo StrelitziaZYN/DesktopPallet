@@ -51,7 +51,7 @@
 | `dp.focus-timer` | 1.0.0 | 番茄钟（效率） |
 | `dp.notes` | 1.2.0 | Markdown 便签（效率；4×4 默认、单一 `Editable` + `EditableStyles`） |
 
-`publish/widget-v4-templates/` 为 v4 模板（`_template`、`_sample-native`、`_sample-script`），仅供参考，未进入产线清单。
+`publish/widget-v4-templates/` 为 v4 模板（`_template`；`_sample-native` 仅保留源码与 manifest），不参与构建、未进入产线清单；脚本样例与编译产物不入库。
 
 ## 4. 关键不变量（改动前先读）
 

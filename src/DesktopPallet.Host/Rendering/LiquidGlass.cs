@@ -27,9 +27,9 @@ internal static class LiquidGlass
     /// <summary>
     /// 在 rect 内绘制 Liquid Glass 面板（rect 为物理像素，radius/scale 为已缩放尺寸）。
     /// alpha 为基底不透明度：托盘默认 <see cref="PanelAlpha"/>，对话框传 <see cref="DialogPanelAlpha"/>。
-    /// noise / accent 参数为兼容既有调用点保留，基底为纯色，不再叠加噪点/柔光/内阴影等杂色层。
+    /// accent 参数为兼容既有调用点保留；基底为纯色，不再叠加噪点/柔光/内阴影等杂色层。
     /// </summary>
-    public static void DrawPanel(ID2D1DeviceContext dc, ID2D1Bitmap1? noise, RectangleF rect, float radius, float scale,
+    public static void DrawPanel(ID2D1DeviceContext dc, RectangleF rect, float radius, float scale,
         bool light, byte accentR, byte accentG, byte accentB, byte alpha = PanelAlpha)
     {
         DrawGlassPanel(dc, rect, radius, scale, light, accentR, accentG, accentB, alpha);

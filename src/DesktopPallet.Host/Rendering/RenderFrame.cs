@@ -31,7 +31,7 @@ internal static class RenderFrame
     public static void DrawPanel(ID2D1DeviceContext dc, GlassSurface surface, RectangleF rect,
         float scale, bool light, byte accentR, byte accentG, byte accentB,
         byte alpha = LiquidGlass.PanelAlpha)
-        => LiquidGlass.DrawPanel(dc, surface.Noise, rect, Fluent2.CornerPanel * scale, scale,
+        => LiquidGlass.DrawPanel(dc, rect, Fluent2.CornerPanel * scale, scale,
             light, accentR, accentG, accentB, alpha);
 
     /// <summary>统一面板绘制（对话框专用；基底必须不透明，避免 WS_EX_NOREDIRECTIONBITMAP 下透出桌面）。</summary>

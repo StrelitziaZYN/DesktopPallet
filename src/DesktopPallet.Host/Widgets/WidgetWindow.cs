@@ -128,6 +128,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private WidgetFrame? _externalFrame;
     /// <summary>外部组件帧签名（内容+布局+悬停/状态），帧未变化时跳过重绘与 DComp 提交（空闲降载）。</summary>
     private string _externalFrameSignature = "";
+    /// <summary>签名失效：外部组件帧内容更新或交互/尺寸/状态变更时置位，下次 RenderNow 才重建签名串。</summary>
+    private bool _sigDirty = true;
     private bool _renderDirty = true;
 
     private WidgetRenderer? _renderer;
@@ -577,6 +579,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
     private void UpdateLayout()
     {
+        _sigDirty = true;
         uint dpi = Win32.GetDpiForWindow(_hwnd);
         if (dpi > 0) _dpi = dpi;
         _dpiScale = _dpi / 96.0;
@@ -956,6 +959,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     /// </summary>
     private void ApplyContinuousGeometry(bool fromDrag)
     {
+        _sigDirty = true;
         float scale = (float)_uiScale;
         int extX = WidgetGeometry.ExtX(_metrics);
         int extY = WidgetGeometry.ExtY(_metrics);
@@ -1160,16 +1164,31 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             // 空闲降载：外部组件帧与全部交互/布局状态均未变化，且无动画/旋转时跳过本帧绘制与 DComp 提交。
             // 交互/主题/尺寸/滚动等会改变签名的状态无需依赖 _renderDirty；_renderDirty 仅用于强制补一帧。
             bool skip = false;
-            string currentSig = _external != null && _externalFrame != null ? BuildExternalSignature() : "";
+            // 签名按需重建：仅在帧内容/交互/布局状态变更（_sigDirty）后才重新拼串，
+            // 避免空闲 tick、悬停动画与拖动帧每帧格式化整份场景。
+            string currentSig = "";
             if (_external != null && _externalFrame != null
+                && !_sigDirty
                 && !_renderDirty && !_animating && !_snapAnimating && !_scrollAnimating && !_spinTimerOn
                 && _pressMode == PressMode.None
                 && !_resizeDragging
                 && !(_renderer.HoverAnimating))
             {
-                skip = currentSig.Length > 0 && currentSig == _externalFrameSignature;
+                skip = _externalFrameSignature.Length > 0;
+            }
+            else
+            {
+                currentSig = _external != null && _externalFrame != null ? BuildExternalSignature() : "";
+                if (currentSig.Length > 0 && currentSig == _externalFrameSignature
+                    && !_renderDirty && !_animating && !_snapAnimating && !_scrollAnimating && !_spinTimerOn
+                    && _pressMode == PressMode.None && !_resizeDragging && !(_renderer.HoverAnimating))
+                {
+                    _sigDirty = false;
+                    skip = true;
+                }
             }
             if (skip) return;
+            _sigDirty = false;
             _renderDirty = false;
             _externalFrameSignature = currentSig;
             _renderer.Draw(_scene);
@@ -1253,7 +1272,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         try
         {
             var frame = _external.GetFrame();
-            if (frame != null) _externalFrame = frame;
+            if (frame != null) { _externalFrame = frame; _sigDirty = true; }
         }
         catch (Exception ex)
         {
@@ -1264,7 +1283,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         ReleaseStaleCovers();
         RequestVisibleIcons();
         // 注意：这里不置 _renderDirty —— 每 tick 都强制重绘会抵消空闲降载；
-        // 帧内容变化会体现在 BuildExternalSignature（标题/进度/封面等），由 RenderNow 自动判定是否需要重绘。
+        // 帧内容变化只置 _sigDirty：RenderNow 重建签名与上一份比较，相同则仍跳过绘制与 DComp 提交。
     }
 
     /// <summary>外部组件定时刷新（由 descriptor.IntervalMs 与 Timer 能力位裁决）。</summary>
@@ -1494,6 +1513,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         }
         if (changed)
         {
+            _sigDirty = true;
             _renderDirty = true;
             RenderNow("icons");
         }
@@ -2174,6 +2194,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     {
         if (!_scene.FontPopoverVisible) return false;
         _scene.FontPopoverVisible = false;
+        _sigDirty = true;
         _renderDirty = true;
         Log($"font-popover-close: {reason}");
         RenderNow("font-popover-close");
@@ -2194,6 +2215,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         float v = (float)(min + t * (max - min));
         if (Math.Abs(v - _scene.PreviewFontScale) < 0.0005f) return;
         _scene.PreviewFontScale = v;
+        _sigDirty = true;
         _renderDirty = true;
         RenderNow("font-slider");
     }
@@ -2223,6 +2245,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         double baseline = spec.Default > 0 ? spec.Default : (spec.Value > 0 ? spec.Value : 1.0);
         float v = (float)Math.Clamp(baseline, 0.5, 2.2);
         _scene.PreviewFontScale = v;
+        _sigDirty = true;
         _renderDirty = true;
         Log($"font-scale-reset: {v:0.###}");
         RenderNow("font-reset");
@@ -2706,7 +2729,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             && R == _snapAnimTargetR && B == _snapAnimTargetB)
         {
             // 收敛完成：先停表，再以静止布局刷新帧基准并提交终帧。
-            // 强制 _renderDirty：拖动期签名未变且动画标志已清，空闲降载会误判 skip 而保留错配画面。
+            // 签名按需重建：ApplyAnimatedGeometry 会置 _sigDirty，保证终帧一定重建签名，不会被空闲降载误判 skip。
             StopSnapAnim();
             _renderDirty = true;
             ApplyAnimatedGeometry();
@@ -2890,6 +2913,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                 if (_scene.FontScaleSpec != null)
                 {
                     _scene.FontPopoverVisible = !_scene.FontPopoverVisible;
+                    _sigDirty = true;
                     _renderDirty = true;
                     Log($"font-popover: {(_scene.FontPopoverVisible ? "open" : "close")}");
                     RenderNow("font-popover");

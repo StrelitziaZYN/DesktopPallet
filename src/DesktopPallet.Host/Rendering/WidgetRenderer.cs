@@ -93,6 +93,8 @@ internal sealed class WidgetRenderer : IDisposable
     // 统一悬浮高光动画：功能区块与可交互按钮共用同一套「大范围收敛到目标」聚焦过渡。
     /// <summary>本帧内容层条目表（命中/悬停状态与悬浮动画的唯一来源）。</summary>
     private readonly DisplayList _display = new();
+    /// <summary>未声明 elements[] 的条目退化用的空元素单例（只读，不参与变更，避免每帧分配）。</summary>
+    private static readonly IReadOnlyList<WidgetSceneElement> SingleElement = new[] { new WidgetSceneElement() };
     public bool HoverAnimating => _display.HoverAnimating;
     public DisplayList Display => _display;
 
@@ -1218,7 +1220,6 @@ internal sealed class WidgetRenderer : IDisposable
 
                 // 双层模型：外层按 placement 取合并矩形，内层按 elements[] 逐个落位绘制；
                 // 未声明 elements 时退化为 1 格 1 元素占满合并矩形。
-                var single = new[] { new WidgetSceneElement() };
                 for (int i = 0; i < grid.Placements.Count && i < total; i++)
                 {
                     var placement = grid.Placements[i];
@@ -1236,7 +1237,7 @@ internal sealed class WidgetRenderer : IDisposable
                         $"tray:item:{placement.Index}",
                         new DisplayEntryState(s.HoverIndex == placement.Index, false, interactive),
                         placement.Index, item.CommandId.Length > 0 ? item.CommandId : null);
-                    var elements = item.Elements is { Count: > 0 } es ? es : (IReadOnlyList<WidgetSceneElement>)single;
+                    var elements = item.Elements is { Count: > 0 } es ? es : SingleElement;
                     // 功能区自身内容滚动：内容在显示区内平移（裁到显示区矩形，不裁到条目矩形），
                     // 外延滚动条的偏移（ScrollOffset/MaxScroll）映射到同一内容位置。
                     float listCursorY = s.ContentScroll ? -s.ScrollOffset : 0f;

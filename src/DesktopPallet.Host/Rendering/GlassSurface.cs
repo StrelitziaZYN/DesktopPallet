@@ -27,14 +27,11 @@ internal sealed class GlassSurface : IDisposable
     private IDCompositionVisual _visual = null!;
     private IDXGISwapChain1? _swapChain;
     private ID2D1Bitmap1? _targetBitmap;
-    private ID2D1Bitmap1? _noiseBitmap;
     private bool _disposed;
 
     public RenderDevicePool Pool { get; }
     /// <summary>物理像素坐标的 D2D 设备上下文（DPI 固定 96）。</summary>
     public ID2D1DeviceContext Dc { get; }
-    /// <summary>LiquidGlass.DrawPanel 使用的磨砂噪点贴图（共享池级视觉资源，逐窗口持有）。</summary>
-    public ID2D1Bitmap1? Noise => _noiseBitmap;
     public int Width { get; private set; }
     public int Height { get; private set; }
     public string InitInfo { get; }
@@ -60,7 +57,6 @@ internal sealed class GlassSurface : IDisposable
 
             InitInfo = $"d3d={Pool.Driver}; swapchain=composition(premultiplied); d2d=dpi96; shared-devices";
             CreateSwapChain(Width, Height);
-            EnsureNoise();
         }
         catch
         {
@@ -98,41 +94,6 @@ internal sealed class GlassSurface : IDisposable
             BitmapOptions.Target | BitmapOptions.CannotDraw);
         _targetBitmap = Dc.CreateBitmapFromDxgiSurface(backBuffer, props);
         Dc.Target = _targetBitmap;
-    }
-
-    /// <summary>64×64 预乘 alpha 亮噪点，供 LiquidGlass.DrawPanel 平铺磨砂颗粒。</summary>
-    private void EnsureNoise()
-    {
-        if (_noiseBitmap != null) return;
-        try
-        {
-            const int n = 64;
-            var px = new byte[n * n * 4];
-            uint state = 0x9E3779B9u;
-            for (int i = 0; i < n * n; i++)
-            {
-                state ^= state << 13;
-                state ^= state >> 17;
-                state ^= state << 5;
-                byte a = (byte)((state >> 3) & 0x1F);
-                px[i * 4] = a;
-                px[i * 4 + 1] = a;
-                px[i * 4 + 2] = a;
-                px[i * 4 + 3] = a;
-            }
-            var props = new BitmapProperties1(new PixelFormat(Format.B8G8R8A8_UNorm, AlphaMode.Premultiplied), 96f, 96f, BitmapOptions.None);
-            unsafe
-            {
-                fixed (byte* p = px)
-                {
-                    _noiseBitmap = Dc.CreateBitmap(new SizeI(n, n), (IntPtr)p, (uint)(n * 4), props);
-                }
-            }
-        }
-        catch
-        {
-            _noiseBitmap = null;
-        }
     }
 
     /// <summary>开始一帧：清空为完全透明（窗口其余像素由 DWM 合成）。</summary>
@@ -204,8 +165,6 @@ internal sealed class GlassSurface : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        _noiseBitmap?.Dispose();
-        _noiseBitmap = null;
         _targetBitmap?.Dispose();
         _swapChain?.Dispose();
         _visual?.Dispose();
