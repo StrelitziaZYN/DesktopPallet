@@ -135,6 +135,42 @@ internal static class WidgetSceneBuilder
     }
 
     /// <summary>
+    /// 把内容帧声明的纵向滚动条映射为场景滚动条（几何原样传递，画布坐标由调用方按 FrameLeft/FrameTop 偏移）。
+    /// 外观、命中与绘制由渲染器统一处理；滚动位置由声明者按自身语义映射。
+    /// </summary>
+    public static void ApplyScrollbars(WidgetScene scene, WidgetFrame frame, float originX = 0f, float originY = 0f)
+    {
+        scene.Scrollbars.Clear();
+        if (frame.Scrollbars is not { Count: > 0 }) return;
+        foreach (var fb in frame.Scrollbars)
+        {
+            if (fb == null || string.IsNullOrWhiteSpace(fb.Id)) continue;
+            scene.Scrollbars.Add(new WidgetScrollbarSpec
+            {
+                Id = MapScrollbarId(fb.Id),
+                TrackX = (float)fb.X + originX,
+                TrackY = (float)fb.Y + originY,
+                TrackW = Math.Max(1f, (float)fb.Width),
+                TrackH = Math.Max(1f, (float)fb.Height),
+                ThumbH = (float)fb.ThumbLength,
+                Value = (float)fb.Value,
+            });
+        }
+    }
+
+    /// <summary>帧声明滚动条 Id → 命中条目 Id：左栏 / 右栏固定两段，其余按序分配，避免与按钮/条目串号。</summary>
+    public static int MapScrollbarId(string id)
+    {
+        string key = (id ?? "").Trim().ToLowerInvariant();
+        return key switch
+        {
+            "left" or "components" => DisplayIds.ManagerScrollbarBase,
+            "right" or "instances" => DisplayIds.ManagerScrollbarBase + 1,
+            _ => DisplayIds.ManagerScrollbarBase + 2,
+        };
+    }
+
+    /// <summary>
     /// 让场景网格与条目占用一致：条目声明了显式格位（GridCol/GridRow ≥ 0）时按其合并单元格区域落位；
     /// 否则按行优先 Pack（1×1 时与旧铺格逐项一致）。
     /// </summary>

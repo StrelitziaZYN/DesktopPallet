@@ -1373,6 +1373,32 @@ internal sealed class WidgetRenderer : IDisposable
                 chrome.ScrollTrack.Width, thumbH, Value: s.ScrollOffset / s.MaxScroll));
         }
 
+        // ---- 内容帧声明的纵向滚动条（组件管理左右两栏各自的滚动条）----
+        // 与外延滚动条同一套外观（轨道 + 滑块），几何来自内容帧、命中与绘制同源登记进帧表。
+        if (s.Scrollbars.Count > 0)
+        {
+            float barW = 4f * scale;
+            float hitPad = 5f * scale;
+            foreach (var sb in s.Scrollbars)
+            {
+                float trackH = Math.Max(1f, sb.TrackH);
+                float thumbH = Math.Clamp(sb.ThumbH <= 0f ? trackH : sb.ThumbH, 22f * scale, trackH);
+                var track = new System.Drawing.RectangleF(sb.TrackX, sb.TrackY, barW, trackH);
+                _display.Add(sb.Id, DisplayEntryKind.Scrollbar,
+                    new System.Drawing.RectangleF(track.X - hitPad, track.Y, barW + hitPad * 2f, trackH),
+                    "content:scrollbar:" + sb.Id);
+                _display.AddPaint(new DisplayPaint(DisplayPaintKind.ScrollbarV, track,
+                    DisplayLayer.Chrome,
+                    sb.Active
+                        ? (s.IsLight ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 42))
+                        : (s.IsLight ? Fluent2.C(0, 0, 0, 26) : Fluent2.C(255, 255, 255, 30)),
+                    sb.Active
+                        ? (s.IsLight ? Fluent2.C(0, 0, 0, 150) : Fluent2.C(255, 255, 255, 200))
+                        : (s.IsLight ? Fluent2.C(0, 0, 0, 105) : Fluent2.C(255, 255, 255, 155)),
+                    barW, thumbH, Value: Math.Clamp(sb.Value, 0f, 1f)));
+            }
+        }
+
         // ---- 外延工具区（8 区模型）：1 左上返回 / 3 右上关闭 / 4 右滚动条 / 6 下边标题 / 7 左下设置 ----
         using var iconBrush = dc.CreateSolidColorBrush(Fluent2.IconDefault(s.IsLight));
         float btnRadius = Fluent2.CornerLarge * scale;

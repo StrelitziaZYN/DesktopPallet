@@ -210,6 +210,8 @@ internal sealed class WidgetScene
     public bool ContentScroll { get; set; }
     /// <summary>内容总高（物理像素，来自组件声明 ContentHeight，0 表示未声明）。</summary>
     public float ContentHeight { get; set; }
+    /// <summary>本帧由内容帧声明、由渲染器按统一外观绘制的纵向滚动条（如组件管理左右两栏各自的滚动条）。</summary>
+    public List<WidgetScrollbarSpec> Scrollbars { get; set; } = new();
     public int HoverIndex { get; set; } = -1;
     public int SelectedIndex { get; set; } = -1;
     /// <summary>最近一次鼠标在窗口客户区的位置（物理像素）；tooltip 以鼠标为锚点显示紧凑距离。</summary>
@@ -272,4 +274,25 @@ internal sealed class WidgetScene
         Grid = WidgetGridLayout.Pack(Math.Max(1, Columns), spans);
         return Grid;
     }
+}
+
+/// <summary>
+/// 内容帧声明的纵向滚动条（框架中立）：轨道定位于声明者给定的区域，渲染器用与外延滚动条同一套
+/// 外观（轨道 + 滑块）绘制并登记命中，实际滚动由声明者通过回调完成。
+/// </summary>
+public sealed class WidgetScrollbarSpec
+{
+    /// <summary>命中条目 Id（DisplayIds 段内唯一）。</summary>
+    public int Id { get; init; }
+    /// <summary>轨道矩形（画布坐标）。</summary>
+    public float TrackX { get; init; }
+    public float TrackY { get; init; }
+    public float TrackW { get; init; }
+    public float TrackH { get; init; }
+    /// <summary>滑块长度（物理像素，已夹紧在轨道范围内）。</summary>
+    public float ThumbH { get; init; }
+    /// <summary>滑块位置比例 0..1（0 = 顶部，1 = 底部）。</summary>
+    public float Value { get; init; }
+    /// <summary>指针悬停/按下时的强调态（由窗口在计算场景前写入）。</summary>
+    public bool Active { get; set; }
 }

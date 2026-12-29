@@ -17,12 +17,17 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
     private readonly WidgetManagerContext? _manager;
     private long _seq;
 
-    /// <summary>左栏 / 右栏清单的首行索引（窗口滚轮维护）。</summary>
+    /// <summary>左栏 / 右栏清单的首行索引（窗口滚轮/拖动滚动条维护，整行滚动）。</summary>
     public int ComponentScroll { get; set; }
     public int InstanceScroll { get; set; }
-    /// <summary>每栏可显示的行数（窗口按区域高度测算，默认 7）。</summary>
+    /// <summary>每栏可显示的行数（窗口按区域高度测算，默认 6）。</summary>
     public int VisibleComponentRows { get; set; } = 6;
     public int VisibleInstanceRows { get; set; } = 6;
+    /// <summary>当前帧左栏 / 右栏的最大首行索引（窗口按数据总量上限与滚动条比例换算时查询）。</summary>
+    public int ComponentMaxFirst { get; private set; }
+    public int InstanceMaxFirst { get; private set; }
+    public bool ComponentBarActive { get; set; }
+    public bool InstanceBarActive { get; set; }
 
     /// <summary>清单行高（物理像素，不随 chrome scale）。</summary>
     public const float RowH = 68f;
@@ -30,6 +35,9 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
     public const float HeaderH = 30f;
     /// <summary>清单左右内边距（物理像素）。</summary>
     public const float PadX = 14f;
+    /// <summary>纵向滚动条距栏右边缘 / 距内容区底部的间距（物理像素）；轨道位于功能区外延带内。</summary>
+    public const float BarRightPad = 4f;
+    public const float BarBottomPad = 10f;
 
     private readonly float _cellW;
     private readonly float _cellH;
@@ -96,6 +104,8 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
             SpanCols = 3, SpanRows = 3, GridCol = 0, GridRow = 0,
             Elements = new List<WidgetFrameElement>(),
         };
+        ComponentMaxFirst = Math.Max(0, items.Count - visibleRows);
+        ComponentScroll = Math.Clamp(ComponentScroll, 0, ComponentMaxFirst);
         BuildListHeader(left.Elements, LeftW, "已检测到的组件", items.Count, ComponentScroll, visibleRows);
         if (items.Count == 0)
         {
@@ -107,15 +117,16 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         }
         else
         {
-            int compFirst = Math.Clamp(ComponentScroll, 0, Math.Max(0, items.Count - visibleRows));
             for (int r = 0; r < visibleRows; r++)
             {
-                int idx = compFirst + r;
+                int idx = ComponentScroll + r;
                 if (idx >= items.Count) break;
                 AppendComponentRow(left.Elements, items[idx], LeftW, r);
             }
         }
         frame.Items.Add(left);
+        // 左栏纵向滚动条：轨道在功能区右侧外延带内，与内容区（标题行 → 可见行底部）上下对齐。
+        frame.Scrollbars.Add(BuildBar("left", LeftW, items.Count, visibleRows, ComponentScroll, ComponentBarActive));
 
         // 右栏：4 列×3 行合并区域，展示全部「正在运行」的实例（跨组件汇总）。
         var running = new List<WidgetManagerInstance>();
@@ -135,6 +146,8 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
             Elements = new List<WidgetFrameElement>(),
         };
         int instVisible = Math.Max(1, VisibleInstanceRows);
+        InstanceMaxFirst = Math.Max(0, running.Count - instVisible);
+        InstanceScroll = Math.Clamp(InstanceScroll, 0, InstanceMaxFirst);
         BuildListHeader(right.Elements, RightW, "正在运行的实例", running.Count, InstanceScroll, instVisible);
         if (running.Count == 0)
         {
@@ -146,16 +159,42 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         }
         else
         {
-            int instFirst = Math.Clamp(InstanceScroll, 0, Math.Max(0, running.Count - instVisible));
             for (int r = 0; r < instVisible; r++)
             {
-                int idx = instFirst + r;
+                int idx = InstanceScroll + r;
                 if (idx >= running.Count) break;
                 AppendInstanceRow(right.Elements, running[idx], RightW, r);
             }
         }
         frame.Items.Add(right);
+        // 右栏纵向滚动条：轨道在功能区右侧外延带内，与右栏内容区上下对齐。
+        frame.Scrollbars.Add(BuildBar("right", RightW, running.Count, instVisible, InstanceScroll, InstanceBarActive));
         return frame;
+    }
+
+    /// <summary>
+    /// 栏纵向滚动条声明（物理像素）：轨道位于所在栏功能区右侧外延带内，上下与内容区（标题行 → 可见行底部）对齐；
+    /// 滑块长度按「可视行数 / 总行数」计算并夹紧在最小可抓取长度，位置比例 = 首行 / 最大首行。
+    /// </summary>
+    private WidgetFrameScrollbar BuildBar(string id, float areaW, int total, int visibleRows, int scroll, bool active)
+    {
+        float top = HeaderH;
+        float height = Math.Max(1f, visibleRows * RowH - 2f);
+        float thumb = total > 0 ? height * Math.Clamp((float)visibleRows / total, 0f, 1f) : height;
+        thumb = Math.Clamp(thumb, 22f, height);
+        int maxFirst = Math.Max(0, total - visibleRows);
+        float value = maxFirst > 0 ? Math.Clamp((float)scroll / maxFirst, 0f, 1f) : 0f;
+        return new WidgetFrameScrollbar
+        {
+            Id = id,
+            // 所在栏功能区右侧外延带：紧贴栏右边缘外侧（X = 栏宽 + 4px）。
+            X = areaW + BarRightPad,
+            Y = top,
+            Width = 4f,
+            Height = height,
+            ThumbLength = thumb,
+            Value = value,
+        };
     }
 
     /// <summary>栏目标题：右对齐（与行内右侧控件列同一边），超出可视行数时带分页指示（当前/总页）。</summary>

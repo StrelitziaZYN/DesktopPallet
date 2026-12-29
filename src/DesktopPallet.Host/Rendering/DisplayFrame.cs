@@ -30,6 +30,8 @@ internal enum DisplayPaintKind
     Text,
     /// <summary>滚动条：Rect=轨道，Radius=轨道宽，StrokeWidth=滑块高，Value=滚动比例 0..1。</summary>
     Scrollbar,
+    /// <summary>纵向滚动条：Rect=轨道，Radius=轨道宽，StrokeWidth=滑块高，Value=滚动比例 0..1（0 顶部）。</summary>
+    ScrollbarV,
     /// <summary>外延按钮悬浮/按下反馈，Color 为按下态填充色。</summary>
     ButtonFeedback,
     /// <summary>开关：Rect=轨道，Color=开启色，Secondary=关闭态滑块色，Value=1 开 / 0 关。</summary>
@@ -136,6 +138,7 @@ internal static partial class DisplayPainter
                             break;
                         }
                         case DisplayPaintKind.Scrollbar:
+                        case DisplayPaintKind.ScrollbarV:
                         {
                             float trackW = p.Radius;
                             float thumbH = p.StrokeWidth;

@@ -69,6 +69,8 @@ internal static class DisplayIds
     public const int TrayItemBase = 600000;
     /// <summary>托盘右侧滚动条命中带 Id（独立于按钮/内容条目段）。</summary>
     public const int TrayScrollbar = 700000;
+    /// <summary>组件管理左/右两栏纵向滚动条命中带 Id（+ 栏索引）。</summary>
+    public const int ManagerScrollbarBase = 710000;
     /// <summary>字符串键（跨格透镜等）自动分配的起始 Id。</summary>
     public const int SyntheticBase = 1000000;
 }

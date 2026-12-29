@@ -98,6 +98,8 @@ public sealed class WidgetFrame
     /// </summary>
     public string ScrollMode { get; set; } = "";
     public double ContentHeight { get; set; }
+    /// <summary>本帧声明的纵向滚动条（通用声明，可选）：宿主按内容帧给定几何以统一外观绘制并登记命中。</summary>
+    public List<WidgetFrameScrollbar> Scrollbars { get; set; } = new();
 
     /// <summary>空列表文案（可选）；为空时外部组件显示中性英文兜底。</summary>
     public string EmptyText { get; set; } = "";
@@ -107,6 +109,25 @@ public sealed class WidgetFrame
 
     /// <summary>帧序号，core 可用于去重/节流。</summary>
     public long Sequence { get; set; }
+}
+
+/// <summary>
+/// 内容帧声明的纵向滚动条（框架中立）：轨道与滑块，几何由声明者按自身内容区域给出，
+/// 外观与命中由宿主统一处理；滚动位置由声明者按自身语义映射。
+/// </summary>
+public sealed class WidgetFrameScrollbar
+{
+    /// <summary>标识（帧内唯一，如 left / right），供窗口命中与滚动映射。</summary>
+    public string Id { get; set; } = "";
+    /// <summary>轨道左边界 / 顶边 / 宽度 / 高度（物理像素，画布坐标）。</summary>
+    public double X { get; set; }
+    public double Y { get; set; }
+    public double Width { get; set; }
+    public double Height { get; set; }
+    /// <summary>滑块长度（物理像素，0 表示由宿主按比例估算）。</summary>
+    public double ThumbLength { get; set; }
+    /// <summary>滑块位置比例 0..1（0 = 顶部，1 = 底部）。</summary>
+    public double Value { get; set; }
 }
 
 /// <summary>外框槽位声明：由 widget 指定槽位图标与点击回传命令，Core 负责定位与绘制。</summary>

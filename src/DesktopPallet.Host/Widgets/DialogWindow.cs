@@ -61,6 +61,12 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     private int _managerHoverControl = WidgetManagerScene.ControlNone;
     private int _managerHoverControlIndex = -1;
     private int _managerHoverDetail = -1;
+    /// <summary>正在拖动的纵向滚动条 Id（0 未拖动；左栏 / 右栏）。</summary>
+    private int _managerScrollDragId;
+    /// <summary>当前指针悬停的纵向滚动条 Id（0 无）。</summary>
+    private int _managerHoverBarId;
+    /// <summary>按下滚动条时指针相对滑块顶部的抓取偏移（拖动跟手用）。</summary>
+    private float _managerBarGrabOffset;
     private readonly IntPtr _hwnd;
     private uint _dpi;
     private DesktopMetrics _metrics;
@@ -305,13 +311,15 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         if (_mode == DialogMode.WidgetManager)
         {
             if (_managerHover != -1 || _managerInstanceHover != -1
-                || _managerHoverControl != WidgetManagerScene.ControlNone || _managerHoverDetail != -1)
+                || _managerHoverControl != WidgetManagerScene.ControlNone || _managerHoverDetail != -1
+                || _managerHoverBarId != 0)
             {
                 _managerHover = -1;
                 _managerInstanceHover = -1;
                 _managerHoverControl = WidgetManagerScene.ControlNone;
                 _managerHoverControlIndex = -1;
                 _managerHoverDetail = -1;
+                _managerHoverBarId = 0;
                 Invalidate();
             }
             return;
@@ -720,9 +728,23 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 }
                 if (_mode == DialogMode.WidgetManager)
                 {
+                    // 拖动滚动条：指针位置映射到对应栏的纵向偏移（滑块跟手）。
+                    if (_managerScrollDragId != 0)
+                    {
+                        UpdateManagerScrollDrag(y);
+                        EnsureMouseLeaveTracking(hWnd);
+                        return IntPtr.Zero;
+                    }
                     SyncManagerHover(x, y);
+                    int barId = HitManagerScrollbar(x, y);
+                    if (barId != _managerHoverBarId)
+                    {
+                        _managerHoverBarId = barId;
+                        Invalidate();
+                    }
                     bool handCursor = _managerHover >= 0 || _managerInstanceHover >= 0
-                        || _managerHoverControl != WidgetManagerScene.ControlNone || closeHover;
+                        || _managerHoverControl != WidgetManagerScene.ControlNone || closeHover
+                        || _managerHoverBarId != 0;
                     Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero, new IntPtr(handCursor ? Win32.IDC_HAND : Win32.IDC_ARROW)));
                     EnsureMouseLeaveTracking(hWnd);
                     return IntPtr.Zero;
@@ -758,6 +780,22 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 }
                 if (_mode == DialogMode.WidgetManager)
                 {
+                    // 纵向滚动条：命中轨道/滑块 → 捕获拖动（按下滑块跟手；点轨道其它位置滑块跳到指针处）。
+                    int barId = HitManagerScrollbar(x, y);
+                    if (barId != 0)
+                    {
+                        _managerScrollDragId = barId;
+                        _managerHoverBarId = barId;
+                        var bar = FindManagerBar(barId);
+                        float thumbH = bar != null ? Math.Clamp(bar.ThumbH, 22f * _scale, Math.Max(1f, bar.TrackH)) : 0f;
+                        float thumbY = bar != null ? bar.TrackY + (bar.TrackH - thumbH) * Math.Clamp(bar.Value, 0f, 1f) : 0f;
+                        float grab = y - thumbY;
+                        // 点在滑块上：保持抓取偏移（拖动不跳动）；点在轨道其它位置：滑块跳到指针处（中心对齐）。
+                        _managerBarGrabOffset = grab >= 0f && grab <= thumbH ? grab : thumbH / 2f;
+                        Win32.SetCapture(_hwnd);
+                        UpdateManagerScrollDrag(y);
+                        return IntPtr.Zero;
+                    }
                     var (comp, inst, ctrl, _) = HitManagerControl(x, y);
                     if (ctrl == WidgetManagerScene.ControlSwitch)
                     {
@@ -817,7 +855,16 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     if (CloseRect.Contains(cx, cy)) Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                     return IntPtr.Zero;
                 }
-                if (_mode == DialogMode.WidgetManager) return IntPtr.Zero;
+                if (_mode == DialogMode.WidgetManager)
+                {
+                    if (_managerScrollDragId != 0)
+                    {
+                        _managerScrollDragId = 0;
+                        Win32.ReleaseCapture();
+                        Invalidate();
+                    }
+                    return IntPtr.Zero;
+                }
                 int pressed = _scene.PressedButton;
                 _scene.PressedButton = DialogButton.None;
                 if (pressed != DialogButton.None)
@@ -836,6 +883,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                 if (_mode == DialogMode.WidgetManager)
                 {
                     var (x, y) = ClientXY(lParam);
+                    // 滚动条区域不触发双击开关（避免连点滚动条误切换组件启用态）。
+                    if (HitManagerScrollbar(x, y) != 0) return IntPtr.Zero;
                     var (comp, _, ctrl, _) = HitManagerControl(x, y);
                     // 双击组件行空白处切换启用/关闭；命中控件元素（开关/增加托盘/实例操作）不重复触发
                     if (ctrl == WidgetManagerScene.ControlNone && comp >= 0)
@@ -961,6 +1010,11 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
                     _scene.ClosePressed = false;
                     Invalidate();
                 }
+                if (_managerScrollDragId != 0)
+                {
+                    _managerScrollDragId = 0;
+                    Invalidate();
+                }
                 return IntPtr.Zero;
             case Win32.WM_APP_SUBMIT:
                 Submit();
@@ -1074,6 +1128,10 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
     {
         if (_managerRenderer == null || _managerComponent == null)
             throw new InvalidOperationException("widget-manager renderer not initialized");
+        _managerComponent.ComponentBarActive = _managerScrollDragId == DisplayIds.ManagerScrollbarBase
+            || (_managerHoverBarId == DisplayIds.ManagerScrollbarBase && _managerScrollDragId == 0);
+        _managerComponent.InstanceBarActive = _managerScrollDragId == DisplayIds.ManagerScrollbarBase + 1
+            || (_managerHoverBarId == DisplayIds.ManagerScrollbarBase + 1 && _managerScrollDragId == 0);
         _managerComponent.ComponentScroll = _managerScroll;
         _managerComponent.InstanceScroll = _managerInstanceScroll;
         _managerComponent.VisibleComponentRows = Math.Max(1, _managerScene.Layout.VisibleComponentRows);
@@ -1115,6 +1173,8 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         ms.GridHeight = Math.Max(1, ms.Height - ms.ExtY * 2);
         ms.Items = items;
         WidgetSceneBuilder.ApplyGrid(ms, items);
+        // 左右两栏的纵向滚动条：内容帧声明的几何直接落入场景，绘制/命中由渲染器统一登记。
+        WidgetSceneBuilder.ApplyScrollbars(ms, frame, 0f, 0f);
         ms.PointerX = _scene.PointerX;
         ms.PointerY = _scene.PointerY;
         // 组件管理不再有「详情」图标，不显示条目级 tooltip。
@@ -1203,8 +1263,67 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         return -1;
     }
 
+    /// <summary>
+    /// 纵向滚动条命中（左栏 / 右栏）：直接以渲染器本帧 DisplayList 的滚动条条目为准，
+    /// 与绘制同源；指针落在滚动条轨道（含左右容差）内返回其条目 Id，否则返回 0。
+    /// </summary>
+    private int HitManagerScrollbar(int x, int y)
+    {
+        if (_managerRenderer == null || _managerScrollDragId != 0) return _managerScrollDragId;
+        var disp = _managerRenderer.Display;
+        if (disp.Entries.Count == 0) DrawManagerUnified();
+        int id = disp.Hit(x, y, DisplayEntryKind.Scrollbar,
+            DisplayIds.ManagerScrollbarBase, DisplayIds.ManagerScrollbarBase + 1);
+        return id >= 0 ? id : 0;
+    }
+
+    /// <summary>按命中 Id 取当前帧的滚动条规格（几何与绘制同源）。</summary>
+    private WidgetScrollbarSpec? FindManagerBar(int id)
+    {
+        foreach (var sb in _managerWidgetScene.Scrollbars)
+            if (sb.Id == id) return sb;
+        return null;
+    }
+
+    /// <summary>拖动滚动条：滑块比例 → 该栏首行索引（整行滚动）→ 写入窗口滚动状态。</summary>
+    private void UpdateManagerScrollDrag(int y)
+    {
+        if (_managerScrollDragId == 0 || _managerComponent == null) return;
+        var bar = FindManagerBar(_managerScrollDragId);
+        if (bar == null) return;
+        float trackH = Math.Max(1f, bar.TrackH);
+        float thumbH = Math.Clamp(bar.ThumbH <= 0f ? trackH : bar.ThumbH, 22f * _scale, trackH);
+        float travel = Math.Max(1f, trackH - thumbH);
+        float frac = Math.Clamp((y - bar.TrackY - _managerBarGrabOffset) / travel, 0f, 1f);
+        if (_managerScrollDragId == DisplayIds.ManagerScrollbarBase)
+        {
+            _managerScroll = (int)Math.Round(frac * _managerComponent.ComponentMaxFirst);
+            ClampManagerScroll();
+        }
+        else if (_managerScrollDragId == DisplayIds.ManagerScrollbarBase + 1)
+        {
+            _managerInstanceScroll = (int)Math.Round(frac * _managerComponent.InstanceMaxFirst);
+            ClampInstanceScroll();
+        }
+        Invalidate();
+    }
+
     private void SyncManagerHover(int x, int y)
     {
+        // 滚动条区域优先：悬停滚动条时不再联动行/控件悬停。
+        if (HitManagerScrollbar(x, y) != 0)
+        {
+            if (_managerHover != -1 || _managerInstanceHover != -1
+                || _managerHoverControl != WidgetManagerScene.ControlNone)
+            {
+                _managerHover = -1;
+                _managerInstanceHover = -1;
+                _managerHoverControl = WidgetManagerScene.ControlNone;
+                _managerHoverControlIndex = -1;
+                Invalidate();
+            }
+            return;
+        }
         var (comp, inst, ctrl, ctrlIdx) = HitManagerControl(x, y);
         // 详情图标已移除：不再有详情悬浮态。
         if (_managerHover != comp || _managerInstanceHover != inst
