@@ -119,14 +119,15 @@ internal static class GlassLight
     /// 高 2×scale，左右按圆角内缩。供悬浮镜片与按钮边缘共用。
     /// </summary>
     public static void DrawTopSpecular(ID2D1RenderTarget rt, RectangleF rect, float radius,
-        float scale, bool light, float strength = 1f)
+        float scale, bool light, float strength = 1f, float heightScale = 1f)
     {
         float s = Math.Max(0.5f, scale);
         float k = Math.Clamp(strength, 0f, 2f);
         float r = Math.Max(1f, radius);
         if (rect.Width <= r * 2.4f) return;
         float padX = r * 1.15f;
-        float specH = Math.Max(1f, 2f * s);
+        // heightScale 供悬浮镜片收窄高光条（更精致的细线），按钮 hover 沿用默认 1f。
+        float specH = Math.Max(1f, 2f * s * Math.Clamp(heightScale, 0.2f, 1f));
         var spec = new RectangleF(rect.X + padX, rect.Y + 1.2f * s,
             Math.Max(1f, rect.Width - padX * 2f), specH);
         var stops = new[]

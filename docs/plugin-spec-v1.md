@@ -75,7 +75,7 @@ media-control.zip
 
 通用可选字段：`icon`（图标别名）、`tooltip`、`text`、`unit`（数值/进度单位后缀）、`value`（静态 0..1 或数值）、`action`（仅 `items.fs`，v1 仅 `open`）、`hiddenField`（仅 `items.fs`，隐藏过滤开关键，v1.3）、`orderField` / `enabledField`（仅 `items.perf`，v2.0，见 §4.4）、`items`（`items.static` 的内联条目）、`spanCols` / `spanRows` / `cellAnchor`（功能区标准单元格布局声明，见 §4.2）。
 
-`ui` 另有可选字段：`titleCommand`（v1.3，点击标题回传宿主的命令，当前仅 `"openFolder"`，由插件 provider 处理）、`emptyTextHidden`（v1.3，条目全部被隐藏过滤跳过时的占位文案，为空回退 `emptyText`）、`status`（v2.0，常态帧状态栏默认文案，为空则状态栏留空）；有实例时标题优先取实例显示名（如文件夹名），否则回退 `ui.title` / `name` 与 `ui.icon`。
+`ui` 另有可选字段：`titleCommand`（点击标题回传给插件 provider 的通用命令 id；以 `shell.open:` 开头时目标须为已存在的本地绝对路径或受支持的 URI）、`emptyTextHidden`（v1.3，条目全部被隐藏过滤跳过时的占位文案，为空回退 `emptyText`）、`status`（v2.0，常态帧状态栏默认文案，为空则状态栏留空）；有实例时标题优先取实例显示名（如文件夹名），否则回退 `ui.title` / `name` 与 `ui.icon`。
 
 ### 4.2 功能区标准单元格与布局声明
 
@@ -354,7 +354,7 @@ media-control.zip
 
 1. 基础：`id` 格式；`name` 非空；`version` 形如 `x.y.z`；`minCoreAbi ∈ [1, 4]`；`columns ∈ [1,12]`；`rows ∈ [1,16]`；`intervalMs >= 0`；`provider`（可选）的 `kind` ∈ {declarative, native, script} 且非 declarative 时 `file` 为包内相对路径。
 2. 入口（v2.0）：`entry` 必须为空，非空报「本版本核心不支持脚本入口（仅支持声明式插件，entry 必须为空）」；`ui` 必填，缺失报「声明式插件必须声明 ui.primitives」；`ui.primitives` 至少一项。
-3. `ui`：`icon` 合法；`titleCommand` ∈ {`openFolder`}（v1.3）；原语 `type ∈ {items, media, media-control, button, value, progress, text}`（`media`/`media-control` 需 `Media` 位）；`items.source ∈ {fs, perf, media, static}`；`fs` 需 `File`、`perf` 需 `Performance`、`media` 需 `Media`；`static` 必须有 `items`；`button` 必须有 `command`；`value`/`progress` 必须有 `field` 且需 `Performance`；`text` 必须有 `text`；`action` 仅 `open`；`hiddenField` 仅 `items.fs` 可声明，且必须引用 `settings.fields[]` 中 `type=toggle` 的键（v1.3）；`orderField` / `enabledField` 仅 `items.source=perf` 支持（v2.0）；布局字段 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值（或空串按默认 `topCenter`），原语及其 `items` 条目均校验。`ui.status` / `settings.status` 为自由文本。
+3. `ui`：`icon` 合法；`titleCommand` 为通用命令 id（`shell.open:` 前缀目标须合法）；原语 `type ∈ {items, media, media-control, button, value, progress, text}`（`media`/`media-control` 需 `Media` 位）；`items.source ∈ {fs, perf, media, static}`；`fs` 需 `File`、`perf` 需 `Performance`、`media` 需 `Media`；`static` 必须有 `items`；`button` 必须有 `command`；`value`/`progress` 必须有 `field` 且需 `Performance`；`text` 必须有 `text`；`action` 仅 `open`；`hiddenField` 仅 `items.fs` 可声明，且必须引用 `settings.fields[]` 中 `type=toggle` 的键（v1.3）；`orderField` / `enabledField` 仅 `items.source=perf` 支持（v2.0）；布局字段 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值（或空串按默认 `topCenter`），原语及其 `items` 条目均校验。`ui.status` / `settings.status` 为自由文本。
 4. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text, folder, perfItems}`（`folder` 需 `File` 位，v1.3；`perfItems` 需 `Performance` 位且必须声明 `orderField` 与 `enabledField`，v2.0）；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`；`optionsSource` 仅 `media.apps` 且需 `Media`。
 5. `zones`：键 ∈ `{top, bottomRight, left, right}`；`icon` 合法；`commandId` 必填。声明 `buttons` 时：仅 `top` 区允许、最多 5 项、逐项校验 `icon`（合法别名）与 `commandId`（必填），且忽略单槽位字段。
 6. `dialogs`（v2.1，`ValidateDialogs`）：`id` 格式合法且唯一；`columns ∈ [1,12]`、`rows ∈ [1,16]`；`elements` 至少一项；逐元素 `type ∈ {text, list, button, input, toggle, progress, image}`、`col/row >= 0`、`spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`col+spanCols <= columns` 且 `row+spanRows <= rows`（越出功能格报错）；`bind ∈ {media.sessions, selectedApp, folderPath, showHidden, perf.items}`；`list` 必须有 `bind`、`button` 必须有 `action`、`toggle` / `input` 需要 `key` 或 `bind`；`icon` 合法。`showDialogSpec` 非空时必须指向已声明 id。**一格式允许多元素或零元素，不做格占用互斥**。
@@ -399,7 +399,7 @@ media-control.zip
 
 v1.3 只增不改，旧 manifest 仍通过 `--lint`；四处同源登记（§11.1）：
 
-1. `ui.titleCommand`（枚举 `openFolder`）：声明式组件写入帧的 `TitleCommandId`，点击标题栏回传该命令；由插件 provider 处理（实例 `folderPath` 有效时打开文件夹）。
+1. `ui.titleCommand`（通用命令 id）：声明式组件写入帧的 `TitleCommandId`，点击标题栏回传该命令，由插件 provider 在 `invoke` 中处理（如 `openFolder` 打开实例文件夹、`notes.openExternal` 由系统默认编辑器打开 `.md` 文件）。
 2. `ui.emptyTextHidden`：条目全部被隐藏过滤跳过时的占位文案；为空回退 `ui.emptyText`。实例标题优先取实例显示名（如文件夹名），设置页标题/图标同源。
 3. `items.hiddenField`：仅 `items.source=fs`，引用 `settings.fields[]` 中 `type=toggle` 的键；开关为关/缺省时跳过 `FileAttributes.Hidden` 条目。实现位于 `DeclarativeWidgetComponent.AppendItemsSource`。
 4. `settings.fields[].type = "folder"`：设置表单显示实例 `folderPath`（空则实例显示名或「未设置」），命令 `setting:pick:<key>` 由宿主派发 `pickFolder` 效果弹出更改路径对话框。

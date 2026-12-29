@@ -99,15 +99,12 @@ internal static class HoverHighlight
             ux = 0f; uy = -1f;
         }
 
-        // 亮度常量：uRim=0.55、lean=0.4 → aimed 占 0.22、studio 占 0.33；
-        // gain 用于把 WebGL 的 0..1 加色换算到 8-bit alpha，并按浅色玻璃适度收敛。
-        float gain = 3.1f * k;
-        // 适度放大光标方向的权重（引擎 lean=0.4），使亮边随光标移动的变化可辨；
-        // studio 固定光保留整圈基础亮度，避免出现半框残影。
+        // 亮度常量：uRim=0.55、lean=0.4 → aimed 占 0.22；
+        // gain 用于把 WebGL 的 0..1 加色换算到 8-bit alpha。单层细线口径下收敛到中低亮度，
+        // 避免多层宽描边叠加导致的粗重边框。
+        float gain = 1.7f * k;
         byte aimedNear = A(0.22f * 0.9f * 255f * gain * 1.3f);      // 朝向光标一侧最亮
         byte aimedFar = A(0.22f * 0.55f * 255f * gain * 1.3f);       // 背离侧为其回声
-        byte studioRight = A(0.33f * 0.9f * 255f * gain * 0.58f);
-        byte studioLeft = A(0.33f * 0.55f * 255f * gain * 0.58f);
 
         void Stroke(GradientStop[] stops, System.Numerics.Vector2 start, System.Numerics.Vector2 end, float width)
         {
@@ -121,47 +118,25 @@ internal static class HoverHighlight
         }
 
         // 沿光标方向的渐变：0 = 背离光标，1 = 朝向光标；两侧中段透明，形成透镜亮边而非整圈描边。
+        // 单层细线口径下提高端点亮度，保证 1.25px 线仍清晰可辨。
         var aimedStops = new[]
         {
-            new GradientStop(0f, Fluent2.C(255, 255, 255, A(aimedFar * 0.5f))),
-            new GradientStop(0.3f, Fluent2.C(255, 255, 255, A(aimedFar * 0.32f))),
+            new GradientStop(0f, Fluent2.C(255, 255, 255, A(aimedFar * 0.8f))),
+            new GradientStop(0.3f, Fluent2.C(255, 255, 255, A(aimedFar * 0.5f))),
             new GradientStop(0.44f, Fluent2.C(255, 255, 255, 0)),
             new GradientStop(0.56f, Fluent2.C(255, 255, 255, 0)),
-            new GradientStop(0.7f, Fluent2.C(255, 255, 255, A(aimedNear * 0.32f))),
-            new GradientStop(1f, Fluent2.C(255, 255, 255, A(aimedNear * 0.5f))),
+            new GradientStop(0.7f, Fluent2.C(255, 255, 255, A(aimedNear * 0.5f))),
+            new GradientStop(1f, Fluent2.C(255, 255, 255, A(aimedNear * 0.8f))),
         };
         var aimedStart = new System.Numerics.Vector2(cx - ux * reach, cy - uy * reach);
         var aimedEnd = new System.Numerics.Vector2(cx + ux * reach, cy + uy * reach);
 
-        // 固定 studio 光：整圈保留一层很弱的基础亮边，右亮、左次之；
-        // 与光标光叠加后，亮边整体向光标倾斜而不出现半框残影。
-        var studioStops = new[]
-        {
-            new GradientStop(0f, Fluent2.C(255, 255, 255, A(studioLeft * 0.5f))),
-            new GradientStop(0.35f, Fluent2.C(255, 255, 255, A(studioLeft * 0.1f))),
-            new GradientStop(0.65f, Fluent2.C(255, 255, 255, A(studioRight * 0.1f))),
-            new GradientStop(1f, Fluent2.C(255, 255, 255, A(studioRight * 0.5f))),
-        };
-        var studioStart = new System.Numerics.Vector2(rect.X, rect.Y);
-        var studioEnd = new System.Numerics.Vector2(rect.X + rect.Width, rect.Y + rect.Height);
+        // 单层细亮边：1.25×scale 物理像素，圆弧段与直线段共用同一路径、粗细恒定。
+        Stroke(aimedStops, aimedStart, aimedEnd, 1.25f * s);
 
-        // ① 朝光标一侧的 fresnel 柔光带（透镜内缘聚光，仅贴边、不覆盖中心）
-        var fresnelStops = new[]
-        {
-            new GradientStop(0f, Fluent2.C(255, 255, 255, 0)),
-            new GradientStop(0.42f, Fluent2.C(255, 255, 255, 0)),
-            new GradientStop(0.72f, Fluent2.C(255, 255, 255, A(aimedNear * 0.07f))),
-            new GradientStop(1f, Fluent2.C(255, 255, 255, A(aimedNear * 0.16f))),
-        };
-        Stroke(fresnelStops, aimedStart, aimedEnd, 6f * s);
-        // ② 柔和光环（较宽的渐隐亮边）：全部共用同一路径，宽度收敛，圆弧粗细恒定。
-        Stroke(aimedStops, aimedStart, aimedEnd, 3f * s);
-        Stroke(studioStops, studioStart, studioEnd, 2.2f * s);
-
-        // ③ 效果图「材质层次」高光：顶部镜面高光条 + 外框渐变 rim。
-        //    仍不填充镜片中心，保持「clear glass lens」的内容透出规则。
-        GlassLight.DrawTopSpecular(rt, rect, r, scale, light, k);
-        GlassLight.DrawLensRim(rt, rect, r, light, k);
+        // 材质层次：极淡整圈轮廓 + 收窄的低亮度顶部镜面高光条，仍不填充镜片中心。
+        GlassLight.DrawLensRim(rt, rect, r, light, k * 0.35f);
+        GlassLight.DrawTopSpecular(rt, rect, r, scale, light, k * 0.5f, heightScale: 0.6f);
     }
 
     /// <summary>

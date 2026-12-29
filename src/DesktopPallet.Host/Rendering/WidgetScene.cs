@@ -85,16 +85,16 @@ internal sealed class WidgetSceneElement
     public string CellAnchor { get; init; } = "";
     /// <summary>元素内容框占自身矩形宽度的比例（0..1，默认 1）。</summary>
     public float ContentWidthRatio { get; init; } = 1f;
-    /// <summary>声明式内联编辑：宿主在该元素上直接绘制文本与光标，不创建原生文本框。</summary>
-    public bool Editable { get; init; }
     /// <summary>元素文本字号比例（默认 1）。</summary>
     public float FontScale { get; init; } = 1f;
     /// <summary>清单行固定高度（字号倍数，0 = 普通元素）：宿主按此顺序自动紧挨排列。</summary>
     public float ListRowHeight { get; init; }
-    /// <summary>可编辑文本块的行距倍数（默认 1.35）。</summary>
-    public float LineHeightScale { get; init; } = 1.35f;
-    /// <summary>组件声明的可编辑文本通用格式段（字号比例/粗体）。</summary>
-    public List<WidgetEditableStyle>? EditableStyles { get; init; }
+    /// <summary>组件声明的通用行内样式段（字号/粗体/斜体/等宽/删除线），只读渲染。</summary>
+    public List<WidgetTextStyle>? TextStyles { get; init; }
+    /// <summary>通用块级语义（paragraph/heading/list/quote/code/rule/task 等），宿主只按枚举排版。</summary>
+    public string Block { get; init; } = "";
+    /// <summary>块级层级（0 基）：标题级别、列表嵌套、引用深度等通用缩进依据。</summary>
+    public int Level { get; init; }
     /// <summary>通用控件语义（toggle / button / status）；空表示按通用元素渲染。</summary>
     public string Control { get; init; } = "";
     /// <summary>值字段的常驻后缀（如「分钟」）：与文本字段（数值）在同一行拼接显示，插件选项值保持纯数值。</summary>
@@ -219,14 +219,6 @@ internal sealed class WidgetScene
 
     /// <summary>拖拽文件经过本托盘时的落点高亮。</summary>
     public bool DropHighlight { get; set; }
-
-    /// <summary>托盘内联编辑态：宿主自绘光标，不出现文本框。</summary>
-    public bool InlineEditActive { get; set; }
-    public int InlineEditItem { get; set; } = -1;
-    public int InlineEditElement { get; set; } = -1;
-    /// <summary>光标在可编辑文本缓冲区中的 UTF-16 字符下标。</summary>
-    public int InlineEditCaret { get; set; }
-    public bool InlineCaretVisible { get; set; }
 
     public bool IsEmpty { get; set; }
     public string EmptyText { get; set; } = "";

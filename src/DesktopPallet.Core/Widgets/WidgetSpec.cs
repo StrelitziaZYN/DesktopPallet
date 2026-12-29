@@ -267,7 +267,6 @@ public static class WidgetSpecLinter
     private static readonly string[] PrimitiveTypes = { "items", "media", "media-control", "button", "value", "progress", "text" };
     private static readonly string[] ItemSources = { "fs", "perf", "media", "static" };
     private static readonly string[] SettingTypes = { "toggle", "select", "multiSelect", "number", "text", "folder", "perfItems" };
-    private static readonly string[] TitleCommands = { "openFolder" };
     private static readonly string[] ZoneKeys = { "top", "bottomRight", "left", "right" };
     private static readonly string[] DialogElementTypes =
         { "text", "list", "button", "input", "toggle", "progress", "image" };
@@ -320,9 +319,8 @@ public static class WidgetSpecLinter
         var ui = m.Ui!;
         if (!string.IsNullOrWhiteSpace(ui.Icon) && !WidgetLayoutSpec.IsAllowedIcon(ui.Icon))
             errors.Add($"ui.icon: 未知图标别名 '{ui.Icon}'");
-        if (!string.IsNullOrWhiteSpace(ui.TitleCommand)
-            && Array.IndexOf(TitleCommands, ui.TitleCommand.Trim()) < 0)
-            errors.Add($"ui.titleCommand: 未知标题命令 '{ui.TitleCommand}'（允许：{string.Join("/", TitleCommands)}）");
+        // 规范：titleCommand 为通用命令 id（框架中立，不再限定 openFolder 单一枚举），
+        // 由插件 provider 在 invoke 中自行处理；shell.open: 前缀目标仍按通用安全规则校验。
         ValidateCommandId("ui.titleCommand", ui.TitleCommand, errors);
         if (ui.Primitives == null || ui.Primitives.Count == 0)
         {

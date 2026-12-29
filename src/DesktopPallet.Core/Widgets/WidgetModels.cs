@@ -225,11 +225,6 @@ public sealed class WidgetFrameElement
     public string CellAnchor { get; set; } = "";
     /// <summary>元素内容框（文本/副文本/进度条）占自身矩形宽度的比例（0..1，默认 1）：居中收窄，不改变元素占位与命中区。</summary>
     public double ContentWidthRatio { get; set; } = 1;
-    /// <summary>
-    /// 声明式内联编辑（框架中立）：true 表示该元素的文本可在托盘上直接编辑，宿主自绘文本与光标、
-    /// 不创建任何原生文本框；点击时把编辑后的整段文本通过 command.Args 回传本元素的 CommandId。
-    /// </summary>
-    public bool Editable { get; set; }
     /// <summary>元素文本字号比例（默认 1）：按元素独立放大/缩小正文，不改变单元格占位与命中区。</summary>
     public double FontScale { get; set; } = 1;
     /// <summary>
@@ -239,14 +234,18 @@ public sealed class WidgetFrameElement
     /// 例：ListRowHeight=2、FontScale=1.45 时每行高度恰为 2X，两项上下紧贴。
     /// </summary>
     public double ListRowHeight { get; set; }
-    /// <summary>可编辑文本块的行距倍数（仅 Editable=true 生效，默认 1.35）：由组件把控显示密度。</summary>
-    public double LineHeightScale { get; set; } = 1.35;
     /// <summary>
-    /// 可编辑文本块的通用格式段（仅 Editable=true 生效，框架中立）：组件按自身语法（如 Markdown）
-    /// 声明字符区间的字号比例与粗体，宿主只按段应用通用样式、不认识任何插件语义。
-    /// Start/Length 为元素 Text 的 UTF-16 下标。
+    /// 通用行内样式段（框架中立、只读）：组件按自身语法声明字符区间的字号与通用字形样式，
+    /// 宿主只按段应用通用样式、不认识任何插件语义。Start/Length 为元素 Text 的 UTF-16 下标。
     /// </summary>
-    public List<WidgetEditableStyle>? EditableStyles { get; set; }
+    public List<WidgetTextStyle>? TextStyles { get; set; }
+    /// <summary>
+    /// 通用块级语义（框架中立）：paragraph / heading / list / quote / code / rule / task 等，
+    /// 宿主只按枚举套用通用排版与外观、不认识 Markdown 等业务语义；空表示普通元素。
+    /// </summary>
+    public string Block { get; set; } = "";
+    /// <summary>块级层级（0 基）：标题级别、列表嵌套、引用深度等通用缩进/缩放依据。</summary>
+    public int Level { get; set; }
     /// <summary>
     /// 通用控件语义（只增不改，框架中立）：元素按控件的通用外观绘制，框架只按枚举解释、不认识业务语义。
     /// 取值："toggle"（开关：Value≥0.5 为开）、"button"（按钮：Text 为标签）、"status"（纯状态标签：Text 为文本）、
@@ -261,8 +260,8 @@ public sealed class WidgetFrameElement
     public string ValueSuffix { get; set; } = "";
 }
 
-/// <summary>可编辑文本区内的通用格式段（框架中立：只描述字号比例与粗体，不解释 Markdown 等业务语义）。</summary>
-public sealed class WidgetEditableStyle
+/// <summary>通用行内样式段（框架中立：只描述字号与通用字形，不解释 Markdown 等业务语义）。</summary>
+public sealed class WidgetTextStyle
 {
     /// <summary>起始字符下标（UTF-16，含）。</summary>
     public int Start { get; set; }
@@ -272,6 +271,12 @@ public sealed class WidgetEditableStyle
     public double FontScale { get; set; } = 1;
     /// <summary>是否加粗。</summary>
     public bool Bold { get; set; }
+    /// <summary>是否斜体。</summary>
+    public bool Italic { get; set; }
+    /// <summary>是否等宽（行内代码）。</summary>
+    public bool Code { get; set; }
+    /// <summary>是否删除线。</summary>
+    public bool Strike { get; set; }
 }
 
 /// <summary>
@@ -431,6 +436,7 @@ public sealed class WidgetResult
 [JsonSerializable(typeof(WidgetFrame))]
 [JsonSerializable(typeof(WidgetFrameItem))]
 [JsonSerializable(typeof(WidgetFrameSlot))]
+[JsonSerializable(typeof(WidgetTextStyle))]
 [JsonSerializable(typeof(WidgetCommand))]
 [JsonSerializable(typeof(WidgetResult))]
 [JsonSerializable(typeof(WidgetHostContext))]

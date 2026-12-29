@@ -56,7 +56,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private const uint TIMER_HOVER = 6;
     private const uint TIMER_SPIN = 7;
     private const uint TIMER_SNAP_ANIM = 8;
-    private const uint TIMER_INLINE_CARET = 9;
     private const int AnimationIntervalMs = 15;
     private const int HoverAnimationIntervalMs = 15;
     private bool _spinTimerOn;
@@ -157,14 +156,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private bool _hoverTimerOn;
     private ChromeLayout _chrome;
 
-    // 托盘内联编辑（框架中立：元素声明 Editable 后即可在托盘上直接输入，无原生文本框）
-    private bool _inlineActive;
-    private string _inlineCommand = "";
-    private string _inlineText = "";
-    private int _inlineCaret;
-    private int _inlineItemIndex = -1;
-    private int _inlineElementIndex = -1;
-    private bool _inlineCaretVisible = true;
 
     // 过渡动画：当前窗口几何 -> 目标几何（按整格/吸附网格），60fps 定时平滑收敛
     private int _curX, _curY, _curW, _curH;
@@ -223,10 +214,14 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private void SyncWindowRegion()
     {
         if (_hwnd == IntPtr.Zero) return;
-        int l = _curX - CanvasOffsetX;
-        int t = _curY - CanvasOffsetY;
-        int r = l + _curW;
-        int b = t + _curH;
+        // 悬浮反馈覆盖层（lens 起始外扩、细描边、白光层）绘制在显示区裁剪之外，
+        // 窗口区域需留出一圈呼吸空间，否则贴边高亮框仍会被 SetWindowRgn 裁切。
+        // 外扩像素上画布保持透明，命中仍由 chrome/display-list 裁决，不吞桌面点击。
+        int grow = (int)Math.Ceiling(Math.Clamp(10f * _uiScale, 4f, 24f));
+        int l = _curX - CanvasOffsetX - grow;
+        int t = _curY - CanvasOffsetY - grow;
+        int r = l + _curW + grow * 2;
+        int b = t + _curH + grow * 2;
         // 圆角半径与绘制面板同值（Fluent2.CornerPanel × uiScale），并夹到短边一半以内。
         int rad = (int)Math.Round(Math.Clamp(Fluent2.CornerPanel * _uiScale, 2f, Math.Min(_curW, _curH) / 2f - 1f));
         if (rad < 2) rad = 2;
@@ -517,9 +512,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             StartWatcher();
         }
         RenderNow("initial");
-        InlineEditKeyboard.KeyDown += OnInlineKeyboardKeyDown;
-        InlineEditKeyboard.TextInput += OnInlineKeyboardText;
-        InlineEditKeyboard.FocusLost += OnInlineKeyboardFocusLost;
     }
 
     private void CaptureWindowSnapshot()
@@ -1080,10 +1072,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                       .Append(',').Append(e.W.ToString("0.##")).Append(',').Append(e.H.ToString("0.##"))
                       .Append(',').Append(e.CommandId).Append(',').Append(e.IconOnly ? 1 : 0)
                       .Append(',').Append(e.Fractional ? 1 : 0).Append(',').Append(e.CellAnchor)
-                      .Append(',').Append(e.Editable ? 1 : 0).Append(',').Append(e.FontScale.ToString("0.##"))
-                      .Append(',').Append(e.LineHeightScale.ToString("0.##"))
-                      .Append(',').Append(e.EditableStyles?.Count ?? 0)
-                      .Append(',').Append(_scene.InlineEditCaret).Append(',').Append(_scene.InlineCaretVisible ? 1 : 0);
+                      .Append(',').Append(e.FontScale.ToString("0.##"))
+                      .Append(',').Append(e.Block ?? "").Append(',').Append(e.Level)
+                      .Append(',').Append(e.TextStyles?.Count ?? 0);
             sb.Append('~').Append(_renderer != null && _renderer.HasBitmap(it.CoverPath.Length > 0 ? it.CoverPath : it.Path) ? 1 : 0);
         }
         return sb.ToString();
@@ -1094,6 +1085,10 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         if (_renderer == null || _disposed) return;
         try
         {
+            // 区域同步先于绘制与空闲降载判断，并在 Present 之前提交：
+            // 低刷新率下几何已变但帧签名未变而 skip 时，窗口区域仍与本帧画布一致，裁剪不跟手。
+            // SyncWindowRegion 内 sameBox 快速返回，逐帧调用开销可忽略。
+            SyncWindowRegion();
             // 滚动动画期间保留中间偏移（结束后精确停在整格目标）；静止时保证整格对齐
             _scene.ScrollOffset = _scrollAnimating
                 ? Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll)
@@ -1120,7 +1115,8 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             _chrome = _renderer.Chrome;
             _diag.RenderCount = _renderer.RenderCount;
             _diag.AvgRenderMs = _renderer.RenderCount > 0 ? Math.Round(_renderer.RenderMsTotal / _renderer.RenderCount, 2) : 0;
-            SyncWindowRegion();   // 任何重绘都顺带把窗口区域对齐到元素矩形（不遮桌面）
+            // 区域已在 Present 之前同步（见本方法开头），此处不再二次提交，
+            // 避免与刚提交的 DComp 帧产生节拍错位。
             if (_firstFrameMs < 0)
             {
                 _firstFrameMs = _processWatch.Elapsed.TotalMilliseconds;
@@ -1178,9 +1174,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     }
 
     /// <summary>外部组件内容刷新：从组件取一帧数据并重建场景（不触碰文件夹/图标语义）。</summary>
-    private void RefreshExternal(bool allowDuringEdit = false)
+    private void RefreshExternal()
     {
-        if (_external == null || (_inlineActive && !allowDuringEdit)) return;
+        if (_external == null) return;
         try
         {
             if (ExternalUsesScope) _scopeEntries = FolderReader.Read(_folderPath).ToList();
@@ -1227,26 +1223,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
     private void InvokeWidgetItem(int index, float canvasX = -1f, float canvasY = -1f)
     {
         if (_external == null || index < 0 || index >= _scene.Items.Count) return;
-        if (_inlineActive)
-        {
-            // 点击同一可编辑区：只移动光标，不提交退出；点击其它区域：先提交再执行原命令。
-            if (canvasX >= 0f && _renderer != null
-                && _renderer.HitEditableElement(index, canvasX, canvasY, out _, out string cmd)
-                && cmd == _inlineCommand)
-            {
-                MoveInlineCaretToHit(canvasX, canvasY);
-                return;
-            }
-            EndInlineEdit(true);
-        }
-        // 首次点击声明为 Editable 的元素：直接进入托盘内联编辑（不弹外部编辑器、不出现文本框）
-        if (canvasX >= 0f && _renderer != null
-            && _renderer.HitEditableElement(index, canvasX, canvasY, out int firstEl, out string editCmd)
-            && !string.IsNullOrWhiteSpace(editCmd))
-        {
-            BeginInlineEdit(index, firstEl, editCmd, canvasX, canvasY);
-            return;
-        }
         string? elementCmd = canvasX >= 0f ? _renderer?.HitElementCommand(index, canvasX, canvasY) : null;
         InvokeWidgetCommand(!string.IsNullOrWhiteSpace(elementCmd) ? elementCmd : _scene.Items[index].CommandId);
     }
@@ -1268,191 +1244,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         }
         RefreshExternal();
         RenderNow("widget-invoke");
-    }
-
-    // ---------------- 托盘内联编辑（通用声明式能力，无原生文本框） ----------------
-
-    /// <summary>进入单一可编辑文本区：读取完整缓冲区、定位光标、激活不可见键盘代理。</summary>
-    private void BeginInlineEdit(int itemIndex, int elIndex, string commandId, float clickX, float clickY)
-    {
-        if (_external == null || itemIndex < 0 || itemIndex >= _scene.Items.Count) return;
-        var elements = _scene.Items[itemIndex].Elements;
-        if (elements == null || elIndex < 0 || elIndex >= elements.Count || !elements[elIndex].Editable) return;
-        _inlineText = elements[elIndex].Text.Replace("\r\n", "\n").Replace('\r', '\n');
-        _inlineCaret = _inlineText.Length;
-        _inlineItemIndex = itemIndex;
-        _inlineElementIndex = elIndex;
-        _inlineCommand = commandId;
-        _inlineCaretVisible = true;
-        Win32.SetTimer(_hwnd, (UIntPtr)TIMER_INLINE_CARET, 500, IntPtr.Zero);
-        // 先切换键盘焦点，再置编辑态，避免本窗口原持有焦点时的 WM_KILLFOCUS 立即结束编辑
-        InlineEditKeyboard.Activate();
-        _inlineActive = true;
-        MoveInlineCaretToHit(clickX, clickY);
-    }
-
-    private void MoveInlineCaretToHit(float clickX, float clickY)
-    {
-        if (!_inlineActive || _renderer == null) return;
-        _inlineCaret = _renderer.HitTestEditablePoint(clickX, clickY, _inlineText);
-        _inlineCaretVisible = true;
-        ApplyInlineScene();
-    }
-
-    private void ApplyInlineScene()
-    {
-        if (!_inlineActive) return;
-        var elements = _inlineItemIndex >= 0 && _inlineItemIndex < _scene.Items.Count
-            ? _scene.Items[_inlineItemIndex].Elements : null;
-        if (elements != null && _inlineElementIndex >= 0 && _inlineElementIndex < elements.Count)
-            elements[_inlineElementIndex].Text = _inlineText;
-        _scene.InlineEditActive = true;
-        _scene.InlineEditItem = _inlineItemIndex;
-        _scene.InlineEditElement = _inlineElementIndex;
-        _scene.InlineEditCaret = _inlineCaret;
-        _scene.InlineCaretVisible = _inlineCaretVisible;
-        _renderDirty = true;
-        RenderNow("inline-edit");
-    }
-
-    private void CommitInlineDraft()
-    {
-        if (!_inlineActive || _external == null || _inlineCommand.Length == 0) return;
-        try
-        {
-            _external.Invoke(new WidgetCommand
-            {
-                Id = _inlineCommand,
-                Args = _inlineText,
-            });
-        }
-        catch (Exception ex)
-        {
-            _diag.Errors.Add("inline-commit: " + ex.Message);
-        }
-        // 由组件重新解析格式段与标题，再恢复编辑态与光标（不中断输入）
-        RefreshExternal(allowDuringEdit: true);
-        ApplyInlineScene();
-    }
-
-    private void EndInlineEdit(bool commit)
-    {
-        if (!_inlineActive) return;
-        if (commit) CommitInlineDraft();
-        Win32.KillTimer(_hwnd, (UIntPtr)TIMER_INLINE_CARET);
-        _inlineActive = false;
-        InlineEditKeyboard.Deactivate();
-        _inlineCommand = "";
-        _inlineText = "";
-        _inlineCaret = 0;
-        _inlineItemIndex = -1;
-        _inlineElementIndex = -1;
-        _scene.InlineEditActive = false;
-        _scene.InlineEditItem = -1;
-        _scene.InlineEditElement = -1;
-        _scene.InlineEditCaret = 0;
-        RefreshExternal();
-        _renderDirty = true;
-        RenderNow("inline-end");
-    }
-
-    private void OnInlineKeyboardKeyDown(int vk)
-    {
-        if (!_inlineActive) return;
-        bool ctrl = (Win32.GetKeyState(Win32.VK_CONTROL) & 0x8000) != 0;
-        if (vk == Win32.VK_ESCAPE) { EndInlineEdit(true); return; }
-        if (ctrl && vk == Win32.VK_V)
-        {
-            string clip = ReadClipboardText();
-            if (clip.Length > 0)
-            {
-                var sb = new StringBuilder(clip.Length);
-                foreach (char ch in clip) if (ch >= 32 || ch == '\n' || ch == '\r') sb.Append(ch);
-                InsertInlineText(sb.ToString().Replace("\r\n", "\n").Replace('\r', '\n'));
-            }
-            return;
-        }
-        switch (vk)
-        {
-            case Win32.VK_BACK: DeleteInlineChar(-1); return;
-            case Win32.VK_DELETE: DeleteInlineChar(1); return;
-            case Win32.VK_LEFT: MoveInlineChar(-1); return;
-            case Win32.VK_RIGHT: MoveInlineChar(1); return;
-            case Win32.VK_UP: MoveInlineVertical(-1); return;
-            case Win32.VK_DOWN: MoveInlineVertical(1); return;
-            case Win32.VK_HOME:
-                _inlineCaret = _renderer != null ? _renderer.InlineLineBoundary(_inlineCaret, false, _inlineText) : 0;
-                ResetInlineCaret(); return;
-            case Win32.VK_END:
-                _inlineCaret = _renderer != null ? _renderer.InlineLineBoundary(_inlineCaret, true, _inlineText) : _inlineText.Length;
-                ResetInlineCaret(); return;
-            case Win32.VK_RETURN: InsertInlineText("\n"); return;
-        }
-    }
-
-    private void OnInlineKeyboardText(string text)
-    {
-        if (_inlineActive && !string.IsNullOrEmpty(text)) InsertInlineText(text);
-    }
-
-    private void OnInlineKeyboardFocusLost()
-    {
-        if (_inlineActive) EndInlineEdit(true);
-    }
-
-    private void InsertInlineText(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return;
-        var sb = new StringBuilder(text.Length);
-        foreach (char ch in text)
-        {
-            if (ch == '\r') continue;
-            if (ch < 32 && ch != '\n') continue;
-            if (ch == 127) continue;
-            sb.Append(ch);
-        }
-        string insert = sb.ToString();
-        if (insert.Length == 0 || _inlineText.Length + insert.Length > 40000) return;
-        _inlineText = _inlineText[.._inlineCaret] + insert + _inlineText[_inlineCaret..];
-        _inlineCaret += insert.Length;
-        CommitInlineDraft();
-        ResetInlineCaret();
-    }
-
-    private void DeleteInlineChar(int dir)
-    {
-        if (dir < 0 && _inlineCaret > 0)
-        {
-            _inlineText = _inlineText[..(_inlineCaret - 1)] + _inlineText[_inlineCaret..];
-            _inlineCaret--;
-        }
-        else if (dir > 0 && _inlineCaret < _inlineText.Length)
-        {
-            _inlineText = _inlineText[.._inlineCaret] + _inlineText[(_inlineCaret + 1)..];
-        }
-        else return;
-        CommitInlineDraft();
-        ResetInlineCaret();
-    }
-
-    private void MoveInlineChar(int delta)
-    {
-        _inlineCaret = Math.Clamp(_inlineCaret + delta, 0, _inlineText.Length);
-        ResetInlineCaret();
-    }
-
-    private void MoveInlineVertical(int delta)
-    {
-        _inlineCaret = _renderer != null
-            ? _renderer.MoveInlineCaretVertical(_inlineCaret, delta, _inlineText)
-            : Math.Clamp(_inlineCaret + delta, 0, _inlineText.Length);
-        ResetInlineCaret();
-    }
-
-    private void ResetInlineCaret()
-    {
-        _inlineCaretVisible = true;
-        ApplyInlineScene();
     }
 
     private string ReadClipboardText()
@@ -1926,16 +1717,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
                     AnimClock.Step(_scene.Animations);
                     RenderNow("anim-tick");
                 }
-                else if (id == TIMER_INLINE_CARET)
-                {
-                    if (_inlineActive)
-                    {
-                        _inlineCaretVisible = !_inlineCaretVisible;
-                        _scene.InlineCaretVisible = _inlineCaretVisible;
-                        _renderDirty = true;
-                        RenderNow("inline-caret");
-                    }
-                }
                 return IntPtr.Zero;
             }
             case Win32.WM_CAPTURECHANGED:
@@ -1972,26 +1753,9 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             case Win32.WM_LBUTTONUP:
                 FinalizePress(skipReleaseCapture: false);
                 return IntPtr.Zero;
-            case Win32.WM_KILLFOCUS:
-                if (_inlineActive) EndInlineEdit(true);
-                return IntPtr.Zero;
             case Win32.WM_LBUTTONDBLCLK:
                 OnLButtonDblClk(lParam);
                 return IntPtr.Zero;
-            case Win32.WM_KEYDOWN:
-                if (_inlineActive) { OnInlineKeyboardKeyDown((int)wParam.ToInt64()); return IntPtr.Zero; }
-                return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
-            case Win32.WM_CHAR:
-            case Win32.WM_IME_CHAR:
-            {
-                if (_inlineActive)
-                {
-                    int code = (int)wParam.ToInt64();
-                    if (code >= 32 && code != 127) OnInlineKeyboardText(((char)code).ToString());
-                    return IntPtr.Zero;
-                }
-                return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
-            }
             case Win32.WM_DRAWITEM:
             case Win32.WM_MEASUREITEM:
             case Win32.WM_INITMENUPOPUP:
@@ -2033,10 +1797,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
             case Win32.WM_DESTROY:
                 StopWatcher();
                 SyncHoverTimer(false);
-                InlineEditKeyboard.KeyDown -= OnInlineKeyboardKeyDown;
-                InlineEditKeyboard.TextInput -= OnInlineKeyboardText;
-                InlineEditKeyboard.FocusLost -= OnInlineKeyboardFocusLost;
-                if (_inlineActive) EndInlineEdit(true);
                 try { _renderer?.Dispose(); } catch { }
                 _renderer = null;
                 Instances.Remove(_hwnd);
@@ -2110,8 +1870,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         {
             var (cx, cy) = ElemToCanvas(x, y);
             int hit = HitTestItem(cx, cy);
-            if (hit >= 0 && _renderer.HitEditableElement(hit, cx, cy, out _, out _))
-                return CursorIBeam;
         }
         return CursorArrow;
     }
@@ -2270,7 +2028,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
     private void BeginResize(int edges)
     {
-        if (_inlineActive) EndInlineEdit(true);
         FinishAnimationNow();
         StopSnapAnim(); // 上一次吸附动画若未收敛，以当前实际矩形作为新拖动的起点
         _pressMode = PressMode.ResizeTray;
@@ -2299,8 +2056,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
     private void OnLButtonDown(IntPtr lParam)
     {
-        // 点到了另一个托盘：先让先前编辑中的托盘提交退出
-        if (InlineEditKeyboard.IsActive && !_inlineActive) InlineEditKeyboard.Deactivate();
         var (cx, cy) = ClientXY(lParam);       // 画布坐标（= 屏幕 − 画布原点）
         var (x, y) = CanvasToElem(cx, cy);     // 命中用元素内坐标（与绘制相对同一原点）
 
@@ -2866,7 +2621,6 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
 
     private void PerformButton(int button)
     {
-        if (_inlineActive) EndInlineEdit(true);
         switch (button)
         {
             case TrayButton.Title:

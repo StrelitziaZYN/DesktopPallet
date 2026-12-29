@@ -164,11 +164,12 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
         int rows = Math.Max(1, _liveRows > 0 ? _liveRows : (_instance?.Rows ?? Descriptor.Rows));
         string title = TitleOf(_content);
         frame.Title = title;
-        frame.Status = $"{_order.IndexOf(_activeId) + 1}/{_order.Count} · Markdown 直接编辑";
+        frame.Status = $"{_order.IndexOf(_activeId) + 1}/{_order.Count} · 系统编辑器中打开";
         frame.Items.Clear();
-        // 整个合并单元格 = 一个单一可编辑输入区：宿主只提供自绘文字与光标，
-        // Markdown 格式与显示方式全部由本组件按通用格式段声明（标题放大加粗、行内粗体等），
-        // 宿主不认识 Markdown 语义，也不拆分逐行元素。
+        // 整个合并单元格 = 单一只读预览区：标准解析由 ProviderSdk 共享组件完成，
+        // 本组件只把解析结果映射为框架中立的通用显示原语（Block/Level/TextStyles），
+        // 宿主按原语做通用绘制、不认识 Markdown 语义，也不创建任何原生编辑控件。
+        // 点击任意块（或标题栏 titleCommand）回传 notes.openExternal，由系统默认编辑器打开 .md 文件。
         string text = _content.Replace("\r\n", "\n").Replace('\r', '\n');
         var item = new WidgetFrameItem
         {
@@ -176,75 +177,41 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
             SpanCols = cols,
             SpanRows = rows,
             CellAnchor = "topLeft",
-            Elements = new List<WidgetFrameElement>
-            {
-                new WidgetFrameElement
-                {
-                    Text = text,
-                    CommandId = "notes.edit",
-                    Editable = true,
-                    FontScale = 1.45,
-                    LineHeightScale = 1.45,
-                    Units = "cell",
-                    X = 0f, Y = 0f, W = 1f, H = 1f,
-                    CellAnchor = "topLeft",
-                    EditableStyles = BuildEditableStyles(text),
-                }
-            },
+            CommandId = "notes.openExternal",
+            Elements = new List<WidgetFrameElement>(),
         };
+        foreach (var block in MarkdownParser.Parse(text))
+        {
+            var el = new WidgetFrameElement
+            {
+                Text = block.Text,
+                Block = block.Kind,
+                Level = block.Level,
+                FontScale = block.FontScale * 1.15,
+                ListRowHeight = block.RowHeight,
+                CellAnchor = "centerLeft",
+                CommandId = "notes.openExternal",
+            };
+            if (block.Spans.Count > 0)
+            {
+                el.TextStyles = new List<WidgetTextStyle>(block.Spans.Count);
+                foreach (var sp in block.Spans)
+                    el.TextStyles.Add(new WidgetTextStyle
+                    {
+                        Start = sp.Start,
+                        Length = sp.Length,
+                        FontScale = sp.FontScale,
+                        Bold = sp.Bold,
+                        Italic = sp.Italic,
+                        Code = sp.Code,
+                        Strike = sp.Strike,
+                    });
+            }
+            item.Elements.Add(el);
+        }
         frame.Items.Add(item);
         frame.EmptyText = "";
         return frame;
-    }
-
-    /// <summary>
-    /// 由 Markdown 组件解析正文并生成宿主通用的格式段（字号比例/粗体）：
-    /// # / ## / ### 标题行放大加粗、行内 **粗体** 加粗；保留原文以便无损直接编辑。
-    /// </summary>
-    private static List<WidgetEditableStyle>? BuildEditableStyles(string text)
-    {
-        if (string.IsNullOrEmpty(text)) return null;
-        var styles = new List<WidgetEditableStyle>();
-        int pos = 0;
-        while (pos < text.Length)
-        {
-            int lineEnd = text.IndexOf('\n', pos);
-            if (lineEnd < 0) lineEnd = text.Length;
-            int lineLen = lineEnd - pos;
-            int hashes = 0;
-            while (hashes < lineLen && hashes < 3 && text[pos + hashes] == '#') hashes++;
-            if (hashes > 0 && hashes < lineLen && text[pos + hashes] == ' ')
-            {
-                styles.Add(new WidgetEditableStyle
-                {
-                    Start = pos, Length = lineLen,
-                    FontScale = 1.42 - hashes * 0.12, Bold = true,
-                });
-            }
-            else
-            {
-                int scan = pos;
-                while (scan < lineEnd - 1)
-                {
-                    if (text[scan] == '*' && text[scan + 1] == '*')
-                    {
-                        int close = text.IndexOf("**", scan + 2, StringComparison.Ordinal);
-                        if (close > scan + 2 && close + 2 <= lineEnd)
-                        {
-                            styles.Add(new WidgetEditableStyle
-                            {
-                                Start = scan, Length = close + 2 - scan, Bold = true,
-                            });
-                            scan = close + 2;
-                            continue;
-                        }
-                    }
-                    scan++;
-                }
-            }
-            pos = lineEnd + 1;
-        }
-        return styles.Count > 0 ? styles : null;
     }
 
     /// <summary>左下设置按钮进入的「所有便签」列表：纯文本行 + 左上返回，无列表框。</summary>
@@ -342,21 +309,17 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
                 LoadActiveContent(force: true);
                 return new WidgetResult { Handled = true };
             }
-            if (id == "notes.edit")
+            if (id == "notes.openExternal")
             {
-                // 宿主单一可编辑输入区回传完整 Markdown 原文：直接写入本地 .md 文件
-                // 空文本同样要落盘：用户把便签删空时也必须持久化，否则失焦后旧内容会恢复
-                string args = command?.Args ?? "";
-                string text = args.Replace("\r\n", "\n").Replace('\r', '\n');
-                if (text.Length > 40000) text = text[..40000];
+                // 只预览 + 外部编辑器：由 Windows 系统默认关联决定打开 .md 的程序，不指定编辑器。
+                // 标题栏 ui.titleCommand 与正文整区只读预览元素共用此命令。
                 string path = NotePath(_activeId);
                 try
                 {
-                    File.WriteAllText(path, text, new UTF8Encoding(false));
-                    _content = text;
-                    _contentStamp = StampOf(path);
+                    if (!File.Exists(path)) File.WriteAllText(path, "", new UTF8Encoding(false));
                 }
-                catch (Exception ex) { EmitLog("notes-write-fail: " + ex.Message); }
+                catch (Exception ex) { EmitLog("notes-ensure-fail: " + ex.Message); }
+                EmitEffect(new ProviderEffect { Type = "shell.open", Ref = path });
                 return new WidgetResult { Handled = true };
             }
             if (id.StartsWith("notes.open:", StringComparison.Ordinal))

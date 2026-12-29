@@ -222,10 +222,8 @@
           "description": "v1.3：全部条目被隐藏过滤跳过时的占位文案；为空回退 emptyText"
         },
         "titleCommand": {
-          "enum": [
-            "openFolder"
-          ],
-          "description": "v1.3：点击标题栏回传宿主的命令；openFolder 需要 Shell 能力位"
+          "type": "string",
+          "description": "点击标题栏回传给插件 provider 的通用命令 id（框架中立）；以 shell.open: 开头时目标须为已存在的本地绝对路径或受支持的 URI"
         },
         "showSettingsButton": {
           "type": "boolean",
