@@ -59,3 +59,26 @@
 - 宿主 + 1–2 个典型插件实例空闲时，用任务管理器/`Get-Counter` 记录：CPU 时间增量、私有工作集、句柄数、GDI/USER 对象数。
 - 打开托盘悬停、媒体播放、拖动一次，再次采样，对比动画/交互期间 CPU。
 - 以「分钟级 CPU 增量 / 1000」作为主要对比指标，避免单点瞬时值误导。
+
+## 六、退出慢与 provider 占用（2026-12-29 晚，用户反馈）
+
+**问题**：退出 DesktopPallet 要等托盘一个个关闭；删除本地目录时 `providers/*/provider.exe` 仍被占用。
+
+**根因**：
+1. `ResidentHost.Dispose()` 在主消息线程**串行**遍历 `_windows` → 每个实例 `ExternalProvider.Dispose()`：`shutdown` 请求超时 1500 ms + `WaitForExit(1500)` → 最坏 N×3 s。
+2. `ProviderRunner` 收到 `shutdown` 时先同步 `(provider as IDisposable)?.Dispose()` 再写回包；provider.Dispose 慢（如 MediaProbe 后台线程在 `Thread.Sleep(10)`/WinRT 等待）或管道读阻塞时，宿主必须等满 3 s。
+3. 宿主被强杀/崩溃时（任务管理器结束任务、注销），provider 没有感知机制，成为孤儿进程继续占用 `providers/` 下的 exe，导致删除失败。
+4. 退出期间窗口的刷新/动画定时器与 `IconLoader`（每窗口最多 3 个 MTA 线程调 Shell 取缩略图）仍在工作，延长 `_renderer.Dispose`。
+
+**已修复**（提交 `1d3b3d4`、`e06438e`）：
+| 措施 | 位置 |
+| ---- | ---- |
+| 退出时先 `PrepareForExit()`：停全部窗口定时器、关 `IconLoader` 队列（不再接单/清空排队、E_PENDING 重试遇关闭即止） | `WidgetWindow.PrepareForExit`、`IconLoader.Close` |
+| 并发关闭所有 `ExternalProvider`（`Task.Run` × N，`Task.WaitAll(1500)`），再销毁窗口 | `ResidentHost.Dispose` |
+| 单实例关闭超时缩短：shutdown 写 400 ms → `WaitForExit(400)` → `Kill` | `ExternalProvider.Dispose` |
+| provider 收到 `shutdown` 先写回包，再在后台线程执行 Dispose 并退出 | `ProviderRunner.Run` |
+| **宿主看门狗**：宿主启动 provider 时传 `--host-pid`；provider 每 2 s 检查宿主进程是否存活，不在则自退出（`Environment.Exit(0)`） | `ExternalProvider` 启动参数、`ProviderRunner.StartHostWatchdog` |
+| `WM_QUERYENDSESSION`：托盘窗口预收敛并返回 TRUE、触发退出；主进程登记 `SetProcessShutdownParameters(0x3FF, 0)` 延后结束 | `TrayIcon`、`WidgetWindow`、`Program.RunResident` |
+| 退出前先 `PeekMessage` 清空已投递的 `WM_APP_*` 队列，避免消息落到已销毁窗口 | `ResidentHost.Dispose` |
+
+**验证建议**：4–6 个实例（含 `dp.media-control`）下测「点退出 → 宿主与全部 provider.exe 消失」耗时；退出后立即删除 `providers/` 与整个部署目录应成功；任务管理器强杀宿主后 2–4 s 内 provider 应全部消失。
