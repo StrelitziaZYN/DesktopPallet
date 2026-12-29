@@ -6,7 +6,7 @@
 
 <p align="center">将桌面文件夹平铺成对齐系统网格的半透明托盘，不打开文件管理器即可直接访问。</p>
 
-<p align="center"><b>V0.5.0</b> · <a href="docs/CHANGELOG.md">更新日志</a></p>
+<p align="center"><b>V0.5.1</b> · <a href="docs/CHANGELOG.md">更新日志</a></p>
 
 ---
 

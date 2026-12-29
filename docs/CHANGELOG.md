@@ -11,9 +11,19 @@
 | `z` | patch | UI 小改动、修复问题 |
 
 - 提交标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前版本为 `V0.5.0`（provider 化架构更新：宿主退为纯舞台，能力全部下放插件包 provider）；之后插件新增（clipboard / focus-timer / notes）随主干演进，尚未打 tag。
+- 当前版本为 `V0.5.1`（工具/效率插件扩展 + 渲染与退出性能优化 + 稳定性修复）。
 
 ## 更新日志
+
+### V0.5.1（2026-12-29）
+
+- **新增效率插件**：`dp.clipboard`（剪贴板历史，最近 20 条文本、点击写回剪贴板）、`dp.notes`（Markdown 便签，4×4 默认，内联只读预览 + 外部编辑器打开，右下字号浮动条每实例持久化）。到此官方插件共六个。
+- **声明式 UI 能力增强**：清单行自动换行按实际排版高度撑高、`ellipsis` 溢出策略；功能区内容滚动映射到外延滚动条；命令反馈浮窗（1 秒后淡出）；组件管理左右两栏纵向滚动条、功能区扩为 8 列、无滚动时隐藏滚动条、实例内存占用读取 provider 工作集。
+- **渲染性能**：托盘与对话框画刷按颜色跨帧复用（每帧 COM 画刷分配从数十次降到个位数）；圆盘封面图层与椭圆遮罩跨帧复用；空闲帧签名按需重建；单格元素单例；移除已废弃的 64×64 噪声位图生成。
+- **常驻占用与媒体探测**：桌面图标度量监听由 1 Hz 轮询改为 Shell 变更通知（30 s 低频兜底）；媒体插件 GSMTC 刷新改异步完成回调、内容未变不重建快照、封面按曲目缓存、定时器随会话数自适应（空闲 1.5 s / 播放 0.5 s）；播放进度在两次刷新之间按时间外推。
+- **退出与 provider 生命周期**：退出时并发、短超时关闭所有 provider（单实例 400 ms + 400 ms 后强杀），`shutdown` 回包先于释放；provider 新增 `--host-pid` 看门狗，宿主被强杀后 2 s 内自退出，不再占用安装目录；托盘窗口响应 `WM_QUERYENDSESSION`，关机/注销预收敛；修复 `ProviderRunner.Run<T>` 自递归导致的 provider 栈溢出崩溃。
+- **架构与构建整理**：`WidgetBlobStore` 按实例隔离（多实例不再互逐封面）；provider 入口收敛为 `ProviderRunner.Run<T>`，公共属性抽取到 `src/DesktopPallet.Providers.props`；`WidgetWindow`/`DialogWindow`/`WidgetRenderer` 按职责拆为 partial 分部；`WidgetSpec` 拆出设置 schema 与静态校验器；清理入库的 v4 模板脚本样例与二进制。
+- **文档**：新增 `docs/ARCHITECTURE.md`（架构阅读入口）与 `docs/OPTIMIZATION_CHECKLIST.md`（结构与占用优化清单及执行状态）；README 文档索引改为按用途/时机查找。
 
 ### V0.5.0（2026-12-27，重新发布）
 
