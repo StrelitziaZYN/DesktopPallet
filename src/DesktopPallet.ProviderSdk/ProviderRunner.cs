@@ -28,7 +28,7 @@ public static class ProviderRunner
     {
         try
         {
-            Run(args, init => factory(init));
+            RunCore(args, init => factory(init));
             return 0;
         }
         catch (Exception ex)
@@ -60,7 +60,9 @@ public static class ProviderRunner
         t.Start();
     }
 
-    public static void Run(string[] args, Func<ProviderRequest, IWidgetProvider> factory)
+    public static void Run(string[] args, Func<ProviderRequest, IWidgetProvider> factory) => RunCore(args, factory);
+
+    private static void RunCore(string[] args, Func<ProviderRequest, IWidgetProvider> factory)
     {
         string? pipeName = null;
         int hostPid = 0;
