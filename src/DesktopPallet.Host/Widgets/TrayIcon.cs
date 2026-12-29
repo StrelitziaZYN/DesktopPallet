@@ -161,6 +161,13 @@ internal sealed class TrayIcon : IDisposable
             return IntPtr.Zero;
         }
 
+        if (msg == Win32.WM_QUERYENDSESSION)
+        {
+            // 关机/注销：允许结束；主消息循环退出后由 ResidentHost.Dispose 并发关闭 provider。
+            ExitRequested?.Invoke();
+            return new IntPtr(1);
+        }
+
         if (msg == Win32.WM_DESTROY)
         {
             RemoveIcon();
