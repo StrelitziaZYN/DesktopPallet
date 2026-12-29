@@ -221,10 +221,10 @@ internal static class MediaProbe
     }
 
     /// <summary>
-    /// 后台刷新实现：最多等待 waitMs 毫秒；若上一次读取仍未返回（GSMTC 无响应），
+    /// 后台刷新实现：发起一次 GSMTC 读取并异步回收结果（不阻塞定时器线程）；若上一次读取仍未返回（GSMTC 无响应），
     /// 直接跳过并保留旧缓存，绝不阻塞调用方，也不重复堆积后台读取任务。
     /// </summary>
-    private static void Refresh(int waitMs)
+    private static void Refresh(int waitMs = 2000)
     {
         Task<List<Session>>? previous;
         lock (Gate)
@@ -251,20 +251,22 @@ internal static class MediaProbe
 
         var task = Task.Run(() => ReadSessionsAsync());
         lock (Gate) { _inflight = task; _inflightStartedTick = Environment.TickCount64; }
-        if (task.Wait(waitMs))
-        {
-            bool own;
-            lock (Gate) { own = ReferenceEquals(_inflight, task); if (own) _inflight = null; }
-            if (own) ApplyCompleted(task);
-        }
-        else
+        // 异步回收：完成时（后台线程）更新快照并广播；不在定时器回调里阻塞等待（S16）。
+        // 超时仅记录状态，任务保持 in-flight 直到真正结束（或 60s 后被下一次刷新判定为挂死并替换）。
+        _ = task.ContinueWith(static t =>
         {
             lock (Gate)
             {
-                if (ReferenceEquals(_inflight, task))
-                    _lastError = $"timeout: GSMTC service did not respond (>{waitMs}ms); keeping last snapshot";
+                if (!ReferenceEquals(_inflight, t)) return;
+                _inflight = null;
             }
-        }
+            if (t.IsCanceled || t.IsFaulted)
+            {
+                lock (Gate) _lastError = "gsmtc read failed: " + (t.Exception?.GetBaseException().Message ?? "canceled");
+                return;
+            }
+            ApplyCompleted(t);
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
     }
 
     private static void ApplyCompleted(Task<List<Session>> task)
