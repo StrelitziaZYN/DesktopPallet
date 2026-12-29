@@ -14,6 +14,8 @@ internal sealed class TrayIcon : IDisposable
     private const uint WM_TRAY = Win32.WM_APP + 20;
     private const uint WM_APP_CONFIG = Win32.WM_APP + 30;
     private const uint TIMER_CONFIG_DEBOUNCE = 5;
+    private const uint TIMER_RELOAD_DEBOUNCE = 6;
+    private bool _reloadTimerPending;
     private const uint TrayId = 1;
     private const int CmdBoot = 101;
     private const int CmdWidgetManager = 102;
@@ -42,6 +44,8 @@ internal sealed class TrayIcon : IDisposable
     public event Action<string>? ThemeRequested;
     public event Action? ExitRequested;
     public event Action? ConfigChanged;
+    /// <summary>Shell 登记变更通知（桌面图标尺寸/视图等可能已变化）。</summary>
+    public event Action? ShellNotify;
 
     /// <summary>当前“开机启动”勾选状态（由宿主在显示菜单前同步）。</summary>
     public bool BootEnabled { get; set; }
@@ -143,6 +147,20 @@ internal sealed class TrayIcon : IDisposable
             return IntPtr.Zero;
         }
 
+        if (msg == Win32.WM_TIMER && (uint)wParam.ToInt64() == TIMER_RELOAD_DEBOUNCE)
+        {
+            Win32.KillTimer(_hwnd, (UIntPtr)TIMER_RELOAD_DEBOUNCE);
+            _reloadTimerPending = false;
+            ConfigChanged?.Invoke();
+            return IntPtr.Zero;
+        }
+
+        if (msg == Win32.WM_APP_SHELLNOTIFY)
+        {
+            ShellNotify?.Invoke();
+            return IntPtr.Zero;
+        }
+
         if (msg == Win32.WM_DESTROY)
         {
             RemoveIcon();
@@ -160,6 +178,17 @@ internal sealed class TrayIcon : IDisposable
         {
             Win32.PostMessageW(_hwnd, WM_APP_CONFIG, IntPtr.Zero, IntPtr.Zero);
         }
+    }
+
+    /// <summary>窗口句柄（供 Shell 变更通知登记使用）。</summary>
+    public IntPtr Hwnd => _hwnd;
+
+    /// <summary>去抖后的重载：经窗口定时器回到消息线程（同一时刻只保留一次，不用 Task.Delay 闭包）。</summary>
+    public void PostReloadDebounce()
+    {
+        if (_hwnd == IntPtr.Zero || _reloadTimerPending) return;
+        _reloadTimerPending = true;
+        Win32.SetTimer(_hwnd, (UIntPtr)TIMER_RELOAD_DEBOUNCE, 350, IntPtr.Zero);
     }
 
     private void ShowMenu()

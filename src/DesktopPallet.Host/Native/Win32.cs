@@ -640,6 +640,8 @@ internal static unsafe class Win32
     public const uint WM_CTLCOLORLISTBOX = 0x0136;
     public const uint WM_SETCURSOR = 0x0020;
     public const uint WM_APP_SUBMIT = WM_APP + 40;
+    /// <summary>Shell 变更通知回调消息（SHChangeNotifyRegister 的 nMsg 参数）。</summary>
+    public const uint WM_APP_SHELLNOTIFY = WM_APP + 50;
     public const uint WM_APP_EDIT_CHANGED = WM_APP + 41;
     public const int GWLP_WNDPROC = -4;
     public const int EM_SETSEL = 0x00B1;
@@ -1015,4 +1017,27 @@ internal static unsafe class Win32
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern int MessageBoxW(IntPtr hWnd, string text, string caption, uint type);
+
+    // ---- Shell 变更通知（桌面图标尺寸/视图/文件夹视图变化）：替代每秒轮询 ----
+    public const uint SHCNE_UPDATEDIR = 0x00001000;
+    public const uint SHCNE_UPDATEITEM = 0x00002000;
+    public const uint SHCNE_ASSOCCHANGED = 0x08000000;
+    public const uint SHCNF_IDLIST = 0x0000;
+    public const int SHCNRF_ShellLevel = 0x0001;
+    public const int SHCNRF_InterruptLevel = 0x0002;
+    public const int SHCNRF_RecursiveInterrupt = 0x1000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct SHChangeNotifyEntry
+    {
+        public IntPtr pidl;
+        public int fRecursive;
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    public static extern uint SHChangeNotifyRegister(IntPtr hwnd, int fSources, uint fEvents, uint wMsg, int cEntries, ref SHChangeNotifyEntry pshcne);
+
+    [DllImport("shell32.dll", ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SHChangeNotifyDeregister(uint hNotify);
 }

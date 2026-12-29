@@ -27,8 +27,9 @@ internal sealed class ResidentHost : IDisposable
     private System.Threading.Timer? _metricsPoll;
     private readonly object _iconSigGate = new();
     private string _iconSig = "";
-    private int _reloadGeneration;
     private int _pollTicks;
+    private uint _shellNotifyReg;
+    private long _lastShellNotifyTick;
     private bool _reloading;
     private bool _reloadPending;
     private bool _disposed;
@@ -60,7 +61,8 @@ internal sealed class ResidentHost : IDisposable
             _tray.BootToggleRequested += OnBootToggleRequested;
             _tray.ThemeRequested += OnThemeRequested;
             _tray.ExitRequested += () => Win32.PostQuitMessage(0);
-            _tray.ConfigChanged += Reload;
+            _tray.ConfigChanged += OnTrayConfigChanged;
+            _tray.ShellNotify += OnShellNotify;
         }
         catch (Exception ex)
         {
@@ -105,13 +107,17 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    /// <summary>轮询桌面实时视图度量签名（图标尺寸/间距/视图标志），桌面图标大小变化（右键视图或 Ctrl+滚轮）时自动重建/重排托盘。</summary>
+    /// <summary>
+    /// 桌面视图度量变化监听（图标尺寸/间距/视图标志）：桌面图标大小变化（右键视图或 Ctrl+滚轮）时自动重建/重排托盘。
+    /// 主通道为 Shell 登记变更通知（SHChangeNotifyRegister，空闲零唤醒）；30s 低频轮询兜底覆盖通知丢失（如 Explorer 重启期间）。
+    /// </summary>
     private void StartMetricsPoll()
     {
         try
         {
             _iconSig = MetricsResolver.ReadDesktopIconSignature();
-            _metricsPoll = new System.Threading.Timer(OnMetricsPoll, null, 1000, 1000);
+            RegisterShellNotify();
+            _metricsPoll = new System.Threading.Timer(OnMetricsPoll, null, 30_000, 30_000);
         }
         catch (Exception ex)
         {
@@ -119,35 +125,69 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
+    /// <summary>向 Shell 登记桌面项变更通知（UPDATEDIR/UPDATEITEM/ASSOCCHANGED），回调为托盘窗口消息 WM_APP_SHELLNOTIFY。</summary>
+    private void RegisterShellNotify()
+    {
+        try
+        {
+            if (_tray == null) return;
+            var entry = new Win32.SHChangeNotifyEntry { pidl = IntPtr.Zero, fRecursive = 1 };
+            uint events = Win32.SHCNE_UPDATEDIR | Win32.SHCNE_UPDATEITEM | Win32.SHCNE_ASSOCCHANGED;
+            _shellNotifyReg = Win32.SHChangeNotifyRegister(_tray.Hwnd,
+                Win32.SHCNRF_ShellLevel | Win32.SHCNRF_InterruptLevel, events, Win32.WM_APP_SHELLNOTIFY, 1, ref entry);
+            WriteLog(_shellNotifyReg != 0 ? "shell-notify: registered" : "shell-notify: register failed, fallback to poll");
+        }
+        catch (Exception ex)
+        {
+            WriteLog("shell-notify: " + ex.Message);
+        }
+    }
+
+    private void OnShellNotify()
+    {
+        if (_disposed) return;
+        // 通知常成簇到达（一次操作触发多条）：250ms 内只校验一次签名。
+        long now = Environment.TickCount64;
+        if (now - _lastShellNotifyTick < 250) return;
+        _lastShellNotifyTick = now;
+        try { CheckIconSignature(); } catch { }
+    }
+
     private void OnMetricsPoll(object? _)
     {
         if (_disposed) return;
-        try
-        {
-            var sig = MetricsResolver.ReadDesktopIconSignature();
-            if (Interlocked.Increment(ref _pollTicks) == 1) WriteLog("metrics-poll-first: " + sig);
-            bool changed = false;
-            lock (_iconSigGate)
-            {
-                if (!string.Equals(sig, _iconSig, StringComparison.Ordinal))
-                {
-                    _iconSig = sig;
-                    changed = true;
-                }
-            }
-            if (!changed) return;
-            WriteLog("desktop-icon-size-changed: " + sig);
-            // 防抖：连续调整（如 Ctrl+滚轮）只保留最后一次，等 Explorer 把新尺寸/间距稳定应用后再由 UI 线程重载托盘
-            int gen = Interlocked.Increment(ref _reloadGeneration);
-            Task.Delay(350).ContinueWith(_ =>
-            {
-                if (!_disposed && Volatile.Read(ref _reloadGeneration) == gen) _tray?.PostConfigReload();
-            }, TaskScheduler.Default);
-        }
+        try { CheckIconSignature(); }
         catch
         {
             // 后台轮询失败不影响宿主
         }
+    }
+
+    /// <summary>读取桌面图标度量签名，变化时才触发去抖重载（通知与低频兜底共用）。</summary>
+    private void CheckIconSignature()
+    {
+        var sig = MetricsResolver.ReadDesktopIconSignature();
+        if (Interlocked.Increment(ref _pollTicks) == 1) WriteLog("metrics-poll-first: " + sig);
+        bool changed = false;
+        lock (_iconSigGate)
+        {
+            if (!string.Equals(sig, _iconSig, StringComparison.Ordinal))
+            {
+                _iconSig = sig;
+                changed = true;
+            }
+        }
+        if (!changed) return;
+        WriteLog("desktop-icon-size-changed: " + sig);
+        // 去抖：连续调整（如 Ctrl+滚轮）只保留最后一次，等 Explorer 把新尺寸/间距稳定应用后再由 UI 线程重载托盘。
+        _tray?.PostReloadDebounce();
+    }
+
+    /// <summary>托盘配置变更/去抖重载统一入口（配置 watcher 与图标度量去抖共用）。</summary>
+    private void OnTrayConfigChanged()
+    {
+        if (_disposed) return;
+        Reload();
     }
 
     /// <summary>任务栏菜单「组件管理…」：统一由 HostActions 打开，视图来自动作门面。</summary>
@@ -878,6 +918,7 @@ internal sealed class ResidentHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         try { _metricsPoll?.Dispose(); } catch { }
+        try { if (_shellNotifyReg != 0) Win32.SHChangeNotifyDeregister(_shellNotifyReg); _shellNotifyReg = 0; } catch { }
         try
         {
             if (_configWatcher != null)
