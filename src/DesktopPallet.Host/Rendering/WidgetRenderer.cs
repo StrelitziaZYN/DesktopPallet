@@ -65,8 +65,10 @@ internal sealed class WidgetRenderer : IDisposable
     private readonly Dictionary<string, IDWriteTextFormat> _scaledLabelFormats = new(StringComparer.Ordinal);
     /// <summary>通用样式文本格式缓存（键 = 字号百分比|DPI 缩放）。</summary>
     private readonly Dictionary<string, IDWriteTextFormat> _editableFormats = new(StringComparer.Ordinal);
-    /// <summary>清单行格式缓存（键 = 字号百分比|DPI 缩放），垂直居中单行、超宽省略。</summary>
+    /// <summary>清单行格式缓存（键 = 字号百分比|DPI 缩放），左对齐、顶部对齐、自动换行。</summary>
     private readonly Dictionary<string, IDWriteTextFormat> _listRowFormats = new(StringComparer.Ordinal);
+    /// <summary>清单行「自动换行后的实际排版高度」缓存（键 = 行内宽|倍率|DPI|样式数|文本）。</summary>
+    private readonly Dictionary<string, float> _listRowHeightCache = new(StringComparer.Ordinal);
 
     /// <summary>
     /// 最近一帧实际使用的工具区布局（含标题文字实测宽度，决定标题阴影框宽度）。
@@ -328,6 +330,7 @@ internal sealed class WidgetRenderer : IDisposable
         _editableFormats.Clear();
         foreach (var fmt in _listRowFormats.Values) fmt.Dispose();
         _listRowFormats.Clear();
+        _listRowHeightCache.Clear();
         _labelFormat?.Dispose(); _labelFormat = null;
         _labelHeightCache.Clear();
         _glyphFormat?.Dispose(); _glyphFormat = null;
@@ -374,7 +377,7 @@ internal sealed class WidgetRenderer : IDisposable
         return fmt;
     }
 
-    /// <summary>清单行格式：左对齐、垂直居中、单行省略；行高由组件按字号倍数声明，宿主自动排列。</summary>
+    /// <summary>清单行格式：左对齐、顶部对齐、自动换行；行高由组件按字号倍数声明，宿主按换行结果自动撑高。</summary>
     private IDWriteTextFormat GetListRowFormat(float fontScale, float scale)
     {
         float fs = Math.Clamp(fontScale, 0.5f, 3f);
@@ -382,10 +385,9 @@ internal sealed class WidgetRenderer : IDisposable
         if (_listRowFormats.TryGetValue(key, out var cached)) return cached;
         var fmt = _pool.DWriteFactory.CreateTextFormat(_textFont, FontWeight.Normal, FontStyle.Normal,
             FontStretch.Normal, Fluent2.FontSizeBody * scale * fs);
-        fmt.WordWrapping = WordWrapping.NoWrap;
+        fmt.WordWrapping = WordWrapping.Wrap;
         fmt.TextAlignment = TextAlignment.Leading;
-        fmt.ParagraphAlignment = ParagraphAlignment.Center;
-        fmt.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+        fmt.ParagraphAlignment = ParagraphAlignment.Near;
         _listRowFormats[key] = fmt;
         return fmt;
     }
@@ -482,6 +484,49 @@ internal sealed class WidgetRenderer : IDisposable
             }
         }
         return layout;
+    }
+
+    /// <summary>
+    /// 清单行自动换行后的实际排版高度：按与 DrawListRow 完全一致的行内文本宽度与文本格式测量，
+    /// 供布局阶段把「固定行高」撑高到换行所需高度，使放大字号 / 收窄宽度后多出的行可见、
+    /// 后续行不重叠，且绘制矩形与命中矩形同源。不解释任何业务语义，只依赖通用显示原语。
+    /// </summary>
+    private float MeasureListRowHeight(WidgetSceneElement el, float w, float scale)
+    {
+        if (w <= 1f || string.IsNullOrEmpty(el.Text)) return 0f;
+        string block = (el.Block ?? "").Trim().ToLowerInvariant();
+        if (block == "rule") return 0f;
+        // 与 DrawListRow 的内边距 / 缩进 / 行内宽度口径逐项一致。
+        float pad = InlineEditPad * scale;
+        float indent = Math.Clamp(el.Level, 0, 6) * 12f * scale;
+        if (block == "quote") indent += 8f * scale;
+        float textW = Math.Max(1f, w - pad * 2f - indent);
+        float fs = PreviewFs(el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f);
+        // 倍率量化与 GetStyledFormat / GetListRowFormat 的缓存口径一致，避免拖动时产生冗余键。
+        string key = $"{textW:0.##}|{(int)Math.Round(fs * 100)}|{scale:0.##}|{el.TextStyles?.Count ?? 0}|{el.Text}";
+        if (_listRowHeightCache.TryGetValue(key, out var cached)) return cached;
+        float height;
+        try
+        {
+            if (el.TextStyles is { Count: > 0 })
+            {
+                using var layout = CreateStyledLayout(el.Text, textW, 4096f, el, scale);
+                height = layout.Metrics.Height;
+            }
+            else
+            {
+                var fmt = GetListRowFormat(fs, scale);
+                using var layout = _pool.DWriteFactory.CreateTextLayout(el.Text, fmt, textW, 4096f);
+                height = layout.Metrics.Height;
+            }
+        }
+        catch
+        {
+            height = 0f;
+        }
+        if (_listRowHeightCache.Count > 1024) _listRowHeightCache.Clear();
+        _listRowHeightCache[key] = height;
+        return height;
     }
 
     /// <summary>
@@ -1142,10 +1187,13 @@ internal sealed class WidgetRenderer : IDisposable
                         if (el.ListRowHeight > 0f)
                         {
                             float fs = PreviewFs(el.FontScale > 0f ? Math.Clamp(el.FontScale, 0.5f, 3f) : 1f);
-                            float rowH = el.ListRowHeight * Fluent2.FontSizeBody * fs * scale;
+                            float declaredH = el.ListRowHeight * Fluent2.FontSizeBody * fs * scale;
                             float rowPadX = InlineEditPad * scale;
                             ex = rx + rowPadX;
                             ew = Math.Max(0f, rw - rowPadX * 2f);
+                            // 自动换行：把固定行高撑高到实际排版高度，避免字号放大后换行出的行被单行矩形裁掉。
+                            float needed = MeasureListRowHeight(el, ew, scale);
+                            float rowH = Math.Max(declaredH, needed + 1f * scale);
                             ey = ry + listCursorY;
                             eh = Math.Min(rowH, Math.Max(0f, ry + rh - ey));
                             listCursorY += rowH;
