@@ -27,6 +27,26 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
 
     public string Kind { get; }
 
+    /// <summary>provider 子进程 PID；进程已退出或未启动时为 0（供实例资源占用展示用）。</summary>
+    public int ProcessId
+    {
+        get
+        {
+            try { return _process.Id; }
+            catch { return 0; }
+        }
+    }
+
+    /// <summary>provider 子进程当前常驻工作集（字节）；读取失败为 0。</summary>
+    public long WorkingSetBytes
+    {
+        get
+        {
+            try { return _process.WorkingSet64; }
+            catch { return 0; }
+        }
+    }
+
     public ExternalProvider(string exePath, string manifestJson, string instanceJson,
         string version, string isolationTier, double dpiScale, string theme, Action<string>? log = null)
     {

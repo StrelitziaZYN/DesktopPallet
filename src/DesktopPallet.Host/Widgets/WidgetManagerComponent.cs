@@ -65,7 +65,7 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         Icon = "settings",
         Entry = "",
         MinCoreAbi = WidgetAbi.Version,
-        Columns = 7,
+        Columns = 8,
         Rows = 3,
         IntervalMs = 500,
         Ui = new WidgetUiSpec
@@ -84,16 +84,16 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
     /// <summary>左栏扩为 4 列后的右栏起始列（窗口按格边界划分滚轮归属时同样使用）。</summary>
     public const int RightCol = 4;
 
-    /// <summary>左栏清单区域宽（4 列）/ 右栏（3 列）与高（3 行），物理像素。</summary>
+    /// <summary>左栏清单区域宽（4 列）/ 右栏（4 列）与高（3 行），物理像素。</summary>
     public float LeftW => 4f * _cellW;
-    public float RightW => 3f * _cellW;
+    public float RightW => 4f * _cellW;
     public float AreaH => 3f * _cellH;
 
     /// <summary>外延带几何（物理像素）：左中 / 右中滚动条的外延位置与长度，与 8 区外延模型（TrayChrome）同源。</summary>
     public float OuterX => WidgetGeometry.ExtX(_metrics);
     public float OuterY => WidgetGeometry.ExtY(_metrics);
     public float OuterH => Math.Max(1f, 3f * _cellH - 20f * _scale);
-    public float TotalW => _cellW * 7 + OuterX * 2;
+    public float TotalW => _cellW * 8 + OuterX * 2;
     public float TotalH => _cellH * 3 + OuterY * 2;
     /// <summary>外延带内滚动条轨道的水平位置：左中 / 右中与 8 区外延按钮同一竖线（外延带居中）。</summary>
     public float BandCenterX(bool left) => left ? OuterX / 2f - BarW / 2f : TotalW - OuterX / 2f - BarW / 2f;
@@ -139,9 +139,10 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
             }
         }
         frame.Items.Add(left);
-        // 左栏纵向滚动条：位于左外延区垂直中部（外延左中外延带），与工具栏风格一致。
-        frame.Scrollbars.Add(BuildBar("left", LeftW, items.Count, visibleRows, ComponentScroll, ComponentBarActive, leftBand: true));
-        // 右栏横向起点：左栏扩为 4 列后，右栏从第 4 列开始。
+        // 左栏纵向滚动条：位于左外延区垂直中部（外延左中外延带）；内容不超过可视行数（无需滚动）时隐藏。
+        if (items.Count > visibleRows)
+            frame.Scrollbars.Add(BuildBar("left", LeftW, items.Count, visibleRows, ComponentScroll, ComponentBarActive, leftBand: true));
+        // 右栏横向起点：左栏 4 列后，右栏从第 4 列开始（保持原 4 列宽度，整个功能区共 8 列）。
 
         // 右栏：4 列×3 行合并区域，展示全部「正在运行」的实例（跨组件汇总）。
         var running = new List<WidgetManagerInstance>();
@@ -157,7 +158,7 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         }
         var right = new WidgetFrameItem
         {
-            SpanCols = 7 - RightCol, SpanRows = 3, GridCol = RightCol, GridRow = 0,
+            SpanCols = 8 - RightCol, SpanRows = 3, GridCol = RightCol, GridRow = 0,
             Elements = new List<WidgetFrameElement>(),
         };
         int instVisible = Math.Max(1, VisibleInstanceRows);
@@ -182,8 +183,9 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
             }
         }
         frame.Items.Add(right);
-        // 右栏纵向滚动条：位于右外延区垂直中部（外延右中外延带），与工具栏风格一致。
-        frame.Scrollbars.Add(BuildBar("right", RightW, running.Count, instVisible, InstanceScroll, InstanceBarActive, leftBand: false));
+        // 右栏纵向滚动条：位于右外延区垂直中部（外延右中外延带）；内容不超过可视行数（无需滚动）时隐藏。
+        if (running.Count > instVisible)
+            frame.Scrollbars.Add(BuildBar("right", RightW, running.Count, instVisible, InstanceScroll, InstanceBarActive, leftBand: false));
         return frame;
     }
 

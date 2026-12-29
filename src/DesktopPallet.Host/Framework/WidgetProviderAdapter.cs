@@ -1,4 +1,5 @@
 using DesktopPallet.Core.Widgets;
+using DesktopPallet.Host.Providers;
 
 namespace DesktopPallet.Host.Framework;
 
@@ -28,7 +29,7 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
     public WidgetDescriptor Descriptor { get; }
     public string IsolationTier { get; }
     public string Version { get; }
-    public long MemoryBytes => 0;
+    public long MemoryBytes => _provider is ExternalProvider ep ? ep.WorkingSetBytes : 0;
     public double DpiScale { get; }
     public string Theme { get; }
     private string ConfigJson { get; set; } = "";

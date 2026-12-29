@@ -1162,7 +1162,7 @@ internal sealed class DialogWindow : ShellWindow, IDisposable
         ms.Metrics = _metrics;
         ms.ExtX = WidgetGeometry.ExtX(_metrics);
         ms.ExtY = WidgetGeometry.ExtY(_metrics);
-        ms.Columns = 7;
+        ms.Columns = 8;
         ms.Rows = 3;
         ms.FrameLeft = 0f;
         ms.FrameTop = 0f;

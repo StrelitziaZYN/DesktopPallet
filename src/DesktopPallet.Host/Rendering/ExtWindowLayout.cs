@@ -43,8 +43,8 @@ internal static class ExtWindowLayout
             Math.Max(1f, FunctionRect(width, height, metrics).Height), titleTextWidth, 0);
     }
 
-    /// <summary>窗口格数（功能区列×行）：组件管理 3 行×7 列（左 3×3 + 右 3×4），
+    /// <summary>窗口格数（功能区列×行）：组件管理 3 行×8 列（左 4×3 + 右 4×3，右栏保持原 4 列宽度），
     /// 创建托盘 / 更改路径 1 行×4 列（保存动作移到区 5 外延右下后不再需要整行按钮）。</summary>
-    public static (int Cols, int Rows) ManagerCells => (7, 3);
+    public static (int Cols, int Rows) ManagerCells => (8, 3);
     public static (int Cols, int Rows) CreateTrayCells => (4, 1);
 }
