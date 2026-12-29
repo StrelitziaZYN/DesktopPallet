@@ -1408,7 +1408,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         _requested.Remove(key);
         _diag.IconsRequested++;
         byte[]? coverBytes = key.StartsWith("mem:", StringComparison.OrdinalIgnoreCase)
-            ? WidgetBlobStore.Get(key) : null;
+            ? WidgetBlobStore.Get(_args.Id, key) : null;
         if (coverBytes != null)
         {
             _coverKeys.Add(key);
@@ -1424,7 +1424,7 @@ internal sealed class WidgetWindow : ShellWindow, IDisposable
         var live = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in _scene.Items)
             if (item.CoverPath.Length > 0) live.Add(item.CoverPath);
-        WidgetBlobStore.RetainOnly(live);
+        WidgetBlobStore.RetainOnly(_args.Id, live);
         if (_coverKeys.Count == 0) return;
         foreach (var key in _coverKeys.ToArray())
         {

@@ -18,6 +18,8 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
     private readonly Process _process;
     private readonly NamedPipeClientStream _pipe;
     private readonly string _pipeName;
+    /// <summary>实例作用域：附件按实例 id 隔离存储，清理互不干扰。</summary>
+    public string InstanceId { get; }
     private readonly Action<string>? _log;
     private readonly object _gate = new();
     private bool _disposed;
@@ -48,9 +50,11 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
     }
 
     public ExternalProvider(string exePath, string manifestJson, string instanceJson,
-        string version, string isolationTier, double dpiScale, string theme, Action<string>? log = null)
+        string version, string isolationTier, double dpiScale, string theme, Action<string>? log = null,
+        string instanceId = "")
     {
         _log = log;
+        InstanceId = instanceId ?? "";
         Kind = "native";
         _pipeName = "DesktopPallet.Provider." + Guid.NewGuid().ToString("N");
         var psi = new ProcessStartInfo
@@ -103,7 +107,7 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
             foreach (var a in r.Attachments)
             {
                 if (a != null && !string.IsNullOrEmpty(a.Key) && a.Bytes.Length > 0)
-                    WidgetBlobStore.Set(a.Key, a.Bytes);
+                    WidgetBlobStore.Set(InstanceId, a.Key, a.Bytes);
             }
         }
         return JsonSerializer.Deserialize(r.Frame, WidgetJsonContext.Default.WidgetFrame) ?? new WidgetFrame();

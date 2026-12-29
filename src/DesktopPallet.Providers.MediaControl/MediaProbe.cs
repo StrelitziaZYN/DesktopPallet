@@ -33,6 +33,10 @@ internal static class MediaProbe
         public double DurationSec { get; init; }
         /// <summary>音视频封面内存内容键（无封面为空串；不落盘，字节由 <see cref="MediaProbe.GetCoverBytes"/> 提供）。</summary>
         public string CoverPath { get; set; } = "";
+        /// <summary>快照采样时刻的原始播放位置（秒）；<see cref="PositionSec"/> 为采样时已外推的值。</summary>
+        public double BasePositionSec { get; init; }
+        /// <summary>时间轴快照的采样时刻（UTC），用于刷新之间的进度外推。</summary>
+        public DateTimeOffset PositionUpdatedUtc { get; init; }
 
         /// <summary>
         /// 会话稳定标识：同一 appId 的 GSMTC 会话被系统回收后重建（新 Session 对象、同一 appId）时，
@@ -47,6 +51,8 @@ internal static class MediaProbe
     private static readonly List<string> RegistrationOrder = new();
     /// <summary>封面只驻留内存（不解码、不落盘）：内容键（SHA-256 前 8 字节十六进制 + 扩展名）→ 原始图片字节。</summary>
     private static readonly Dictionary<string, byte[]> MemoryCovers = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>封面请求缓存：(AppId|Title) → 内容键，避免每次刷新重复读取同一曲目的封面流。</summary>
+    private static readonly Dictionary<string, string> _coverKeys = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>进程级一次性守卫：仅本次进程首次初始化托盘时清理历史封面缓存，运行期不再清理。</summary>
     private static int _startupCleanupDone;
     private static System.Threading.Timer? _timer;
@@ -121,6 +127,8 @@ internal static class MediaProbe
             if (MemoryCovers.Count == 0) return;
             foreach (var key in MemoryCovers.Keys.ToArray())
                 if (!keep.Contains(key)) MemoryCovers.Remove(key);
+            foreach (var kv in _coverKeys.ToArray())
+                if (!keep.Contains(kv.Value)) _coverKeys.Remove(kv.Key);
         }
     }
 
@@ -130,7 +138,24 @@ internal static class MediaProbe
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
         // 仅启动后台计时器，不在调用线程（通常是 UI 线程）同步执行 GSMTC：
         // 系统媒体服务（GSMTC）异常无响应时，同步 RequestAsync 会永久卡死调用方。
-        _timer = new System.Threading.Timer(_ => SafeRefresh(2000), null, 0, 1200);
+        _timer = new System.Threading.Timer(_ => OnTimerTick(), null, 0, Timeout.Infinite);
+    }
+
+    /// <summary>无会话时 1.2s 轮询，有会话时 0.5s（播放进度依赖按需外推，刷新仍由本节拍驱动）。</summary>
+    private static int NextIntervalMs()
+    {
+        lock (Gate) return Cache.Count > 0 ? 500 : 1500;
+    }
+
+    private static void OnTimerTick()
+    {
+        try { SafeRefresh(2000); }
+        catch { /* SafeRefresh 已兜底 */ }
+        finally
+        {
+            // 单次触发 + 显式排下一拍：避免上一拍未结束时 Timer 回卷堆积。
+            try { _timer?.Change(NextIntervalMs(), Timeout.Infinite); } catch { }
+        }
     }
 
     private static void SafeRefresh(int waitMs)
@@ -149,8 +174,39 @@ internal static class MediaProbe
     public static IReadOnlyList<Session> GetSessions()
     {
         EnsureStarted();
-        lock (Gate) return Cache.ToArray();
+        lock (Gate)
+        {
+            if (Cache.Count == 0) return Cache.ToArray();
+            var now = DateTimeOffset.UtcNow;
+            var result = new Session[Cache.Count];
+            for (int i = 0; i < Cache.Count; i++)
+            {
+                var s = Cache[i];
+                double pos = ProjectPosition(s, now);
+                result[i] = pos == s.PositionSec ? s : CloneWithPosition(s, pos);
+            }
+            return result;
+        }
     }
+
+    /// <summary>播放中按「快照位置 + 快照至今流逝时间」外推进度；暂停或未知时长返回快照值。</summary>
+    private static double ProjectPosition(Session s, DateTimeOffset now)
+    {
+        if (!s.Playing || s.DurationSec <= 0) return s.PositionSec;
+        var updated = s.PositionUpdatedUtc;
+        double elapsed = 0;
+        if (updated > DateTimeOffset.MinValue && updated < now) elapsed = (now - updated).TotalSeconds;
+        elapsed = Math.Clamp(elapsed, 0, Math.Min(3600, Math.Max(1, s.DurationSec - s.BasePositionSec)));
+        return Math.Min(s.DurationSec, s.BasePositionSec + elapsed);
+    }
+
+    private static Session CloneWithPosition(Session s, double position) => new()
+    {
+        AppId = s.AppId, AppName = s.AppName, Title = s.Title, Artist = s.Artist,
+        Playing = s.Playing, CanToggle = s.CanToggle, CanNext = s.CanNext, CanPrev = s.CanPrev,
+        PositionSec = position, DurationSec = s.DurationSec, CoverPath = s.CoverPath,
+        BasePositionSec = s.BasePositionSec, PositionUpdatedUtc = s.PositionUpdatedUtc,
+    };
 
     public static string Status => $"source={_source}; sessions={GetSessions().Count}; lastError={_lastError}";
 
@@ -161,7 +217,7 @@ internal static class MediaProbe
     public static void Kick()
     {
         EnsureStarted();
-        _timer?.Change(0, 1200);
+        try { _timer?.Change(0, Timeout.Infinite); } catch { }
     }
 
     /// <summary>
@@ -220,12 +276,12 @@ internal static class MediaProbe
             bool changed = false;
             lock (Gate)
             {
-                Cache.Clear();
-                Cache.AddRange(OrderByRegistration(list));
                 _lastError = "";
                 _lastRefreshTick = Environment.TickCount64;
                 if (!string.Equals(signature, _lastSignature, StringComparison.Ordinal))
                 {
+                    Cache.Clear();
+                    Cache.AddRange(OrderByRegistration(list));
                     _lastSignature = signature;
                     changed = true;
                 }
@@ -283,7 +339,9 @@ internal static class MediaProbe
         if (list.Count == 0) return "";
         var parts = new List<string>(list.Count);
         foreach (var s in list)
-            parts.Add(s.AppId + "|" + s.Title + "|" + s.Artist + "|" + (s.Playing ? "1" : "0"));
+            parts.Add(s.AppId + "|" + s.Title + "|" + s.Artist + "|" + (s.Playing ? "1" : "0")
+                + "|" + s.DurationSec.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture)
+                + "|" + s.PositionSec.ToString("0.#", System.Globalization.CultureInfo.InvariantCulture));
         parts.Sort(StringComparer.Ordinal);
         return string.Join("\n", parts);
     }
@@ -294,27 +352,35 @@ internal static class MediaProbe
     /// AsTask().GetResult() 会永久挂起后台线程并让后续刷新全部跳过（缓存永远为空）；
     /// 轮询保证后台任务在有限时间内结束，服务恢复后可自动重试成功。
     /// </summary>
+    /// <summary>有界等待 WinRT 异步操作：AsTask 完成信号 + 超时，不占用轮询线程空转（RemoteAsync 不回调时由超时兜底）。</summary>
+    private static bool WaitCompleted<T>(Windows.Foundation.IAsyncOperation<T> op, int timeoutMs)
+    {
+        try
+        {
+            var task = System.WindowsRuntimeSystemExtensions.AsTask(op);
+            return task.Wait(timeoutMs);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     private static T? Complete<T>(Windows.Foundation.IAsyncOperation<T> op, int timeoutMs) where T : class
     {
-        var sw = Stopwatch.StartNew();
-        while (op.Status == Windows.Foundation.AsyncStatus.Started && sw.ElapsedMilliseconds < timeoutMs)
-            Thread.Sleep(10);
+        if (!WaitCompleted(op, timeoutMs)) return null;
         return op.Status == Windows.Foundation.AsyncStatus.Completed ? op.GetResults() : null;
     }
 
     private static bool CompleteBool(Windows.Foundation.IAsyncOperation<bool> op, int timeoutMs)
     {
-        var sw = Stopwatch.StartNew();
-        while (op.Status == Windows.Foundation.AsyncStatus.Started && sw.ElapsedMilliseconds < timeoutMs)
-            Thread.Sleep(10);
+        if (!WaitCompleted(op, timeoutMs)) return false;
         return op.Status == Windows.Foundation.AsyncStatus.Completed && op.GetResults();
     }
 
     private static bool CompleteLoad(Windows.Foundation.IAsyncOperation<uint> op, int timeoutMs)
     {
-        var sw = Stopwatch.StartNew();
-        while (op.Status == Windows.Foundation.AsyncStatus.Started && sw.ElapsedMilliseconds < timeoutMs)
-            Thread.Sleep(10);
+        if (!WaitCompleted(op, timeoutMs)) return false;
         return op.Status == Windows.Foundation.AsyncStatus.Completed;
     }
 
@@ -333,7 +399,8 @@ internal static class MediaProbe
                 var status = info?.PlaybackStatus;
                 bool playing = status == Windows.Media.Control.GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
                 var c = info?.Controls;
-                double position = 0, duration = 0;
+                double position = 0, duration = 0, basePos = 0;
+                var positionUpdatedUtc = DateTimeOffset.MinValue;
                 try
                 {
                     var timeline = s.GetTimelineProperties();
@@ -343,7 +410,7 @@ internal static class MediaProbe
                         // GSMTC 的 timeline.Position 是最近一次「系统更新」时的快照（LastUpdatedTime），
                         // 浏览器等播放器不会持续推送时间轴，直接读 Position 会长期不动。
                         // 播放中按「快照位置 + 快照至今的流逝时间」外推，才能让进度条实时前进。
-                        double basePos = Math.Max(0, timeline.Position.TotalSeconds);
+                        basePos = Math.Max(0, timeline.Position.TotalSeconds);
                         if (playing && duration > 0)
                         {
                             double elapsed = 0;
@@ -363,19 +430,33 @@ internal static class MediaProbe
                         {
                             position = basePos;
                         }
+                        positionUpdatedUtc = DateTimeOffset.UtcNow;
                     }
                 }
                 catch { /* 时间轴不可用时进度条退化为隐藏 */ }
                 // 封面缩略图：有界读取并落盘为缓存文件，供宿主统一图标管线加载；失败不影响会话信息。
                 string coverPath = "";
-                if (props?.Thumbnail != null)
                 {
-                    try
+                    // 封面按 (AppId, Title) 缓存内容键：同一曲目同一封面不重复读取 WinRT 流。
+                    string coverKey = appId + "|" + (props?.Title ?? "");
+                    if (_coverKeys.TryGetValue(coverKey, out var cachedKey) && MemoryCovers.ContainsKey(cachedKey))
                     {
-                        var coverTask = Task.Run(() => TryCacheCover(appId, props.Thumbnail!));
-                        if (coverTask.Wait(800)) coverPath = coverTask.Result;
+                        coverPath = cachedKey;
                     }
-                    catch { }
+                    else if (props?.Thumbnail != null)
+                    {
+                        try
+                        {
+                            var coverTask = Task.Run(() => TryCacheCover(appId, props.Thumbnail!));
+                            if (coverTask.Wait(800))
+                            {
+                                coverPath = coverTask.Result;
+                                if (coverPath.Length > 0)
+                                    lock (Gate) _coverKeys[coverKey] = coverPath;
+                            }
+                        }
+                        catch { }
+                    }
                 }
                 result.Add(new Session
                 {
@@ -388,6 +469,8 @@ internal static class MediaProbe
                     CanNext = c != null && c.IsNextEnabled,
                     CanPrev = c != null && c.IsPreviousEnabled,
                     PositionSec = position,
+                    BasePositionSec = basePos,
+                    PositionUpdatedUtc = positionUpdatedUtc,
                     DurationSec = duration,
                     CoverPath = coverPath,
                 });

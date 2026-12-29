@@ -20,6 +20,24 @@ public interface IProviderEvents
 /// </summary>
 public static class ProviderRunner
 {
+    /// <summary>
+    /// 官方 provider 进程的统一入口：解析 --pipe、构造 provider 并运行管道循环；
+    /// 异常写到 stderr 并以退出码 1 结束（各插件 Program.cs 只需一行调用）。
+    /// </summary>
+    public static int Run<T>(string[] args, Func<ProviderRequest, T> factory) where T : IWidgetProvider
+    {
+        try
+        {
+            Run(args, init => factory(init));
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.Message);
+            return 1;
+        }
+    }
+
     public static void Run(string[] args, Func<ProviderRequest, IWidgetProvider> factory)
     {
         string? pipeName = null;

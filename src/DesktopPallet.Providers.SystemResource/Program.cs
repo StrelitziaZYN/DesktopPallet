@@ -9,17 +9,5 @@ namespace DesktopPallet.Providers.SystemResource;
 /// </summary>
 internal static class Program
 {
-    private static int Main(string[] args)
-    {
-        try
-        {
-            ProviderRunner.Run(args, static init => new SystemResourceProvider(init));
-            return 0;
-        }
-        catch (Exception ex)
-        {
-            Console.Error.WriteLine(ex.Message);
-            return 1;
-        }
-    }
+    private static int Main(string[] args) => ProviderRunner.Run(args, static init => new SystemResourceProvider(init));
 }

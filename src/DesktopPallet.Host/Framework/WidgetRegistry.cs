@@ -213,7 +213,8 @@ internal sealed class WidgetRegistry : IDisposable
             var ext = new ExternalProvider(tpl.ProviderExePath,
                 JsonSerializer.Serialize(tpl.Manifest, PackageJsonContext.Default.WidgetPackageManifest),
                 JsonSerializer.Serialize(instance, ExternalProviderJsonContext.Default.WidgetInstanceConfig),
-                tpl.Manifest.Version, "native-provider", _hostContext.DpiScale, _hostContext.Theme, log);
+                tpl.Manifest.Version, "native-provider", _hostContext.DpiScale, _hostContext.Theme, log,
+                instanceId: cfg.Id);
             var adapter = new WidgetProviderAdapter(ext, descriptor, tpl.Manifest.Version, "native-provider",
                 cfg.Columns, cfg.Rows, _hostContext.DpiScale, _hostContext.Theme);
             ext.EffectRequested += e => { e.InstanceId = cfg.Id; adapter.RequestEffect(e); };

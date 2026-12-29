@@ -1,0 +1,14 @@
+<Project>
+  <!-- 官方 provider 进程共享构建设置：各 provider csproj 在项目头显式导入 <Import Project="..\DesktopPallet.Providers.props" />。
+       不使用 src/Directory.Build.props：MSBuild 会把该文件自动注入同目录所有项目（含 Core），改变其隐式 usings 行为。 -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows10.0.19041.0</TargetFramework>
+    <Platforms>x64</Platforms>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <SelfContained>false</SelfContained>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsAotCompatible>true</IsAotCompatible>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>provider</AssemblyName>
+  </PropertyGroup>
+</Project>
