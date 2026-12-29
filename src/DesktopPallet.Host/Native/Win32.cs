@@ -54,6 +54,8 @@ internal static unsafe class Win32
     public const uint WM_TIMER = 0x0113;
     public const uint WM_SHOWWINDOW = 0x0018;
     public const uint WM_SETTINGCHANGE = 0x001A;
+    public const uint WM_QUERYENDSESSION = 0x0011;
+    public const uint WM_ENDSESSION = 0x0016;
     public const uint WM_WINDOWPOSCHANGING = 0x0046;
     public const uint WM_DISPLAYCHANGE = 0x007E;
     public const uint WM_NCHITTEST = 0x0084;
@@ -362,6 +364,10 @@ internal static unsafe class Win32
 
     [DllImport("user32.dll")]
     public static extern void PostQuitMessage(int exitCode);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    public static extern bool SetProcessShutdownParameters(uint dwLevel, uint dwFlags);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);

@@ -5,6 +5,7 @@ using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
 using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Native;
+using DesktopPallet.Host.Providers;
 using DesktopPallet.Host.Probe;
 using DesktopPallet.Host.Services;
 
@@ -768,7 +769,7 @@ internal sealed class ResidentHost : IDisposable
         }
     }
 
-    private void RemoveWindow(string id)
+    private void RemoveWindow(string id, bool alreadyStoppedProvider = false)
     {
         if (!_windows.Remove(id, out var win)) return;
         var external = win.External;
@@ -782,7 +783,7 @@ internal sealed class ResidentHost : IDisposable
         }
         WriteLog("remove " + id);
         // 每实例独立组件：窗口回收时卸载并释放该实例的 runtime（不影响同包其它实例）
-        if (external != null)
+        if (external != null && !alreadyStoppedProvider)
         {
             try
             {
@@ -928,9 +929,43 @@ internal sealed class ResidentHost : IDisposable
             }
         }
         catch { }
-        foreach (var id in _windows.Keys.ToList())
+        // 先短暂处理消息清空已投递队列：退出前各窗口可能有待处理的 PostMessage（图标就绪/刷新/防抖），
+        // 避免它们落到已销毁的窗口或绘制阶段。
+        try
         {
-            RemoveWindow(id);
+            while (Win32.PeekMessageW(out var pending, IntPtr.Zero, 0, 0, Win32.PM_REMOVE))
+            {
+                Win32.TranslateMessage(ref pending);
+                Win32.DispatchMessageW(ref pending);
+            }
+        }
+        catch { }
+        // 退出收敛：先停所有窗口的绘制/刷新定时器与图标队列，再并发销毁窗口与外部 provider。
+        // 原实现逐个 RemoveWindow → external.Dispose（每次 shutdown 1500ms + WaitForExit 1500ms），
+        // N 个实例串行可达 N×3s；改为并发后退出耗时为 max(各实例)，且每实例超时 400ms。
+        var ids = _windows.Keys.ToList();
+        var externals = new List<ExternalProvider>();
+        foreach (var id in ids)
+        {
+            if (!_windows.TryGetValue(id, out var w)) continue;
+            try { w.PrepareForExit(); } catch { }
+            if (w.External is WidgetProviderAdapter adapter && adapter.Provider is ExternalProvider ep)
+                externals.Add(ep);
+        }
+        // 并发关闭 provider：先于窗口销毁，使窗口销毁期间不再有 provider 管道写入。
+        if (externals.Count > 0)
+        {
+            var tasks = new Task[externals.Count];
+            for (int i = 0; i < externals.Count; i++)
+            {
+                var ep = externals[i];
+                tasks[i] = Task.Run(() => { try { ep.Dispose(); } catch { } });
+            }
+            try { Task.WaitAll(tasks, 1500); } catch { }
+        }
+        foreach (var id in ids)
+        {
+            RemoveWindow(id, alreadyStoppedProvider: true);
         }
         _tray?.Dispose();
         _tray = null;

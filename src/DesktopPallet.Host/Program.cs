@@ -182,6 +182,9 @@ internal static class Program
         registry.DiscoverAndLoad();
 
         var host = new ResidentHost(ProcessWatch, registry);
+        // 系统关机/注销：PostQuitMessage 让主机退出后由 host.Dispose 并发关闭 provider；
+        // 不阻塞关机流程（每个托盘窗口的 WndProc 也会收到 WM_QUERYENDSESSION）。
+        Win32.SetProcessShutdownParameters(0x3FF, 0);
         while (Win32.GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
         {
             Win32.TranslateMessage(ref msg);

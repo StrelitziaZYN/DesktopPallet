@@ -30,6 +30,8 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
     public string IsolationTier { get; }
     public string Version { get; }
     public long MemoryBytes => _provider is ExternalProvider ep ? ep.WorkingSetBytes : 0;
+    /// <summary>底层 provider（退出期需要并发关闭时由宿主读取）。</summary>
+    public IWidgetProvider Provider => _provider;
     public double DpiScale { get; }
     public string Theme { get; }
     private string ConfigJson { get; set; } = "";

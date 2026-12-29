@@ -25,6 +25,8 @@ internal sealed class IconLoader
     private readonly Queue<Request> _pending = new();
     private int _active;
     private readonly int _maxConcurrency;
+    /// <summary>关闭标记：置位后不再接单、队列清空、已排队请求丢弃（退出/销毁窗口时加速收敛）。</summary>
+    private volatile bool _closed;
 
     public IconLoader(int maxConcurrency = 3)
     {
@@ -35,13 +37,25 @@ internal sealed class IconLoader
         => EnqueueCore(new Request { Path = path, Size = size, Kind = kind, CacheOnly = cacheOnly, Done = done });
 
     /// <summary>入队内存封面解码：按内容键 key 从原始图片字节解码为位图（不落盘、不经 Shell）。</summary>
+    /// <summary>关停队列：不再接受新请求，清空待处理队列（正在执行的单个请求自然结束）。</summary>
+    public void Close()
+    {
+        lock (_gate)
+        {
+            _closed = true;
+            _pending.Clear();
+        }
+    }
+
     public void EnqueueMemoryCover(string key, int size, byte[] bytes, Action<Update> done)
         => EnqueueCore(new Request { Path = key, Size = size, Kind = ShellImageKind.ThumbnailOnly, CoverBytes = bytes, Done = done });
 
     private void EnqueueCore(Request request)
     {
+        if (_closed) return;
         lock (_gate)
         {
+            if (_closed) return;
             _pending.Enqueue(request);
             if (_active < _maxConcurrency)
             {
@@ -72,7 +86,7 @@ internal sealed class IconLoader
             Request req;
             lock (_gate)
             {
-                if (_pending.Count == 0)
+                if (_closed || _pending.Count == 0)
                 {
                     _active--;
                     return;
@@ -120,7 +134,7 @@ internal sealed class IconLoader
                             Win32.DeleteObject(result.HBitmap);
                             if (bitmap != null) break;
                         }
-                        if (hresult != unchecked((int)0x8000000A)) break;
+                        if (hresult != unchecked((int)0x8000000A) || _closed) break;
                         Thread.Sleep(60 * (attempt + 1));
                     }
                 }

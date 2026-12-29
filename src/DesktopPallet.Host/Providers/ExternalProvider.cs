@@ -71,6 +71,9 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
         }, ExternalProviderJsonContext.Default.ProviderMeta);
         psi.ArgumentList.Add("--pipe");
         psi.ArgumentList.Add(_pipeName);
+        // 宿主 PID：provider 侧看门狗据此在宿主被强杀/崩溃时自行退出，避免孤儿进程占用安装目录。
+        psi.ArgumentList.Add("--host-pid");
+        psi.ArgumentList.Add(Environment.ProcessId.ToString());
         _process = Process.Start(psi) ?? throw new InvalidOperationException("provider process start failed");
         _pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
         try
@@ -185,10 +188,16 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
         {
             if (!_process.HasExited)
             {
-                using var cts = new CancellationTokenSource(1500);
-                ProviderPipe.WriteRequestAsync(_pipe, new ProviderRequest { Op = "shutdown" }, cts.Token)
-                    .GetAwaiter().GetResult();
-                if (!_process.WaitForExit(1500)) _process.Kill(entireProcessTree: true);
+                // 短超时：shutdown 回包由 provider 先写再释放，正常路径 <10 ms 返回；
+                // 异常时最多等 400 ms 后直接强杀，避免退出被单个 provider 拖慢。
+                try
+                {
+                    using var cts = new CancellationTokenSource(400);
+                    ProviderPipe.WriteRequestAsync(_pipe, new ProviderRequest { Op = "shutdown" }, cts.Token)
+                        .GetAwaiter().GetResult();
+                }
+                catch { /* 管道已断或超时：走强制结束 */ }
+                if (!_process.WaitForExit(400)) _process.Kill(entireProcessTree: true);
             }
         }
         catch { try { if (!_process.HasExited) _process.Kill(entireProcessTree: true); } catch { } }

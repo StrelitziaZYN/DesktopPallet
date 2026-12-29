@@ -38,17 +38,47 @@ public static class ProviderRunner
         }
     }
 
+    private static void StartHostWatchdog(int hostPid)
+    {
+        var t = new Thread(() =>
+        {
+            while (true)
+            {
+                Thread.Sleep(2000);
+                try
+                {
+                    using var p = System.Diagnostics.Process.GetProcessById(hostPid);
+                    if (p.HasExited) break;
+                }
+                catch
+                {
+                    break; // 宿主进程不存在
+                }
+            }
+            try { Environment.Exit(0); } catch { }
+        }) { IsBackground = true, Name = "provider-host-watchdog" };
+        t.Start();
+    }
+
     public static void Run(string[] args, Func<ProviderRequest, IWidgetProvider> factory)
     {
         string? pipeName = null;
+        int hostPid = 0;
         for (int i = 0; i + 1 < args.Length; i++)
+        {
             if (args[i] == "--pipe") pipeName = args[i + 1];
+            else if (args[i] == "--host-pid") int.TryParse(args[i + 1], out hostPid);
+        }
         if (string.IsNullOrWhiteSpace(pipeName))
             throw new InvalidOperationException("provider requires --pipe <name>");
 
         using var server = new NamedPipeServerStream(pipeName, PipeDirection.InOut, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
         server.WaitForConnection();
+
+        // 宿主存活看门狗：宿主被强杀/崩溃时管道不会发 shutdown，provider 每 2s 检查宿主进程仍在，
+        // 不在则立即退出，避免 provider.exe 成为孤儿占用安装目录。
+        if (hostPid > 0) StartHostWatchdog(hostPid);
 
         IWidgetProvider? provider = null;
         using var cts = new CancellationTokenSource();
@@ -105,8 +135,19 @@ public static class ProviderRunner
                             : true;
                         break;
                     case "shutdown":
-                        (provider as IDisposable)?.Dispose();
+                        // 先写回包再释放：provider.Dispose 可能较慢（如媒体探测在等 WinRT），
+                        // 不能阻塞宿主退出。回包发出后宿主可立即 WaitForExit，进程随之退出；
+                        // Dispose 仍执行以释放句柄，但后续不再等待其耗时。
                         ProviderPipe.WriteResponseAsync(server, resp, cts.Token).GetAwaiter().GetResult();
+                        // 释放放到后台执行：宿主只等进程退出，不让慢 Dispose 拖住退出；
+                        // 释放完成后主线程 return（管道关闭），运行时会等待前台线程结束。
+                        var toDispose = provider as IDisposable;
+                        if (toDispose != null)
+                        {
+                            var t = new Thread(() => { try { toDispose.Dispose(); } catch { } })
+                            { IsBackground = false, Name = "provider-shutdown-dispose" };
+                            t.Start();
+                        }
                         return;
                     default:
                         throw new InvalidOperationException($"unknown provider op '{req.Op}'");

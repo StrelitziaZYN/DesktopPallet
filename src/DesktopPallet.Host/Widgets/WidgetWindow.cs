@@ -1816,6 +1816,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             case Win32.WM_DISPLAYCHANGE:
                 OnDisplayChange();
                 return IntPtr.Zero;
+            case Win32.WM_QUERYENDSESSION:
+                // 系统关机/注销：允许结束，同时停掉刷新定时器，减少退出前的无用工作。
+                PrepareForExit();
+                return new IntPtr(1);
             case Win32.WM_CLOSE:
                 Win32.DestroyWindow(_hwnd);
                 return IntPtr.Zero;
@@ -2496,10 +2500,27 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         return metrics;
     }
 
+    /// <summary>退出前预收敛：停掉本窗口全部定时器与图标队列，避免退出期间仍在渲染/取缩略图。</summary>
+    public void PrepareForExit()
+    {
+        if (_disposed) return;
+        _iconLoader.Close();
+        StopWatcher();
+        SyncHoverTimer(false);
+        try { Win32.KillTimer(_hwnd, (UIntPtr)TIMER_REFRESH); } catch { }
+        try { Win32.KillTimer(_hwnd, (UIntPtr)TIMER_WIDGET); } catch { }
+        try { Win32.KillTimer(_hwnd, (UIntPtr)TIMER_ANIMATION); } catch { }
+        try { Win32.KillTimer(_hwnd, (UIntPtr)TIMER_SNAP_ANIM); } catch { }
+        try { Win32.KillTimer(_hwnd, (UIntPtr)TIMER_SCROLL); } catch { }
+        try { Win32.KillTimer(_hwnd, (UIntPtr)TIMER_SPIN); } catch { }
+        try { Win32.KillTimer(_hwnd, (UIntPtr)TIMER_TOAST); } catch { }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _iconLoader.Close();
         StopWatcher();
         try { _renderer?.Dispose(); } catch { }
         _renderer = null;
