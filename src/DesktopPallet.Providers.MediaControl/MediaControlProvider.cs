@@ -48,11 +48,13 @@ internal sealed class MediaControlProvider : DeclarativeFrameEngine, IWidgetProv
         return sessions[0];
     }
 
-    protected override bool IsPlaying() => SelectedSession()?.Playing == true;
+    protected override bool IsRunning() => SelectedSession()?.Playing == true;
 
-    protected override bool HasMultiSource() => DistinctOptions().Count > 1;
+    protected override List<(string Key, string Name)> GetSourceOptions(string sourceName) => DistinctOptions();
 
-    protected override List<(string AppId, string AppName)> DistinctOptions()
+    protected override bool HasMultiOption() => DistinctOptions().Count > 1;
+
+    private List<(string AppId, string AppName)> DistinctOptions()
     {
         var result = new List<(string, string)>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -86,7 +88,7 @@ internal sealed class MediaControlProvider : DeclarativeFrameEngine, IWidgetProv
         var visibleField = FindVisibleAppsField();
         foreach (var s in MediaProbe.GetSessions())
         {
-            if (visibleField != null && !IsAppVisible(visibleField, s.AppId)) continue;
+            if (visibleField != null && !IsOptionSelected(visibleField, s.AppId)) continue;
             string sub;
             if (!string.IsNullOrWhiteSpace(s.Title))
                 sub = string.IsNullOrWhiteSpace(s.Artist) ? s.Title : s.Title + " · " + s.Artist;

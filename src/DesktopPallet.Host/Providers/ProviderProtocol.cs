@@ -82,7 +82,16 @@ public sealed class ProviderResponse
 {
     public bool Ok { get; set; }
     public string Error { get; set; } = "";
+    /// <summary>
+    /// 帧的 JSON 文本（旧字段，保留兼容）：provider 侧把 WidgetFrame 再序列化为字符串嵌入响应，
+    /// 宿主收到后再反序列化一次（「JSON 字符串嵌 JSON 文本」的两次序列化）。
+    /// </summary>
     public string Frame { get; set; } = "";
+    /// <summary>
+    /// 紧凑帧（方案 A §4 项 6，只增不改）：直嵌的 WidgetFrame 对象，省去二次序列化；
+    /// 宿主优先读取本字段，为空时回退旧 <see cref="Frame"/>（向后兼容）。
+    /// </summary>
+    public DesktopPallet.Core.Widgets.WidgetFrame? FrameData { get; set; }
     public string Result { get; set; } = "";
     public string Config { get; set; } = "";
     public List<ProviderEffect> Effects { get; set; } = new();
@@ -106,6 +115,7 @@ public sealed class ProviderAttachment
 [JsonSerializable(typeof(ProviderAttachment))]
 [JsonSerializable(typeof(List<ProviderAttachment>))]
 [JsonSerializable(typeof(List<string>))]
+[JsonSerializable(typeof(DesktopPallet.Core.Widgets.WidgetFrame))]
 public partial class ProviderJsonContext : JsonSerializerContext
 {
 }

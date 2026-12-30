@@ -97,10 +97,47 @@ internal sealed class WidgetSceneElement
     public string Block { get; init; } = "";
     /// <summary>块级层级（0 基）：标题级别、列表嵌套、引用深度等通用缩进依据。</summary>
     public int Level { get; init; }
-    /// <summary>通用控件语义（toggle / button / status）；空表示按通用元素渲染。</summary>
+    /// <summary>通用控件语义（toggle / button / status / radio / input / dropdown）；空表示按通用元素渲染。</summary>
     public string Control { get; init; } = "";
+    /// <summary>dropdown 控件的候选项。</summary>
+    public List<string>? Options { get; init; }
     /// <summary>值字段的常驻后缀（如「分钟」）：与文本字段（数值）在同一行拼接显示，插件选项值保持纯数值。</summary>
     public string ValueSuffix { get; init; } = "";
+}
+
+/// <summary>控件原位编辑态（框架中立）：宿主直接接收键盘输入并回传命令，不打开独立对话框。</summary>
+internal sealed class WidgetInlineEdit
+{
+    public int ItemIndex { get; init; } = -1;
+    public int ElIndex { get; init; } = -1;
+    public string CommandId { get; init; } = "";
+    public string Text { get; set; } = "";
+    public int Caret { get; set; }
+    public bool CaretVisible { get; set; } = true;
+    public int MaxChars { get; init; } = 64;
+    /// <summary>编辑区命中矩形（画布坐标），用于判定点击是否移出本控件。</summary>
+    public System.Drawing.RectangleF Rect { get; init; }
+}
+
+/// <summary>左外延按行按钮（场景态）：绘制与命中由 DisplayList 统一登记。</summary>
+internal sealed class WidgetSceneExtensionButton
+{
+    public int Row { get; init; } = -1;
+    public double AnchorY { get; init; }
+    public string Icon { get; init; } = "";
+    public string CommandId { get; init; } = "";
+    public string Tooltip { get; init; } = "";
+    public string Tone { get; init; } = "";
+}
+
+/// <summary>下拉控件浮层状态（框架中立）：锚点元素矩形 + 候选项 + 回传命令。</summary>
+internal sealed class WidgetDropdownPopover
+{
+    public System.Drawing.RectangleF Anchor { get; init; }
+    public List<string> Options { get; init; } = new();
+    public string CommandId { get; init; } = "";
+    public List<System.Drawing.RectangleF> OptionRects { get; } = new();
+    public System.Drawing.RectangleF Panel { get; set; }
 }
 
 /// <summary>插件开放区槽位（8 区模型 2/5/8）：由 widget 通过 frame.Slots 声明，宿主绘制并回传命令。</summary>
@@ -133,6 +170,9 @@ internal sealed class WidgetScene
     public string TitleCommandId { get; set; } = "";
     /// <summary>区 7 左下角设置入口是否显示（插件 manifest.ui.showSettingsButton 声明）。</summary>
     public bool SettingsButtonVisible { get; set; } = true;
+    /// <summary>区 7 左下入口图标与命令覆盖（frame.SettingsButtonIcon/CommandId）。</summary>
+    public string SettingsIcon { get; set; } = "";
+    public string SettingsCommandId { get; set; } = "";
     /// <summary>左上角槽位（widget 通过 frame.Slots 声明）：图标别名、回传命令；空图标表示不显示。</summary>
     public string TopLeftIcon { get; set; } = "";
     public string TopLeftCmd { get; set; } = "";
@@ -142,6 +182,12 @@ internal sealed class WidgetScene
     public Dictionary<int, WidgetSceneSlot> PluginSlots { get; } = new();
     /// <summary>上外延区按钮组（播放控制）：按列表顺序水平居中固定在上外延带顶部中央。</summary>
     public List<WidgetSceneSlot> TopButtons { get; } = new();
+    /// <summary>左外延区按行按钮列（frame.ExtensionButtons）。</summary>
+    public List<WidgetSceneExtensionButton> ExtensionButtons { get; } = new();
+    /// <summary>当前展开的通用下拉控件浮层；空表示无浮层。</summary>
+    public WidgetDropdownPopover? DropdownPopover { get; set; }
+    /// <summary>当前原位编辑的 input 控件；空表示无编辑态。</summary>
+    public WidgetInlineEdit? InlineEdit { get; set; }
     /// <summary>外部组件状态摘要（可选）；文件夹托盘为空。</summary>
     public string Status { get; set; } = "";
 
@@ -165,15 +211,15 @@ internal sealed class WidgetScene
     public int ExtY { get; set; }
 
     /// <summary>
-    /// 元素在画布内的原点（物理像素，元素化后的一等坐标基准）：
-    /// 画布 = 全屏固定窗口（永不移动），元素 = 画布内的托盘矩形；本值 = 元素屏坐标 − 画布原点。
+    /// 托盘在局部交换链内的原点（物理像素）：交换链 = 托盘尺寸 + 四周 TrayPad 留白，
+    /// 屏幕位置由 DComp 视觉层 SetOffsetX/Y 承担，本值恒为 TrayPad（不随托盘屏幕移动变化）。
     /// 渲染器以它作为整个托盘（面板 / 外延 chrome / 内容网格）的根，全部相对它绘制。
     /// -1 哨兵表示回退到 ExtX/ExtY 的旧布局。
     /// </summary>
     public float FrameLeft { get; set; } = -1f;
     public float FrameTop { get; set; } = -1f;
 
-    /// <summary>整托盘（含外延）在画布内的左上角：帧根 origen；-1 哨兵回退 0。</summary>
+    /// <summary>整托盘（含外延）在局部交换链内的左上角：帧根 origin；-1 哨兵回退 0。</summary>
     public float ElementLeft => FrameLeft >= 0f ? FrameLeft : 0f;
     public float ElementTop => FrameTop >= 0f ? FrameTop : 0f;
 
@@ -214,7 +260,7 @@ internal sealed class WidgetScene
     public List<WidgetScrollbarSpec> Scrollbars { get; set; } = new();
     public int HoverIndex { get; set; } = -1;
     public int SelectedIndex { get; set; } = -1;
-    /// <summary>最近一次鼠标在窗口客户区的位置（物理像素）；tooltip 以鼠标为锚点显示紧凑距离。</summary>
+    /// <summary>最近一次鼠标在局部交换链内的位置（物理像素）；tooltip 以鼠标为锚点显示紧凑距离。</summary>
     public int PointerX { get; set; } = -1;
     public int PointerY { get; set; } = -1;
     /// <summary>外部组件条目拖动排序：源索引与目标索引（-1 表示未在拖动）。Core 只做命中检测，顺序由 widget 维护。</summary>

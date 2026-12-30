@@ -58,6 +58,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     private const uint TIMER_SPIN = 7;
     private const uint TIMER_SNAP_ANIM = 8;
     private const uint TIMER_TOAST = 9;
+    private const uint TIMER_INLINE_CARET = 10;
     private const long ToastHoldMs = 1000;
     private const long ToastFadeMs = 250;
     private const int AnimationIntervalMs = 15;
@@ -201,83 +202,84 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     private int _resizeAnchorL, _resizeAnchorT, _resizeAnchorR, _resizeAnchorB;
     private int _resizeAnchorCols, _resizeAnchorRows;
 
-    // ---- 元素化：托盘窗口 = 固定全屏透明画布，托盘矩形只是画布内的元素属性 ----
-    // 窗口创建后永不 SetWindowPos、永不改尺寸；所有位置/尺寸变化只改 _curX/_curY/_curW/_curH
-    // （屏坐标）并重绘同一张画布。画布内容坐标 = 屏坐标 − (_canvasX,_canvasY)。
-    // 这样「窗口矩形」这条第二通道从拖动/吸附/移动路径彻底消失，批次错位失去物理基础。
-    private int _canvasX, _canvasY, _canvasW, _canvasH;
-    /// <summary>画布左上角在屏幕上的坐标（一般等于虚拟屏幕左上角）；内容绘制 = 屏坐标 − 该值。</summary>
-    private int CanvasOffsetX => _canvasX;
-    private int CanvasOffsetY => _canvasY;
-
-    // 窗口区域虚拟化：窗口矩形保持全屏不变（消除两通道错位），但用 SetWindowRgn 把「窗口的物理
-    // 可见区域 + 命中区域」限定为托盘元素矩形（圆角，与绘制面板同半径）→ 不遮挡桌面图标、
-    // 不吞桌面右键/点击；四角挖空，桌面图标不被面板圆角外方块遮出白块。
-    // 圆角只作用于「窗口区域」，不改变窗口矩形；区域丢失时由 SyncWindowRegion 自检后重建。
+    // ---- 局部窗口模型 ----
+    // 窗口矩形 = 托盘矩形 + 四周 TrayPad 留白（屏坐标），DComp 视觉偏移恒为 0，交换链直接铺满窗口客户区。
+    // 窗口区域是「窗口局部坐标」下的静态圆角，仅在窗口尺寸变化（缩放/DPI）时重建；
+    // 平移拖动只发一次 SetWindowPos，DWM 在同一次合成中原子应用位置、区域与交换链内容，
+    // 因此既不会遮挡桌面图标/其他托盘，也不存在区域与内容两通道相位差，且移动拖动零重绘。
+    private int _canvasX, _canvasY, _canvasW, _canvasH;   // 主屏基准（诊断/DPI 变化检测用）
+    private int _trayPad;
+    private int _winW, _winH;                             // 当前窗口客户区尺寸（含 TrayPad）
     private bool _regionSynced;
-    private int _rgnL, _rgnT, _rgnR, _rgnB, _rgnRad;
-    private long _regionCheckAt;
-    private IntPtr _rgnProbe;
+
+    private static int CalcTrayPad(DesktopMetrics metrics, double dpiScale)
+        => (int)Math.Ceiling(Math.Clamp(28f * (float)metrics.ChromeScale(dpiScale), 12f, 56f));
+
+    /// <summary>四周留白：容纳 lens 起始外扩与贴边高亮描边（HoverHighlight.StartExpand ≈ 18×uiScale×1.12）。</summary>
+    private int TrayPad => _trayPad;
+
+    /// <summary>窗口左上角在屏幕上的坐标（= 托盘屏坐标 − TrayPad）。</summary>
+    private int CanvasOffsetX => _curX - TrayPad;
+    private int CanvasOffsetY => _curY - TrayPad;
 
     /// <summary>
-    /// 把窗口区域同步为「当前托盘元素矩形（圆角）」（窗口客户区坐标 = 屏坐标 − 画布原点）。
-    /// 窗口矩形本身不动（仍全屏），错的只可能是区域——这样既保留元素化的无错位，又不盖住桌面。
-    /// 同一矩形重复调用直接跳过（拖动/动画逐帧会调很多次）；每隔一段时间做一次轻量自检，
-    /// 发现系统把区域清回「整个窗口」就重建，避免全屏画布盖住桌面。
+    /// 同步窗口位置与静态圆角区域：
+    /// - 纯平移：SetWindowPos(SWP_NOSIZE) 一次提交，零 D2D 重绘、零 Present、零 SetWindowRgn；
+    /// - 尺寸变化：同步窗口尺寸、按新尺寸重建静态区域，由 RenderNow 同批 Present 对齐内容。
+    /// </summary>
+    private void SyncWindowPosition()
+    {
+        if (_hwnd == IntPtr.Zero || _curW <= 0 || _curH <= 0) return;
+        int w = _curW + TrayPad * 2;
+        int h = _curH + TrayPad * 2;
+        int sx = _curX - TrayPad;
+        int sy = _curY - TrayPad;
+        int px = sx, py = sy;
+        if (_mode == "workerw-desktop" && _embedParent != IntPtr.Zero)
+        {
+            var pt = new Win32.POINT(sx, sy);
+            Win32.ScreenToClient(_embedParent, ref pt);
+            px = pt.X; py = pt.Y;
+        }
+        bool sizeChanged = w != _winW || h != _winH;
+        uint flags = Win32.SWP_NOACTIVATE | Win32.SWP_NOZORDER | Win32.SWP_NOCOPYBITS
+            | (sizeChanged ? 0u : Win32.SWP_NOSIZE);
+        Win32.SetWindowPos(_hwnd, IntPtr.Zero, px, py, w, h, flags);
+        if (sizeChanged)
+        {
+            _winW = w;
+            _winH = h;
+        }
+        // 首次初始化或尺寸变化时同步裁切区域；平移时不再重建，区域随窗口由 DWM 原子携带。
+        if (sizeChanged || !_regionSynced)
+            SyncWindowRegion();
+        _diag.X = _curX;
+        _diag.Y = _curY;
+    }
+
+    /// <summary>
+    /// 静态圆角窗口区域（窗口客户区坐标）：紧贴托盘面板完整轮廓（面板位于 TrayPad 处，
+    /// 半径 Fluent2.CornerPanel × uiScale），只留 1px 抗锯齿余量，不额外裁掉托盘边缘，
+    /// 也不保留托盘以外的多余裁切区。仅在首次初始化或尺寸变化时重建，平移时由 DWM 随窗口原子携带。
     /// </summary>
     private void SyncWindowRegion()
     {
-        if (_hwnd == IntPtr.Zero) return;
-        // 悬浮反馈覆盖层（lens 起始外扩、细描边、白光层）绘制在显示区裁剪之外，
-        // 窗口区域需留出一圈呼吸空间，否则贴边高亮框仍会被 SetWindowRgn 裁切。
-        // 外扩像素上画布保持透明，命中仍由 chrome/display-list 裁决，不吞桌面点击。
-        int grow = (int)Math.Ceiling(Math.Clamp(10f * _uiScale, 4f, 24f));
-        int l = _curX - CanvasOffsetX - grow;
-        int t = _curY - CanvasOffsetY - grow;
-        int r = l + _curW + grow * 2;
-        int b = t + _curH + grow * 2;
-        // 圆角半径与绘制面板同值（Fluent2.CornerPanel × uiScale），并夹到短边一半以内。
-        int rad = (int)Math.Round(Math.Clamp(Fluent2.CornerPanel * _uiScale, 2f, Math.Min(_curW, _curH) / 2f - 1f));
+        if (_hwnd == IntPtr.Zero || _curW <= 0 || _curH <= 0) return;
+        int l = TrayPad - 1;
+        int t = TrayPad - 1;
+        int r = TrayPad + _curW + 1;
+        int b = TrayPad + _curH + 1;
+        int rad = (int)Math.Round(Math.Clamp(Fluent2.CornerPanel * (float)_uiScale + 1f,
+            2f, Math.Min(_curW, _curH) / 2f - 1f));
         if (rad < 2) rad = 2;
-        bool sameBox = _regionSynced && l == _rgnL && t == _rgnT && r == _rgnR && b == _rgnB && rad == _rgnRad;
-        if (sameBox && !RegionWasReset())
-            return;
         IntPtr rgn = Win32.CreateRoundRectRgn(l, t, r, b, rad * 2, rad * 2);
         if (rgn == IntPtr.Zero) rgn = Win32.CreateRectRgn(l, t, r, b);
         if (rgn == IntPtr.Zero) return;
         // SetWindowRgn 成功后区域归系统所有，调用方不得再释放；失败则自行释放。
         if (!Win32.SetWindowRgn(_hwnd, rgn, true))
-        {
             Win32.DeleteObject(rgn);
-            return;
-        }
-        _regionSynced = true;
-        _rgnL = l; _rgnT = t; _rgnR = r; _rgnB = b; _rgnRad = rad;
-        _regionCheckAt = Environment.TickCount64;
-    }
-
-    /// <summary>
-    /// 轻量自检：系统在样式/父窗口/显示器变化后可能把区域清回「整个窗口」。
-    /// 用 GetWindowRgn 看当前区域类型，若是「简化区域且外接矩形覆盖整个客户区」则返回 true 触发重建。
-    /// 限频 500ms，避免拖动逐帧都去查询区域。
-    /// </summary>
-    private bool RegionWasReset()
-    {
-        long now = Environment.TickCount64;
-        if (now - _regionCheckAt < 500) return false;
-        _regionCheckAt = now;
-        if (_rgnProbe == IntPtr.Zero)
-        {
-            _rgnProbe = Win32.CreateRectRgn(0, 0, 0, 0);
-            if (_rgnProbe == IntPtr.Zero) return false;
-        }
-        int kind = Win32.GetWindowRgn(_hwnd, _rgnProbe);
-        if (kind < 1) return true; // ERROR=0：窗口已无区域 → 需要重建
-        var box = new Win32.RECT();
-        if (Win32.GetRgnBox(_rgnProbe, ref box) == 0) return false;
-        // 简化区域且外接矩形约等于整个客户区 → 已退化为整窗，需要重建。
-        return box.Left <= 0 && box.Top <= 0
-            && box.Width >= _curW - 1 && box.Height >= _curH - 1;
+        else
+            _regionSynced = true;
     }
 
     // 滚动动画：视觉偏移从 _scrollFrom 缓动到 _scrollTarget（目标恒为整格，结束后精确对齐网格）
@@ -331,6 +333,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _dpi = args.Dpi;
         _dpiScale = _dpi / 96.0;
         _uiScale = _metrics.ChromeScale(_dpiScale);
+        _trayPad = CalcTrayPad(_metrics, _dpiScale);
         _themeMode = ThemeModes.Normalize(args.ThemeMode);
     }
 
@@ -366,28 +369,31 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         int w = WidgetGeometry.PanelWidth(args.Metrics, args.Columns);
         int h = WidgetGeometry.PanelHeight(args.Metrics, args.Rows);
 
-        // 元素化：窗口本身是固定全屏透明画布（虚拟屏幕矩形），不是托盘矩形。
-        // 托盘矩形只作为画布内的元素属性（args.X/Y + 列行），创建时即由 placed 决定。
-        var (canvasX, canvasY, canvasW, canvasH) = VirtualCanvasRect();
+        // 局部窗口 = 托盘矩形 + 四周 TrayPad 留白；窗口只覆盖自身托盘，不遮挡桌面图标与其他托盘。
+        int pad = CalcTrayPad(args.Metrics, args.Dpi / 96.0);
+        int wx = sx - pad, wy = sy - pad;
+        int ww = w + pad * 2, wh = h + pad * 2;
         var hwnd = Win32.CreateWindowExW(
             Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE | Win32.WS_EX_NOREDIRECTIONBITMAP,
             ClassName, args.Title, Win32.WS_POPUP | Win32.WS_CLIPSIBLINGS,
-            canvasX, canvasY, canvasW, canvasH, IntPtr.Zero, IntPtr.Zero, Win32.GetModuleHandleW(null), IntPtr.Zero);
+            wx, wy, ww, wh, IntPtr.Zero, IntPtr.Zero, Win32.GetModuleHandleW(null), IntPtr.Zero);
         if (hwnd == IntPtr.Zero)
         {
             throw new InvalidOperationException("CreateWindowExW failed, err=" + Marshal.GetLastWin32Error());
         }
 
         var win = new WidgetWindow(hwnd, args, diag, processWatch);
+        var (canvasX, canvasY, canvasW, canvasH) = VirtualCanvasRect();
         win._canvasX = canvasX; win._canvasY = canvasY;
         win._canvasW = canvasW; win._canvasH = canvasH;
+        win._winW = ww; win._winH = wh;
         Instances[hwnd] = win;
         win.Initialize(w, h);
         return win;
     }
 
     /// <summary>
-    /// 全屏画布矩形（物理像素）：取「主显示器」范围，不含副屏。
+    /// 主屏基准矩形（物理像素）：取「主显示器」范围，不含副屏；用于 DPI/显示器变化检测。
     /// 原因：桌面托盘坐标/WorkerW 嵌入都以主屏为基准（WorkerW 父窗口位于主屏客户区）；
     /// 若用虚拟屏幕（多屏时原点可能是负值）会把窗口推到主屏外被系统裁剪。
     /// </summary>
@@ -465,8 +471,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         // 子窗口样式/父子关系在渲染目标绑定前一次性落定，避免绑定后改父带来的重定向面重建。
         // 嵌入失败（例如进程运行在低完整性级别时跨进程 SetParent 返回 ERROR_ACCESS_DENIED=5）
         // 时 Embed 自身回退为置底工具窗口（bottom-most），不阻断启动。
-        // 元素化：窗口 = 全屏固定画布（虚拟屏幕矩形），嵌入/显示也只按画布矩形提交一次，之后永不移动。
-        var (mode, parent, parentClass, detail) = DesktopProbe.Embed(_hwnd, _args.Snap, _args.RequestedMode, _canvasX, _canvasY, _canvasW, _canvasH);
+        // 局部窗口嵌入桌面层：只按托盘 + TrayPad 矩形挂接一次，z 序压在 SHELLDLL_DefView 之上。
+        int wx = _curX - TrayPad, wy = _curY - TrayPad;
+        int ww = _curW + TrayPad * 2, wh = _curH + TrayPad * 2;
+        var (mode, parent, parentClass, detail) = DesktopProbe.Embed(_hwnd, _args.Snap, _args.RequestedMode, wx, wy, ww, wh);
         _mode = mode;
         _embedParent = parent;
         _diag.Mode = mode;
@@ -475,12 +483,20 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _diag.ParentClass = parentClass;
         Log($"embed: mode={mode}; {detail}");
         Log($"grid: snap={_metrics.SnapToGrid}; origin={_metrics.GridOriginX},{_metrics.GridOriginY}; cell={_metrics.CellWidth}x{_metrics.CellHeight}; ext={WidgetGeometry.ExtX(_metrics)}x{WidgetGeometry.ExtY(_metrics)}; pos={_args.X},{_args.Y}");
-        Log($"canvas: rect={_canvasX},{_canvasY} {_canvasW}x{_canvasH} elem={_args.X},{_args.Y} {_curW}x{_curH}");
+        Log($"local-window: rect={wx},{wy} {ww}x{wh} elem={_args.X},{_args.Y} {_curW}x{_curH} pad={TrayPad}");
+
+        var winDpi = Win32.GetDpiForWindow(_hwnd);
+        if (winDpi > 0) _dpi = winDpi;
+        _dpiScale = _dpi / 96.0;
+        _uiScale = _metrics.ChromeScale(_dpiScale);
+        _trayPad = CalcTrayPad(_metrics, _dpiScale);
 
         try
         {
-            // 画布 = 全屏固定画布（不再按托盘列行预留）：拖边只改画布内元素矩形，交换链永不重建。
-            _renderer = new WidgetRenderer(_hwnd, _canvasW, _canvasH);
+            // 交换链 = 窗口客户区尺寸（托盘尺寸 + TrayPad 呼吸留白），DComp 视觉偏移恒为 0。
+            int surfaceW = _curW + TrayPad * 2;
+            int surfaceH = _curH + TrayPad * 2;
+            _renderer = new WidgetRenderer(_hwnd, surfaceW, surfaceH);
             _diag.RendererInit = _renderer.InitInfo;
         }
         catch (Exception ex)
@@ -489,11 +505,6 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             _diag.RendererError = _rendererError;
             _diag.Errors.Add("renderer-init: " + ex);
         }
-
-        var winDpi = Win32.GetDpiForWindow(_hwnd);
-        if (winDpi > 0) _dpi = winDpi;
-        _dpiScale = _dpi / 96.0;
-        _uiScale = _metrics.ChromeScale(_dpiScale);
 
         ApplyTheme();
 
@@ -504,7 +515,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         }
 
         UpdateLayout();
-        SyncWindowRegion();   // 窗口区域虚拟化：只覆盖托盘元素矩形，不盖桌面
+        SyncWindowPosition();   // 应用静态圆角区域（窗口尺寸/DPI 可能与创建时不同）
 
         CaptureWindowSnapshot();
         // 已取消 DWM Mica/Acrylic 路线：材质由 WidgetRenderer 自绘 Liquid Glass，不再调用系统背景特效
@@ -614,6 +625,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             _scene.TitleIcon = _externalFrame?.Icon ?? "";
             _scene.TitleCommandId = _externalFrame?.TitleCommandId ?? "";
             _scene.SettingsButtonVisible = _externalFrame?.ShowSettingsButton ?? true;
+            _scene.SettingsIcon = _externalFrame?.SettingsButtonIcon ?? "";
+            _scene.SettingsCommandId = _externalFrame?.SettingsButtonCommandId ?? "";
             _scene.IconBadges = _externalFrame?.IconBadges ?? new Dictionary<string, WidgetIconBadgeSpec>(StringComparer.OrdinalIgnoreCase);
             // 框架中立字号规格：组件通过 frame.FontScale 声明，宿主只把它映射为「右下入口 + 浮动条」的通用能力。
             // Value 是组件持久值；仅在首次出现或组件值变化时同步到宿主实时倍率，
@@ -716,10 +729,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _layoutRows = rows;
         _scene.ExtX = extX;
         _scene.ExtY = extY;
-        // 静止布局：帧根 = 元素在画布内的原点（屏坐标 − 画布原点）；显示区/铺格由渲染器按该根叠加 ExtX/ExtY。
-        // 元素化后画布不动，只有这个根随托盘移动/缩放改变——所有绘制与命中都相对它。
-        _scene.FrameLeft = _curX - CanvasOffsetX;
-        _scene.FrameTop = _curY - CanvasOffsetY;
+        // 局部窗口：交换链铺满窗口客户区，帧根恒为托盘左上（TrayPad），不随屏幕位置变化；
+        // 屏幕位置由窗口本身承担，所有绘制与命中都相对局部交换链。
+        _scene.FrameLeft = TrayPad;
+        _scene.FrameTop = TrayPad;
         _scene.PackLeft = -1f;
         _scene.PackTop = -1f;
         _scene.ChromeCenterX = -1f;
@@ -775,6 +788,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _scene.Items = items;
         // 功能区标准单元格网格：按每个元素声明的 spanCols/spanRows 行优先落位；1×1 时与旧铺格逐项一致
         WidgetSceneBuilder.ApplyGrid(_scene, items);
+        WidgetSceneBuilder.ApplyExtensionButtons(_scene, _externalFrame ?? new WidgetFrame());
         _diag.EntryCount = items.Count;
 
         int total = items.Count;
@@ -942,13 +956,12 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         bool anchorBottom = (edges & EdgeTop) != 0;
         var (px, py) = WidgetGridLayout.AnchoredPackOrigin(
             dl, dt, dr, db, anchorCols, anchorRows, cw, ch, anchorRight, anchorBottom);
-        // 元素化：FrameLeft/Top 由调用方（ApplyFreeGeometry / ApplyAnimatedGeometry）设为元素画布原点；
-        // 这里只写铺格原点与 chrome 居中基准（画布内坐标）。
+        // 这里只写铺格原点与 chrome 居中基准（局部交换链坐标 / 元素内坐标）。
         _scene.PackLeft = _scene.ElementLeft + px;
         _scene.PackTop = _scene.ElementTop + py;
-        // 按下时外框中心在屏幕坐标下恒定；换算到画布内 = 屏幕值 − 画布原点。
-        float centerX = (_resizeAnchorL + _resizeAnchorR) / 2f - CanvasOffsetX;
-        float centerY = (_resizeAnchorT + _resizeAnchorB) / 2f - CanvasOffsetY;
+        // 按下时外框中心在屏幕坐标下恒定；换算到元素内坐标 = 屏幕值 − 托盘当前左/上。
+        float centerX = (_resizeAnchorL + _resizeAnchorR) / 2f - _curX;
+        float centerY = (_resizeAnchorT + _resizeAnchorB) / 2f - _curY;
         _scene.ChromeCenterX = anchorRight ? centerX : -1f;
         _scene.ChromeCenterY = anchorBottom ? centerY : -1f;
     }
@@ -970,9 +983,9 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _scene.Height = Math.Max(1, _curH);
         _scene.GridWidth = Math.Max(1, _curW - 2 * extX);
         _scene.GridHeight = Math.Max(1, _curH - 2 * extY);
-        // 元素化：帧根 = 元素在当前画布内的原点（屏坐标 − 画布原点）。拖动/吸附/移动全路径统一。
-        _scene.FrameLeft = _curX - CanvasOffsetX;
-        _scene.FrameTop = _curY - CanvasOffsetY;
+        // 局部窗口：帧根恒为局部交换链内托盘原点（TrayPad），屏幕位置由窗口本身承担。
+        _scene.FrameLeft = TrayPad;
+        _scene.FrameTop = TrayPad;
         // 格数固定为锚定值（拖动期=按下时锚定格，吸附期=目标整格）→ 元素不重排。
         int cols = Math.Max(1, fromDrag ? _resizeAnchorCols : _layoutCols);
         int rows = Math.Max(1, fromDrag ? _resizeAnchorRows : _layoutRows);
@@ -995,9 +1008,9 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 : Math.Clamp((wStart - _curW) / (wStart - wTarget), 0f, 1f);
             float ty = Math.Abs(hStart - hTarget) < 0.5f ? 1f
                 : Math.Clamp((hStart - _curH) / (hStart - hTarget), 0f, 1f);
-            // 目标常规中心（画布坐标）= 目标左/上 + 目标尺寸/2 − 画布原点
-            float targetCx = _snapAnimTargetL + wTarget / 2f - CanvasOffsetX;
-            float targetCy = _snapAnimTargetT + hTarget / 2f - CanvasOffsetY;
+            // 目标常规中心（元素内坐标）= 目标左/上 + 目标尺寸/2 − 托盘当前左/上
+            float targetCx = _snapAnimTargetL + wTarget / 2f - _curX;
+            float targetCy = _snapAnimTargetT + hTarget / 2f - _curY;
             if (_scene.ChromeCenterX >= 0f)
                 _scene.ChromeCenterX += (targetCx - _scene.ChromeCenterX) * tx;
             if (_scene.ChromeCenterY >= 0f)
@@ -1023,7 +1036,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _diag.Y = _curY;
         _diag.Width = _curW;
         _diag.Height = _curH;
-        SyncWindowRegion();   // 拖动/吸附/动画期：区域随元素矩形实时更新
+        SyncWindowPosition();
     }
 
     /// <summary>自由缩放拖动期调用（格数取按下时锚定值）。</summary>
@@ -1050,10 +1063,16 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _curX = nx; _curY = ny; _curW = nw; _curH = nh;
         if (moved)
         {
-            // 元素化：窗口全屏固定，位置/尺寸动画只是同一画布内的元素矩形连续变化；
-            // 无 SetWindowPos、无窗口裁剪，不再需要「先画后扩/先裁后画」顺序。
-            ApplyAnimatedGeometry();
-            RenderNow(sizeChanged ? "anim" : "anim-move");
+            // 局部窗口：纯位移动画只发一次 SetWindowPos（零重绘/零 Present/零区域重建）；尺寸变化才同步画布。
+            if (sizeChanged)
+            {
+                ApplyAnimatedGeometry();
+                RenderNow("anim");
+            }
+            else
+            {
+                SyncWindowPosition();
+            }
         }
         bool done = _curX == _animTargetX && _curY == _animTargetY && _curW == _animTargetW && _curH == _animTargetH;
         if (done)
@@ -1063,6 +1082,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             {
                 ApplyAnimatedGeometry();
                 RenderNow("anim-end");
+            }
+            else
+            {
+                SyncWindowPosition();
             }
             CaptureWindowSnapshot();
             Log($"anim-end: rect={_curX},{_curY} {_curW}x{_curH}");
@@ -1113,6 +1136,9 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
           // 否则空闲降载会跳过这一帧，浮动条不出现、拖拉不跟手。
           .Append('|').Append(_scene.PreviewFontScale.ToString("0.###", CultureInfo.InvariantCulture))
           .Append('|').Append(_scene.FontPopoverVisible ? 1 : 0)
+          .Append('|').Append(_scene.InlineEdit == null ? "-" :
+              _scene.InlineEdit.ItemIndex + "," + _scene.InlineEdit.ElIndex + "," + _scene.InlineEdit.Text
+              + "," + _scene.InlineEdit.Caret + "," + (_scene.InlineEdit.CaretVisible ? "1" : "0"))
           .Append('|').Append(_toastText).Append(':').Append(_toastOpacity.ToString("0.##", CultureInfo.InvariantCulture))
           .Append('|').Append(_scene.FontScaleSpec != null
               ? _scene.FontScaleSpec.Value.ToString("0.###", CultureInfo.InvariantCulture) + ','
@@ -1121,7 +1147,16 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
               : "-");
         foreach (var kv in _scene.IconBadges) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Glyph).Append(':').Append(kv.Value.Text);
         foreach (var kv in _scene.PluginSlots) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Icon).Append(':').Append(kv.Value.CommandId);
+        sb.Append('|').Append(_scene.SettingsIcon).Append(':').Append(_scene.SettingsCommandId);
         for (int t = 0; t < _scene.TopButtons.Count; t++) sb.Append('|').Append(_scene.TopButtons[t].Icon).Append(':').Append(_scene.TopButtons[t].CommandId);
+        for (int e = 0; e < _scene.ExtensionButtons.Count; e++)
+        {
+            var eb = _scene.ExtensionButtons[e];
+            sb.Append('|').Append(eb.Row).Append(':').Append(eb.Icon).Append(':').Append(eb.CommandId).Append(':').Append(eb.Tone);
+        }
+        if (_scene.DropdownPopover != null)
+            sb.Append('|').Append(_scene.DropdownPopover.CommandId).Append(':')
+              .Append(string.Join(',', _scene.DropdownPopover.Options));
         for (int i = 0; i < _scene.Items.Count && i < f.Items.Count; i++)
         {
             var it = _scene.Items[i];
@@ -1142,7 +1177,9 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                       .Append(',').Append(e.Block ?? "").Append(',').Append(e.Level)
                       .Append(',').Append(e.TextStyles?.Count ?? 0)
                       .Append(',').Append(e.ListRowHeight.ToString("0.##"))
-                      .Append(',').Append(e.TextOverflow);
+                      .Append(',').Append(e.TextOverflow)
+                      .Append(',').Append(e.Control)
+                      .Append(',').Append(e.Options is { Count: > 0 } ? string.Join('/', e.Options) : "");
             sb.Append('~').Append(_renderer != null && _renderer.HasBitmap(it.CoverPath.Length > 0 ? it.CoverPath : it.Path) ? 1 : 0);
         }
         return sb.ToString();
@@ -1153,10 +1190,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         if (_renderer == null || _disposed) return;
         try
         {
-            // 区域同步先于绘制与空闲降载判断，并在 Present 之前提交：
-            // 低刷新率下几何已变但帧签名未变而 skip 时，窗口区域仍与本帧画布一致，裁剪不跟手。
-            // SyncWindowRegion 内 sameBox 快速返回，逐帧调用开销可忽略。
-            SyncWindowRegion();
+            // 局部交换链按需增长（DPI/网格度量变化或拖大托盘时）；重建后强制补一帧，避免空白帧。
+            if (_renderer.EnsureCanvas(_curW + TrayPad * 2, _curH + TrayPad * 2))
+                _renderDirty = true;
+            // 局部窗口 + 静态圆角区域：平移时区域随窗口由 DWM 原子携带，缩放时仅尺寸变化重建区域。
             // 滚动动画期间保留中间偏移（结束后精确停在整格目标）；静止时保证整格对齐
             _scene.ScrollOffset = _scrollAnimating
                 ? Math.Clamp(_scene.ScrollOffset, 0f, _scene.MaxScroll)
@@ -1198,8 +1235,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             _chrome = _renderer.Chrome;
             _diag.RenderCount = _renderer.RenderCount;
             _diag.AvgRenderMs = _renderer.RenderCount > 0 ? Math.Round(_renderer.RenderMsTotal / _renderer.RenderCount, 2) : 0;
-            // 区域已在 Present 之前同步（见本方法开头），此处不再二次提交，
-            // 避免与刚提交的 DComp 帧产生节拍错位。
+            // 窗口位置/区域由 ApplyContinuousGeometry / SyncWindowPosition 在绘制前提交，
+            // 此处不再二次改窗口，保证与交换链帧同批落地。
             if (_firstFrameMs < 0)
             {
                 _firstFrameMs = _processWatch.Elapsed.TotalMilliseconds;
@@ -1279,6 +1316,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             _diag.Errors.Add("widget-frame: " + ex.Message);
         }
         UpdateLayout();
+        // 原位编辑态跨帧保留：把正在输入的文本同步到重建后的场景元素。
+        SyncInlineEditScene();
         // 封面键已更新：释放不再被当前帧引用的内存封面字节与位图（切歌/换应用后旧封面退出）
         ReleaseStaleCovers();
         RequestVisibleIcons();
@@ -1307,7 +1346,45 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     {
         if (_external == null || index < 0 || index >= _scene.Items.Count) return;
         string? elementCmd = canvasX >= 0f ? _renderer?.HitElementCommand(index, canvasX, canvasY) : null;
-        InvokeWidgetCommand(!string.IsNullOrWhiteSpace(elementCmd) ? elementCmd : _scene.Items[index].CommandId);
+        int elIdx = canvasX >= 0f ? (_renderer?.HitElementIndex(index, canvasX, canvasY) ?? -1) : -1;
+        var item = _scene.Items[index];
+        if (item.Elements != null && elIdx >= 0 && elIdx < item.Elements.Count && !string.IsNullOrWhiteSpace(elementCmd))
+        {
+            var el = item.Elements[elIdx];
+            string ctrl = (el.Control ?? "").Trim().ToLowerInvariant();
+            if (ctrl == "input")
+            {
+                string cmd = elementCmd!;
+                var rect = _renderer?.HitElementRect(index, canvasX, canvasY) ?? System.Drawing.RectangleF.Empty;
+                StartInlineEdit(index, elIdx, cmd, el.Text, rect);
+                return;
+            }
+            if (ctrl == "date")
+            {
+                string cmd = elementCmd!;
+                if (DateOnly.TryParseExact(el.Text, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                        DateTimeStyles.None, out var initial))
+                    DialogWindow.OpenCalendar(initial.Year, initial.Month, initial.Day,
+                        picked => InvokeWidgetCommand(cmd, picked));
+                else
+                    InvokeWidgetCommand(cmd, "");
+                return;
+            }
+            if (ctrl == "dropdown" && el.Options is { Count: > 0 })
+            {
+                var anchor = _renderer!.HitElementRect(index, canvasX, canvasY);
+                _scene.DropdownPopover = new WidgetDropdownPopover
+                {
+                    Anchor = anchor,
+                    Options = el.Options,
+                    CommandId = elementCmd!,
+                };
+                RenderNow("dropdown-open");
+                return;
+            }
+        }
+        _scene.DropdownPopover = null;
+        InvokeWidgetCommand(!string.IsNullOrWhiteSpace(elementCmd) ? elementCmd : item.CommandId);
     }
 
     /// <summary>向外部组件回传交互命令（display-list 条目与 canvas 热点共用；能力门要求 Interact）。</summary>
@@ -1630,8 +1707,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
 
     private IntPtr WndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
-        // 元素化：窗口 = 全屏透明画布。只有托盘元素矩形内的像素属于本窗口；其余区域必须返回
-        // HTTRANSPARENT，让点击穿透到桌面/下层窗口（否则全屏画布会吞掉整个桌面的鼠标输入）。
+        // 局部窗口：TrayPad 留白与圆角外属透明视觉区，返回 HTTRANSPARENT 让点击穿透到桌面；
+        // 仅托盘矩形内交给客户区命中（DisplayList/chrome 同源裁决）。
         if (msg == Win32.WM_NCHITTEST)
         {
             long v = lParam.ToInt64();
@@ -1656,6 +1733,16 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         {
             CloseFontPopover("blur");
         }
+        if (_scene.DropdownPopover != null && (msg == Win32.WM_KILLFOCUS
+            || (msg == Win32.WM_ACTIVATE && (wParam.ToInt64() & 0xFFFF) == 0)))
+        {
+            _scene.DropdownPopover = null;
+            RenderNow("dropdown-blur");
+        }
+        // 原位编辑：窗口真正失活（切换到其它应用）时提交，避免点击托盘内部时误结束编辑。
+        if (_scene.InlineEdit != null && msg == Win32.WM_ACTIVATE && (wParam.ToInt64() & 0xFFFF) == 0
+            && Environment.TickCount64 - _inlineEditStartMs > 300)
+            CommitInlineEdit();
 
         switch (msg)
         {
@@ -1723,6 +1810,17 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                     AnimClock.Step(_scene.Animations);
                     RenderNow("anim-tick");
                 }
+                else if (id == TIMER_INLINE_CARET)
+                {
+                    var edit = _scene.InlineEdit;
+                    if (edit != null)
+                    {
+                        edit.CaretVisible = !edit.CaretVisible;
+                        _sigDirty = true;
+                        RenderNow("inline-caret");
+                    }
+                    return IntPtr.Zero;
+                }
                 else if (id == TIMER_TOAST)
                 {
                     _sigDirty = true; // toast 文本/透明度变化需越过空闲降载
@@ -1764,7 +1862,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 {
                     Win32.GetCursorPos(out var pt);
                     Win32.ScreenToClient(_hwnd, ref pt);
-                    // ScreenToClient 得到的是画布坐标；CursorForClient 按元素内坐标判定，需换算。
+                    // ScreenToClient 得到的是窗口客户区坐标；CursorForClient 按元素内坐标判定，需换算。
                     var (cex, cey) = CanvasToElem(pt.X, pt.Y);
                     Win32.SetCursor(CursorForClient(cex, cey));
                     return new IntPtr(1);
@@ -1774,6 +1872,21 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             case Win32.WM_MOUSEMOVE:
                 OnMouseMove(lParam);
                 return IntPtr.Zero;
+            case Win32.WM_KEYDOWN:
+                if (_scene.InlineEdit != null)
+                {
+                    OnInlineEditKeyDown((int)wParam.ToInt64());
+                    return IntPtr.Zero;
+                }
+                return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
+            case Win32.WM_CHAR:
+            case Win32.WM_IME_CHAR:
+                if (_scene.InlineEdit != null)
+                {
+                    OnInlineEditChar((int)wParam.ToInt64());
+                    return IntPtr.Zero;
+                }
+                return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
             case Win32.WM_LBUTTONDOWN:
                 OnLButtonDown(lParam);
                 return IntPtr.Zero;
@@ -1844,14 +1957,21 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         return ((short)(v & 0xFFFF), (short)((v >> 16) & 0xFFFF));
     }
 
-    /// <summary>客户区坐标（= 画布像素坐标）→ 元素内坐标（减去元素在画布内的原点）。</summary>
-    private (int x, int y) CanvasToElem(int cx, int cy) => (cx - (int)Math.Round(_scene.ElementLeft), cy - (int)Math.Round(_scene.ElementTop));
+    /// <summary>托盘左上角在局部窗口客户区中的坐标（恒为 TrayPad）。</summary>
+    private int ElementCanvasX => _curX - CanvasOffsetX;
+    private int ElementCanvasY => _curY - CanvasOffsetY;
 
-    /// <summary>元素内坐标 → 画布坐标（加回元素在画布内的原点）。</summary>
-    private (int x, int y) ElemToCanvas(int x, int y) => (x + (int)Math.Round(_scene.ElementLeft), y + (int)Math.Round(_scene.ElementTop));
+    /// <summary>窗口客户区坐标（lParam）→ 元素内坐标（减去托盘左上在窗口客户区中的位置）。</summary>
+    private (int x, int y) CanvasToElem(int cx, int cy) => (cx - ElementCanvasX, cy - ElementCanvasY);
+
+    /// <summary>元素内坐标 → 局部交换链坐标（DisplayList 与渲染登记同源）。</summary>
+    private (int x, int y) ElemToCanvas(int x, int y) => (x + TrayPad, y + TrayPad);
+
+    /// <summary>窗口客户区坐标（lParam）→ 局部交换链坐标（渲染器/DisplayList/FontPopover 同源）。</summary>
+    private (int x, int y) ClientToSurface(int cx, int cy) => (cx - ElementCanvasX + TrayPad, cy - ElementCanvasY + TrayPad);
 
     /// <summary>
-    /// 条目命中：入参必须是「画布坐标」（与渲染登记同源）。元素内坐标的调用方须先经 ElemToCanvas 换算。
+    /// 条目命中：入参必须是「局部交换链坐标」（与渲染登记同源）。元素内坐标的调用方须先经 ElemToCanvas 换算。
     /// 统一按 DisplayList 的 TrayItem 条目查表；矩形、铺格原点与外部组件纯展示过滤均由 WidgetRenderer.Draw 登记时同源处理。
     /// </summary>
     private int HitTestItem(int x, int y)
@@ -1914,7 +2034,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     protected override ChromeLayout CurrentChrome => _chrome;
 
     /// <summary>
-    /// 元素化：chrome 命中用元素内坐标（x/y 相对元素原点），而 DisplayList 条目为画布坐标。
+    /// 合成下沉：chrome 命中用元素内坐标（x/y 相对元素原点），而 DisplayList 条目为局部交换链坐标。
     /// 覆盖基类外壳命中，统一按 DisplayList 的 Button 条目查表（交互过滤已在 WidgetRenderer.Draw 登记时同源完成）。
     /// </summary>
     protected override int HitChromeButton(int x, int y)
@@ -1949,6 +2069,18 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         // 宿主通用字号入口：仅在组件声明 frame.FontScale 时参与命中（与渲染端 ChromeButtonEnabled 同源）。
         if (btn == TrayButton.FontScale && _scene.FontScaleSpec == null)
             return TrayButton.None;
+        if (btn >= TrayButton.ExtButtonBase && btn < TrayButton.ExtButtonBase + TrayButton.ExtButtonMax)
+        {
+            int idx = btn - TrayButton.ExtButtonBase;
+            if (idx >= _scene.ExtensionButtons.Count || string.IsNullOrWhiteSpace(_scene.ExtensionButtons[idx].CommandId))
+                return TrayButton.None;
+        }
+        if (btn >= TrayButton.DropdownBase && btn < TrayButton.DropdownBase + TrayButton.DropdownMax)
+        {
+            int idx = btn - TrayButton.DropdownBase;
+            if (_scene.DropdownPopover == null || idx >= _scene.DropdownPopover.Options.Count)
+                return TrayButton.None;
+        }
         return btn;
     }
 
@@ -1963,8 +2095,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         // 失焦收起：指针离开托盘即关闭字号浮动条（拖动轨道期间不收起）。
         bool popoverClosed = _scene.FontPopoverVisible && _pressMode != PressMode.FontSlider;
         if (popoverClosed) _scene.FontPopoverVisible = false;
+        bool dropdownClosed = _scene.DropdownPopover != null;
+        if (dropdownClosed) _scene.DropdownPopover = null;
         // 光晕随光标消失：即使此前未命中任何项，也需重绘清除最后一帧光晕
-        if (hadPointer || popoverClosed)
+        if (hadPointer || popoverClosed || dropdownClosed)
         {
             _sigDirty = true;
             RenderNow("hover-leave");
@@ -2066,6 +2200,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             ApplyAnimatedGeometry();
             RenderNow("anim-finish");
         }
+        else
+        {
+            SyncWindowPosition();
+        }
         _animResizing = false;
     }
 
@@ -2082,7 +2220,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _resizeFreeCols = _args.Columns;
         _resizeFreeRows = _args.Rows;
         Win32.GetCursorPos(out _pressCursor);
-        // 元素化：窗口是固定全屏画布，按下快照取「托盘元素」的当前矩形（屏坐标），不是窗口矩形。
+        // 局部窗口：按下快照取托盘矩形（屏坐标，不含 TrayPad 留白），供 ClampMove/吸附使用。
         _pressStartRect = new Win32.RECT { Left = _curX, Top = _curY, Right = _curX + _curW, Bottom = _curY + _curH };
         // 四角坐标快照：按下时的外框四条边（屏幕像素）与整格行列；拖动期间只有被拖边变化。
         _resizeAnchorL = _pressStartRect.Left;
@@ -2109,8 +2247,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         return true;
     }
 
-    /// <summary>按画布 X 把浮动条轨道位置映射为实时字号倍率（与 DrawFontPopover 的 knob 计算严格互逆）。
-    /// FontPopoverLayout 全部为画布坐标，与 ClientXY(lParam) 同源，无需二次换算。</summary>
+    /// <summary>按局部交换链 X 把浮动条轨道位置映射为实时字号倍率（与 DrawFontPopover 的 knob 计算严格互逆）。
+    /// FontPopoverLayout 为局部交换链坐标，调用方需先经 ClientToSurface 换算。</summary>
     private void ApplyFontScaleFromTrack(float canvasX)
     {
         var spec = _scene.FontScaleSpec;
@@ -2302,7 +2440,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             _curX = nx; _curY = ny; _curW = nw; _curH = nh;
             ApplyAnimatedGeometry();
             RenderNow("snap-anim");
-            // 元素化：窗口全屏固定，无需 SetWindowPos / DwmFlush；吸附帧只是同一画布的一次重绘。
+            // ApplyAnimatedGeometry 已同步窗口位置/尺寸与静态区域，RenderNow 同批提交本帧。
         }
         if (L == _snapAnimTargetL && T == _snapAnimTargetT
             && R == _snapAnimTargetR && B == _snapAnimTargetB)
@@ -2365,9 +2503,11 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             case TrayButton.Path:
                 if (_external != null && _scene.SettingsButtonVisible)
                 {
-                    // 外部组件：设置入口 → 把 settings 命令交给 widget，设置页面由 widget 自行绘制
-                    Log("widget-settings-requested");
-                    InvokeWidgetCommand("settings");
+                    // 外部组件：区 7 入口 → 组件可覆盖命令（如设置页的 "save"），默认 "settings"
+                    string zone7Cmd = !string.IsNullOrWhiteSpace(_scene.SettingsCommandId)
+                        ? _scene.SettingsCommandId : "settings";
+                    Log($"widget-settings-requested: {zone7Cmd}");
+                    InvokeWidgetCommand(zone7Cmd);
                     break;
                 }
                 Log("change-path-requested");
@@ -2394,6 +2534,28 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                         string cmd = _scene.TopButtons[idx].CommandId;
                         Log($"widget-top-button: idx={idx} -> {cmd}");
                         InvokeWidgetCommand(cmd);
+                    }
+                }
+                else if (button >= TrayButton.ExtButtonBase && button < TrayButton.ExtButtonBase + TrayButton.ExtButtonMax)
+                {
+                    int idx = button - TrayButton.ExtButtonBase;
+                    if (_external != null && idx >= 0 && idx < _scene.ExtensionButtons.Count)
+                    {
+                        string cmd = _scene.ExtensionButtons[idx].CommandId;
+                        Log($"widget-ext-button: idx={idx} -> {cmd}");
+                        InvokeWidgetCommand(cmd);
+                    }
+                }
+                else if (button >= TrayButton.DropdownBase && button < TrayButton.DropdownBase + TrayButton.DropdownMax)
+                {
+                    int idx = button - TrayButton.DropdownBase;
+                    var pop = _scene.DropdownPopover;
+                    if (_external != null && pop != null && idx >= 0 && idx < pop.Options.Count)
+                    {
+                        string cmd = pop.CommandId, chosen = pop.Options[idx];
+                        _scene.DropdownPopover = null;
+                        Log($"widget-dropdown: idx={idx} -> {cmd} = {chosen}");
+                        InvokeWidgetCommand(cmd, chosen);
                     }
                 }
                 break;
@@ -2436,7 +2598,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         Log($"dpi-changed: {_dpi}");
         _metrics = QueryMetrics(out var source);
         _diag.MetricsSource = source;
-        // 元素化：窗口是全屏画布，「当前位置」取元素矩形（屏坐标），不是窗口矩形。
+        // 局部窗口：以托盘矩形（屏坐标）作为当前位置基准，不含 TrayPad 留白。
         ResetGeometryAfterMetricChange(_curX, _curY);
         // 显示器/DPI 变化后画布矩形需跟随新的主屏范围（唯一允许改窗口矩形的时机：非拖动态）。
         ResyncCanvasRect();
@@ -2458,24 +2620,13 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     }
 
     /// <summary>
-    /// 显示器/DPI 变化后同步全屏画布矩形（主屏范围可能改变）：更新 _canvas* 并仅在此处
-    /// SetWindowPos 调整画布窗口矩形（非拖动态，不参与拖动/吸附，不会引入错位）。
+    /// 显示器/DPI 变化后刷新主屏基准并重新定位局部窗口（父窗口客户区原点可能已变化）。
     /// </summary>
     private void ResyncCanvasRect()
     {
         var (cx, cy, cw, ch) = VirtualCanvasRect();
-        if (cx == _canvasX && cy == _canvasY && cw == _canvasW && ch == _canvasH) return;
         _canvasX = cx; _canvasY = cy; _canvasW = cw; _canvasH = ch;
-        if (_mode == "workerw-desktop" && _embedParent != IntPtr.Zero)
-        {
-            var pt = new Win32.POINT(cx, cy);
-            Win32.ScreenToClient(_embedParent, ref pt);
-            Win32.SetWindowPos(_hwnd, Win32.HWND_TOP, pt.X, pt.Y, cw, ch, Win32.SWP_NOACTIVATE);
-        }
-        else
-        {
-            Win32.SetWindowPos(_hwnd, IntPtr.Zero, cx, cy, cw, ch, Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE);
-        }
+        SyncWindowPosition();
     }
 
     private void ResetGeometryAfterMetricChange(int currentLeft, int currentTop)
@@ -2483,6 +2634,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         StopAnimation();
         StopSnapAnim();
         _uiScale = _metrics.ChromeScale(_dpiScale);
+        _trayPad = CalcTrayPad(_metrics, _dpiScale);
         var placed = TrayLayoutGuard.ResolvePlacement(_metrics, _args.Columns, _args.Rows, currentLeft, currentTop, _hwnd);
         int sx = placed.X, sy = placed.Y;
         _args.Columns = placed.Columns;
@@ -2495,6 +2647,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _curH = WidgetGeometry.PanelHeight(_metrics, placed.Rows);
         _animTargetX = _curX; _animTargetY = _curY; _animTargetW = _curW; _animTargetH = _curH;
         _animResizing = false;
+        SyncWindowPosition();
     }
 
     private DesktopMetrics QueryMetrics(out string source)

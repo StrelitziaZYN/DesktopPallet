@@ -115,7 +115,7 @@
     "media.short.chrome": "Chrome"
   },
   "provider": {
-    "kind": "native",
+    "kind": "module",
     "file": "provider.exe"
   }
 }

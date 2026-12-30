@@ -51,11 +51,11 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
 
     public ExternalProvider(string exePath, string manifestJson, string instanceJson,
         string version, string isolationTier, double dpiScale, string theme, Action<string>? log = null,
-        string instanceId = "")
+        string instanceId = "", string moduleId = "")
     {
         _log = log;
         InstanceId = instanceId ?? "";
-        Kind = "native";
+        Kind = string.IsNullOrEmpty(moduleId) ? "native" : "module";
         _pipeName = "DesktopPallet.Provider." + Guid.NewGuid().ToString("N");
         var psi = new ProcessStartInfo
         {
@@ -74,6 +74,12 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
         // 宿主 PID：provider 侧看门狗据此在宿主被强杀/崩溃时自行退出，避免孤儿进程占用安装目录。
         psi.ArgumentList.Add("--host-pid");
         psi.ArgumentList.Add(Environment.ProcessId.ToString());
+        // 方案 A：共享底座 provider-host.exe 按 module id 指派业务模块（与 native 载体同一套管道协议）。
+        if (!string.IsNullOrEmpty(moduleId))
+        {
+            psi.ArgumentList.Add("--module");
+            psi.ArgumentList.Add(moduleId);
+        }
         _process = Process.Start(psi) ?? throw new InvalidOperationException("provider process start failed");
         _pipe = new NamedPipeClientStream(".", _pipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
         try
@@ -113,6 +119,8 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
                     WidgetBlobStore.Set(InstanceId, a.Key, a.Bytes);
             }
         }
+        // 方案 A §4 项 6：优先读取紧凑帧（直嵌对象，省一次反序列化）；旧 Frame 文本字段作回退（向后兼容）。
+        if (r.FrameData != null) return r.FrameData;
         return JsonSerializer.Deserialize(r.Frame, WidgetJsonContext.Default.WidgetFrame) ?? new WidgetFrame();
     }
 
@@ -173,10 +181,19 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
         lock (_gate)
         {
             if (_disposed) return new ProviderResponse { Ok = false, Error = "provider disposed" };
-            using var cts = new CancellationTokenSource(15000);
-            ProviderPipe.WriteRequestAsync(_pipe, req, cts.Token).GetAwaiter().GetResult();
-            return ProviderPipe.ReadResponseAsync(_pipe, cts.Token).GetAwaiter().GetResult()
-                ?? new ProviderResponse { Ok = false, Error = "provider pipe closed" };
+            long start = Environment.TickCount64;
+            try
+            {
+                using var cts = new CancellationTokenSource(15000);
+                ProviderPipe.WriteRequestAsync(_pipe, req, cts.Token).GetAwaiter().GetResult();
+                return ProviderPipe.ReadResponseAsync(_pipe, cts.Token).GetAwaiter().GetResult()
+                    ?? new ProviderResponse { Ok = false, Error = "provider pipe closed" };
+            }
+            catch (Exception ex)
+            {
+                Program.AppendHostLog($"provider-roundtrip-fail: op={req.Op} {Environment.TickCount64 - start}ms err={ex.Message}");
+                throw;
+            }
         }
     }
 

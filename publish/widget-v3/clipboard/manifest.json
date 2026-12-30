@@ -46,7 +46,7 @@
     "clipboard.cleared": "已清空历史"
   },
   "provider": {
-    "kind": "native",
+    "kind": "module",
     "file": "provider.exe"
   }
 }

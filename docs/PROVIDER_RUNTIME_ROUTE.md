@@ -1,7 +1,7 @@
 # provider 运行时轻量化路线研究
 
 > 基线：2026-12-29，`widget-evo` 分支（V0.5.0 已合并 `main`），部署目录 `E:/系统工具/DesktopPallet`。  
-> 性质：**路线研究与风险预判，尚未落地**；落地前需按 `OPTIMIZATION_CHECKLIST.md` §五采集一次运行时基线。  
+> 性质：**方案 A 第一阶段已切产线**（见 §3.5）；基线采集按 `OPTIMIZATION_CHECKLIST.md` §五补。  
 > 关联文档：`ARCHITECTURE.md`、`docs/plugin-spec-v1.md`（附录 A）、`docs/WIDGET_EVO_PLAN.md` §0.1、`docs/OPTIMIZATION_CHECKLIST.md` S6/S24、§六。
 
 ## 0. 结论摘要
@@ -90,6 +90,7 @@
 
 建议先做方案 A 兑现体积收益，同时把 `manifest.provider` 的 `kind` / `minRuntimeVersion` 按「只增不改」定下来；待有第三方轻量模块诉求时再按方案 B 启用 `dpw_*` ABI，不必提前为全部官方插件做 C++ 重写。
 
+
 ## 4. core/host 配合清单（第一性原理）
 
 三条判据：**① 一类输出只有一处实现；② 常驻进程只携带运行时必需项；③ 每新增插件，宿主与底座增量 ≈ 0。**
@@ -106,6 +107,47 @@
 **实施顺序**：先做 1–3 使方案 A 可运行 → 做 4 锁定单一契约 → 再按收益逐项推进 5、6。其中 5 与 6 影响面最大，建议在基线测量后单独提交。
 
 **不可突破的约束**：`manifest`、IPC 与 `provider` 字段只增不改；`native` 逃生舱与旧 `capabilities` 字段长期兼容；无审核、无能力位门控、无审计。
+
+### 3.5 实施状态（方案 A 第一阶段，2026-12-30）
+
+已落地（构建通过、沙箱静态验证通过、**已切产线 2026-12-30**）：
+
+- 新增 `src/DesktopPallet.ProviderHost`：共享底座 `provider-host.exe`，以 `ModuleDescriptor{Id, Factory}` 注册表编入 7 个官方模块（`dp.media-control`、`dp.folder-tray`、`sample.system-resource`、`dp.clipboard`、`dp.focus-timer`、`dp.notes`、`dp.shiji`）；`--module <id>` 给定时按注册表分派工厂，`--pipe / --host-pid` 与 native 载体完全一致，运行时版本常量 `RuntimeVersion = 1.0.0`；
+- `WidgetProviderSpec`（`WidgetPackages.cs`）扩展 `kind: "module"` 与 `minRuntimeVersion`（三段式，可省略）；`WidgetSpecLinter` 校验 `module` 与版本号形式；`--pack` 接受 `module` 载体（清单 + 模块文件同构打包）；
+- `WidgetRegistry`：`ResolveProvider` 取代 `ExtractProviderExe` 分支——`module` 不解包、直接拉起共享底座 `provider-host.exe --module <id>`；底座缺失或 `minRuntimeVersion` 高于运行时版本时**显式报错并拒绝加载**（不静默回落声明式/native）；`ExternalProvider` 增加 `moduleId` 形参并追加 `--module` 启动参数；`PackageTemplate` 增加 `ModuleId`，管理预览 tier 增加 `module-provider`；
+- 沙箱验证：7 个官方模块经 `provider-host --module` 出帧成功（含 9 项系统指标的 PDH 采集）；`--lint` 对 `module` 载体通过；缺 `provider-host.exe` 与 `minRuntimeVersion 2.0.0` 两种场景均按预期显式拒绝。
+
+产线切片（2026-12-30）：官方 7 个 `publish/widget-v3/*/manifest.json` 已改 `provider: { kind: "module", file: "provider.exe" }` 并重新 `--pack`；部署目录放置 `DesktopPallet.exe`（AOT 6,924,288 B）+ `provider-host.exe`（AOT 6,731,776 B）+ 7 个新 zip，`providers/` 下旧 7 份 `provider.exe` 副本已删除（实例 config/widget-data 保留，30 M → 29 K）；备份 `backup/pre-provider-host/`（旧宿主 + 旧 zip + 旧 providers）。宿主拉起 6 个 `provider-host.exe --module <id>` 实例（当前配置的 6 个），均 Responding=True。
+
+### §4 项 5 落地：通用声明式引擎去业务命名（2026-12-30 晚）
+
+`DeclarativeFrameEngine` 不再出现任何具体业务名，业务语义一律经泛型钩子注入：
+
+| 旧（业务命名） | 新（中性钩子） | 兼容处理 |
+| --- | --- | --- |
+| `AppendPerfPrimitive` | `AppendSourcedPrimitive`（`items.source=sourced`） | `items.source=perf` 保留为别名分支 |
+| `AppendPerfItemsSettings` | `AppendSourcedItemsSettings`（`type=sourcedItems`） | `type=perfItems` 保留为别名分支 |
+| `IsPlaying()` | `IsRunning()` + `PlayAlias`/`PauseAlias` + `ResolveDynamicIcon()` | `playpause` 走通用别名表（运行中→pause，否则→play） |
+| `DistinctOptions()` | `GetSourceOptions(sourceName)` + `ResolveOptionSource(field)` | `optionsSource` 不再硬编码 `media.apps` 校验，改为点分标识符形式校验 |
+| `HasMultiSource()` | `HasMultiOption()` | left/right 槽位按通用候选项列表 ≥2 下发 |
+| `IsAllApps` / `IsAppVisible` / `ToggleApp` | `IsAllSelected` / `IsOptionSelected` / `ToggleOption` | `setting:multi:*` 命令协议不变 |
+
+子类同步：`MediaControlProvider`（`IsRunning`/`GetSourceOptions`/`HasMultiOption`）、`NotesProvider`（`HasMultiOption`）、`SystemResourceProvider`（`AppendSourcedPrimitive`/`AppendSourcedItemsSettings`/`FindSourcedItemsField` 兼容 `sourcedItems` 与旧 `perfItems`）。`WidgetSpecLinter` 的 `ItemSources` / `SettingTypes` 同时接受新旧值（只增不改）。
+
+验证：Debug 构建 0 警告 0 错误；7 个官方 manifest `--lint` 全过；沙箱 `--list-widgets` 7 插件全部 `module-provider` 出帧（system-resource 9 项指标、media-control 1 项）；AOT 重发宿主 6,923,776 B（`110003db…0407`）+ provider-host 6,731,776 B（`ba8dc533…4f88`），重新部署后宿主 PID 37636 + 6 个 `provider-host --module <id>` 全部 Responding=True；备份 `backup/pre-rename/`。
+
+### §4 项 6 落地：IPC 紧凑帧字段 + 基线测量（2026-12-30 晚）
+
+**紧凑帧字段**（只增不改）：
+- `ProviderResponse` 新增 `FrameData`（`WidgetFrame` 对象直嵌，一次序列化）；旧 `Frame` 文本字段保留（provider 侧继续填写，旧宿主仍可读取）；宿主 `ExternalProvider.GetFrame` 优先读 `FrameData`、为空时回退 `Frame`。`ProviderJsonContext` 注册 `WidgetFrame`。
+
+**基线测量**（空闲态，部署目录，10 s 采样，6 个 module 实例）：
+| 进程 | 空闲 CPU（10 s） | 私有工作集 | 句柄 |
+| --- | --- | --- | --- |
+| DesktopPallet（宿主，6 托盘） | 46.9 ms | 88.2 MB | 668 |
+| provider-host × 6 | 0 ms（各） | 16.7–21.5 MB（各） | 157–248 |
+
+**验证**：Debug 构建 0 警告 0 错误；沙箱 `--list-widgets` 7 插件全出帧；AOT 重发宿主 7,068,672 B（`67664e9c…0b0c`）+ provider-host 6,818,816 B（`37c636de…a465`），重新部署后宿主 PID 36292 + 6 个 `provider-host --module <id>` 全部 Responding=True；备份 `backup/pre-ipc/`。方案 A（§4 项 1–6）至此全部落地。
 
 ## 5. 第三方开发风险预判
 

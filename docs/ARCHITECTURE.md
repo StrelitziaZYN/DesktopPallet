@@ -50,16 +50,17 @@
 | `dp.clipboard` | 1.0.0 | 剪贴板列表 |
 | `dp.focus-timer` | 1.0.0 | 番茄钟（效率） |
 | `dp.notes` | 1.2.0 | Markdown 便签（效率；4×4 默认、单一 `Editable` + `EditableStyles`） |
+| `dp.shiji` | 1.0.0 | 时记倒计时日（效率；整行合并、自由每 N 天 / 每 X 年·月·日、设置页按行删除） |
 
 `publish/widget-v4-templates/` 为 v4 模板（`_template`；`_sample-native` 仅保留源码与 manifest），不参与构建、未进入产线清单；脚本样例与编译产物不入库。
 
 ## 4. 关键不变量（改动前先读）
 
 1. **纯声明式 UI**：QuickJS 已移除；插件只有 `manifest.json`，`entry` 必须为空；`--lint` 校验、`--pack` 打包（先 lint）。
-2. **托盘元素化**：全屏透明画布永不 `SetWindowPos`；托盘矩形是画布内元素 `_curX/_curY/_curW/_curH`；`SetWindowRgn` + `HTTRANSPARENT` 虚拟化命中区；`GetOtherTargetRects` 必须读 `_cur*`。
+2. **局部窗口 + 静态区域 + DWM 原子平移**：每个托盘窗口矩形 = `_curX/_curY/_curW/_curH` + 四周 `TrayPad`，DComp 视觉偏移恒为 0、交换链铺满窗口客户区；窗口区域是紧贴托盘面板完整圆角轮廓的静态区域（仅 1px 抗锯齿余量，不含 `TrayPad` 多余区），首次初始化或尺寸变化（缩放/DPI）时重建，平移拖动只发一次 `SetWindowPos(SWP_NOSIZE)`（零重绘、零 Present、零 `SetWindowRgn`），区域随窗口由 DWM 原子携带，既无遮挡桌面/其他托盘也无两通道相位差；`TrayPad` 留白内命中由 `HTTRANSPARENT` 穿透，命中/绘制/DisplayList 同源；`GetOtherTargetRects` 必须读 `_cur*`。（详见 `docs/DRAG_COMPOSITING_ROUTE.md` §6）
 3. **对话框纯自绘**：`DialogWindow` / `MediaSourceDialog` 用 `WS_EX_NOREDIRECTIONBITMAP` + DComp，禁止 GDI 子窗口（会透出壁纸）。
 4. **DisplayList 同源**：命中、绘制、坐标走同一帧命令表；hover 高亮与命中同源 `_elRects`。
-5. **只增不改**：规范与 provider 契约均为「只增不改」演进；UI 语义扩展（如 `ListRowHeight`、`ValueSuffix`、`FontScale`）必须给默认值，保证其余插件零回归。
+5. **只增不改**：规范与 provider 契约均为「只增不改」演进；UI 语义扩展（如 `ListRowHeight`、`ValueSuffix`、`FontScale`、`WidgetFrameElement.Control` 的 `radio`/`input`/`dropdown`、`WidgetFrame.ExtensionButtons`、`WidgetFrame.SettingsButtonIcon`/`SettingsButtonCommandId`）必须给默认值，保证其余插件零回归。
 6. **范围**：只做提高桌面体验与工作效率的插件；系统监控与控制类不再新增。
 
 ## 5. 按任务找入口

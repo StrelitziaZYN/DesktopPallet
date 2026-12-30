@@ -46,7 +46,7 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
 
     protected override string FormatNumericValue(double value, WidgetPrimitiveDef p) => FormatPerfValue(value, p);
 
-    protected override void AppendPerfPrimitive(List<WidgetFrameItem> items, WidgetPrimitiveDef p)
+    protected override void AppendSourcedPrimitive(List<WidgetFrameItem> items, WidgetPrimitiveDef p)
     {
         using var doc = JsonDocument.Parse(SystemPerformanceProbe.Shared.TryGetSnapshot(500));
         var raw = new List<WidgetFrameItem>();
@@ -64,7 +64,7 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
         }
     }
 
-    protected override void AppendPerfItemsSettings(WidgetFrame frame, WidgetSettingField f)
+    protected override void AppendSourcedItemsSettings(WidgetFrame frame, WidgetSettingField f)
     {
         var raw = BuildPerfRawItems();
         var ordered = OrderPerfItems(raw, f.OrderField ?? "");
@@ -96,12 +96,13 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
         return raw;
     }
 
-    private WidgetSettingField? FindPerfItemsField()
+    private WidgetSettingField? FindSourcedItemsField()
     {
         var fields = Manifest.Settings?.Fields;
         if (fields == null) return null;
         foreach (var f in fields)
-            if (f != null && string.Equals((f.Type ?? "").Trim(), "perfItems", StringComparison.OrdinalIgnoreCase))
+            if (f != null && (string.Equals((f.Type ?? "").Trim(), "sourcedItems", StringComparison.OrdinalIgnoreCase)
+                || string.Equals((f.Type ?? "").Trim(), "perfItems", StringComparison.OrdinalIgnoreCase)))
                 return f;
         return null;
     }
@@ -194,7 +195,7 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
     {
         if (!id.StartsWith("setting:perf-toggle:", StringComparison.Ordinal)) return false;
         string metricId = id.Substring("setting:perf-toggle:".Length);
-        var pf = FindPerfItemsField();
+        var pf = FindSourcedItemsField();
         if (pf == null || string.IsNullOrWhiteSpace(pf.EnabledField)) return true;
         var map = ReadEnabledMap(pf.EnabledField);
         bool on = !(map.TryGetValue(metricId, out bool v) && !v);
@@ -206,7 +207,7 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
     /// <summary>perfItems 设置页拖拽排序：reorder:&lt;from&gt;:&lt;to&gt; 作用于合并后的完整指标顺序并写回 orderField。</summary>
     private void HandlePerfReorder(string id)
     {
-        var f = FindPerfItemsField();
+        var f = FindSourcedItemsField();
         if (f == null || string.IsNullOrWhiteSpace(f.OrderField)) return;
         var parts = id.Split(':');
         if (parts.Length != 3) return;

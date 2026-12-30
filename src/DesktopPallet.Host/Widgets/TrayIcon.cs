@@ -6,7 +6,7 @@ namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
 /// 应用级单托盘（任务栏通知区域）图标：
-/// 左键单击 / 右键打开菜单；菜单项：组件管理（含新增托盘实例）、开机启动（勾选）、主题（深色/浅色/跟随系统）、退出。
+/// 左键单击 / 右键打开菜单；菜单项：组件管理（含新增托盘实例）、开机启动（勾选）、主题（深色/浅色/跟随系统）、调试日志（勾选）、退出。
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
@@ -23,6 +23,7 @@ internal sealed class TrayIcon : IDisposable
     private const int CmdThemeDark = 104;
     private const int CmdThemeLight = 105;
     private const int CmdThemeSystem = 106;
+    private const int CmdToggleDebug = 107;
     private const uint MF_DISABLED = 0x00000002;
     private const uint MF_GRAYED = 0x00000001;
 
@@ -46,6 +47,8 @@ internal sealed class TrayIcon : IDisposable
     public event Action? ConfigChanged;
     /// <summary>Shell 登记变更通知（桌面图标尺寸/视图等可能已变化）。</summary>
     public event Action? ShellNotify;
+    /// <summary>调试日志开关切换请求（勾选态由 ConfigPaths.HostLogEnabled 决定）。</summary>
+    public event Action? DebugLogToggleRequested;
 
     /// <summary>当前“开机启动”勾选状态（由宿主在显示菜单前同步）。</summary>
     public bool BootEnabled { get; set; }
@@ -127,9 +130,11 @@ internal sealed class TrayIcon : IDisposable
 
         if (msg == WM_TASKBAR_CREATED)
         {
-            // 资源管理器重启后重新注册图标
+            // 资源管理器重启后重新注册图标（Shell_NotifyIconW 同步到 Explorer，无超时）
+            Program.AppendHostLog("taskbar-created: AddIcon begin");
             _added = false;
             AddIcon();
+            Program.AppendHostLog($"taskbar-created: AddIcon end ok={_added}");
             return IntPtr.Zero;
         }
 
@@ -213,11 +218,15 @@ internal sealed class TrayIcon : IDisposable
         Win32.AppendMenuW(menu, Win32.MF_STRING | (theme == ThemeModes.Light ? checkedFlag : 0), (UIntPtr)CmdThemeLight, "浅色");
         Win32.AppendMenuW(menu, Win32.MF_STRING | (theme == ThemeModes.System ? checkedFlag : 0), (UIntPtr)CmdThemeSystem, "跟随系统");
         Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
+        Win32.AppendMenuW(menu, Win32.MF_STRING | (ConfigPaths.HostLogEnabled ? checkedFlag : 0),
+            (UIntPtr)CmdToggleDebug, "调试日志");
         Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdExit, "退出");
 
         Win32.GetCursorPos(out var pt);
         Win32.SetForegroundWindow(_hwnd);
+        Program.AppendHostLog("menu-begin: TrackPopupMenuEx");
         var cmd = Win32.TrackPopupMenuEx(menu, Win32.TPM_RETURNCMD | Win32.TPM_RIGHTBUTTON, pt.X, pt.Y, _hwnd, IntPtr.Zero);
+        Program.AppendHostLog($"menu-end: cmd={cmd}");
         Win32.DestroyMenu(menu);
         Win32.PostMessageW(_hwnd, 0, IntPtr.Zero, IntPtr.Zero);
 
@@ -228,6 +237,7 @@ internal sealed class TrayIcon : IDisposable
             case CmdThemeDark: ThemeRequested?.Invoke(ThemeModes.Dark); break;
             case CmdThemeLight: ThemeRequested?.Invoke(ThemeModes.Light); break;
             case CmdThemeSystem: ThemeRequested?.Invoke(ThemeModes.System); break;
+            case CmdToggleDebug: DebugLogToggleRequested?.Invoke(); break;
             case CmdExit: ExitRequested?.Invoke(); break;
         }
     }

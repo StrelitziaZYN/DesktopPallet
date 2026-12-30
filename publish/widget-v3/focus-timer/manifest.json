@@ -1,0 +1,94 @@
+{
+  "id": "dp.focus-timer",
+  "name": "番茄钟",
+  "description": "专注计时（默认 25 分钟）+ 短休 / 长休，进度条显示剩余时间；顶中按钮开始暂停、重置与切换阶段，左下设置可调整各阶段时长。",
+  "author": "DesktopPallet",
+  "version": "1.0.0",
+  "kind": "focus-timer",
+  "icon": "time",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 63,
+  "columns": 3,
+  "rows": 2,
+  "intervalMs": 1000,
+  "ui": {
+    "title": "番茄钟",
+    "icon": "time",
+    "emptyText": "",
+    "showSettingsButton": true,
+    "status": "点击顶部播放按钮开始专注",
+    "primitives": [
+      {
+        "type": "text",
+        "text": "番茄钟",
+        "spanCols": 3,
+        "spanRows": 2,
+        "cellAnchor": "center"
+      }
+    ]
+  },
+  "zones": {
+    "top": {
+      "buttons": [
+        {
+          "icon": "play",
+          "commandId": "timer.toggle",
+          "tooltip": "开始 / 暂停"
+        },
+        {
+          "icon": "glyph:E72C",
+          "commandId": "timer.reset",
+          "tooltip": "重置当前阶段"
+        },
+        {
+          "icon": "time",
+          "commandId": "timer.mode",
+          "tooltip": "切换专注 / 短休 / 长休"
+        }
+      ]
+    }
+  },
+  "settings": {
+    "fields": [
+      {
+        "key": "focusMin",
+        "label": "专注时长",
+        "type": "select",
+        "options": ["15", "20", "25", "30", "45", "60"],
+        "default": "25",
+        "valueSuffix": "分钟"
+      },
+      {
+        "key": "shortMin",
+        "label": "短休时长",
+        "type": "select",
+        "options": ["3", "5", "10"],
+        "default": "5",
+        "valueSuffix": "分钟"
+      },
+      {
+        "key": "longMin",
+        "label": "长休时长",
+        "type": "select",
+        "options": ["10", "15", "20", "30"],
+        "default": "15",
+        "valueSuffix": "分钟"
+      }
+    ]
+  },
+  "texts": {
+    "timer.focus": "专注",
+    "timer.short": "短休",
+    "timer.long": "长休",
+    "timer.running": "计时中",
+    "timer.paused": "已暂停",
+    "timer.done": "已到期",
+    "settings.title": "{name} · 设置",
+    "settings.selectHint": "点击切换选项"
+  },
+  "provider": {
+    "kind": "module",
+    "file": "provider.exe"
+  }
+}

@@ -89,8 +89,10 @@ internal sealed class HostActions
             {
                 try
                 {
-                    Win32.ShellExecuteW(IntPtr.Zero, "open", target.Trim(), null, null, Win32.SW_SHOWNORMAL);
-                    Log($"shell-open: {effect.InstanceId} -> {target.Trim()}");
+                    var ret = Win32.ShellExecuteW(IntPtr.Zero, "open", target.Trim(), null, null, Win32.SW_SHOWNORMAL);
+                    long code = ret.ToInt64();
+                    if (code <= 32) Log($"shell-open-fail: {effect.InstanceId} -> {target.Trim()} ret={code}");
+                    else Log($"shell-open: {effect.InstanceId} -> {target.Trim()} ret={code}");
                 }
                 catch (Exception ex) { Log("shell-open-fail: " + ex.Message); }
             }

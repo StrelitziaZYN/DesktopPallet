@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="..\DesktopPallet.Providers.props" />
+
+  <PropertyGroup>
+    <RootNamespace>DesktopPallet.Providers.Shiji</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DesktopPallet.Core\DesktopPallet.Core.csproj" />
+    <ProjectReference Include="..\DesktopPallet.ProviderSdk\DesktopPallet.ProviderSdk.csproj" />
+  </ItemGroup>
+
+</Project>

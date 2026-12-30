@@ -107,8 +107,11 @@ public static class ProviderRunner
                         if (provider == null) throw new InvalidOperationException("provider not initialized");
                         var ctx = JsonSerializer.Deserialize(req.Context,
                             SdkJsonContext.Default.ProviderContext) ?? new ProviderContext();
-                        resp.Frame = JsonSerializer.Serialize(provider.GetFrame(ctx),
-                            WidgetJsonContext.Default.WidgetFrame);
+                        var frame = provider.GetFrame(ctx);
+                        // 方案 A §4 项 6：紧凑帧字段直嵌 WidgetFrame 对象（一次序列化）；
+                        // 旧 Frame 文本字段继续保留（只增不改，旧宿主仍可读取）。
+                        resp.FrameData = frame;
+                        resp.Frame = JsonSerializer.Serialize(frame, WidgetJsonContext.Default.WidgetFrame);
                         // 通用二进制附件（如内存封面字节）随帧回传宿主。
                         if (provider is DeclarativeFrameEngine engine)
                         {

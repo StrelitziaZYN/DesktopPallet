@@ -40,7 +40,7 @@ DesktopPallet.exe --lint publish/widget-v3/folder-tray/manifest.json
 DesktopPallet.exe --pack --dir publish/widget-v3/folder-tray --out publish/widget-v3/folder-tray.zip
 ```
 
-`--pack` 会先执行 lint，产出的 `.zip` 仅包含 `manifest.json`。
+`--pack` 会先执行 lint，产出的 `.zip` 包含 `manifest.json` 与 `provider` 声明的实现文件（`native`/`module` 载体同构；纯声明式若声明 `provider.file` 亦会一并打包）。注意：`module` 载体的 zip 仍可携带 `provider.exe` 作为向后兼容的随包副本，但运行时由共享底座 `provider-host.exe` 按模块 id 分派，不执行 zip 内副本。
 
 ## 发布产物
 

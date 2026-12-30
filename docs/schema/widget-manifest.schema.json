@@ -69,12 +69,18 @@
           "enum": [
             "declarative",
             "native",
+            "module",
             "script"
           ]
         },
         "file": {
           "type": "string",
-          "description": "包内实现文件相对路径（native 为 provider.exe）；kind 非 declarative 时必填"
+          "description": "包内实现文件相对路径（native 为 provider.exe，module 为原生能力 DLL）；kind 非 declarative 时必填"
+        },
+        "minRuntimeVersion": {
+          "type": "string",
+          "pattern": "^\\d+\\.\\d+\\.\\d+$",
+          "description": "最低 provider-host 运行时版本（三段式，可省略）；版本不足明确报错，不静默回落声明式"
         }
       }
     },

@@ -117,7 +117,7 @@ internal sealed partial class WidgetRenderer : IDisposable
     public DisplayList Display => _display;
 
     /// <summary>最近一帧各条目内元素矩形与交互命令（与绘制/悬停同源，用于元素级点击回传）。</summary>
-    private Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>> _elRects = new();
+    private Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId, int ElIndex)>> _elRects = new();
 
     /// <summary>命中条目内声明了 commandId 的可交互元素（按绘制顺序自顶向下）。</summary>
     public string? HitElementCommand(int itemIndex, float x, float y)
@@ -130,6 +130,33 @@ internal sealed partial class WidgetRenderer : IDisposable
                 return r.CommandId;
         }
         return null;
+    }
+
+    /// <summary>命中条目内可交互元素的声明序号（与 HitElementCommand 同源）。</summary>
+    public int HitElementIndex(int itemIndex, float x, float y) => HitElementHit(itemIndex, x, y, out _);
+
+    /// <summary>命中条目内可交互元素矩形（与绘制/悬停同源，用于下拉浮层锚定）。</summary>
+    public System.Drawing.RectangleF HitElementRect(int itemIndex, float x, float y)
+    {
+        HitElementHit(itemIndex, x, y, out var rect);
+        return rect;
+    }
+
+    private int HitElementHit(int itemIndex, float x, float y,
+        out System.Drawing.RectangleF rect)
+    {
+        rect = System.Drawing.RectangleF.Empty;
+        if (!_elRects.TryGetValue(itemIndex, out var rects)) return -1;
+        for (int i = rects.Count - 1; i >= 0; i--)
+        {
+            var r = rects[i];
+            if (r.Interactive && !string.IsNullOrWhiteSpace(r.CommandId) && r.Rect.Contains(x, y))
+            {
+                rect = r.Rect;
+                return r.ElIndex;
+            }
+        }
+        return -1;
     }
 
     // 图标字体优先 Segoe Fluent Icons（Win11），缺失时回退 Segoe MDL2 Assets（Win10）；
@@ -410,6 +437,27 @@ internal sealed partial class WidgetRenderer : IDisposable
     }
 
     /// <summary>
+    /// 通用控件行内文本格式：垂直居中、单行省略，对齐由锚点水平方向（0 左 / 1 中 / 2 右）决定。
+    /// 供 radio / input / date / dropdown / label 共用，保证同一行内各控件文字基线一致。
+    /// </summary>
+    private IDWriteTextFormat GetRowTextFormat(float fontScale, float scale, int align)
+    {
+        float fs = Math.Clamp(fontScale > 0f ? fontScale : 1f, 0.5f, 3f);
+        int pct = (int)Math.Round(fs * 100f);
+        string key = $"R|{align}|{pct}|{scale:0.##}";
+        if (_scaledLabelFormats.TryGetValue(key, out var cached)) return cached;
+        var fmt = _pool.DWriteFactory.CreateTextFormat(_textFont, FontWeight.Normal, FontStyle.Normal,
+            FontStretch.Normal, Fluent2.FontSizeCaption * scale * fs);
+        fmt.WordWrapping = WordWrapping.NoWrap;
+        fmt.TextAlignment = align == 0 ? TextAlignment.Leading
+            : align == 2 ? TextAlignment.Trailing : TextAlignment.Center;
+        fmt.ParagraphAlignment = ParagraphAlignment.Center;
+        fmt.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
+        _scaledLabelFormats[key] = fmt;
+        return fmt;
+    }
+
+    /// <summary>
     /// 清单行格式：左对齐、自动换行。grow 模式顶部对齐且不裁剪（行矩形按换行结果撑高）；
     /// ellipsis 模式垂直居中并声明字符级 trimming，配合固定行高的布局矩形在末行末尾显示省略号。
     /// </summary>
@@ -667,6 +715,7 @@ internal sealed partial class WidgetRenderer : IDisposable
             "battery" or "power" => "\uE83F",
             "volume" or "sound" or "audio" => "\uE767",
             "folder" or "directory" => "\uE8B7",
+            "calendar" or "date" => "\uE787",
             "prev" or "previous" or "prevtrack" => "\uE892",
             "next" or "nexttrack" => "\uE893",
             "play" => "\uE768",
@@ -692,7 +741,7 @@ internal sealed partial class WidgetRenderer : IDisposable
     /// 元素按声明顺序取最后一个命中的（后声明者在视觉上靠上，与绘制顺序一致）。
     /// </summary>
     private static System.Drawing.RectangleF PickElementRect(
-        Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>> elRectsByPlacement, int index,
+        Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId, int ElIndex)>> elRectsByPlacement, int index,
         float pointerX, float pointerY,
         WidgetGridPlacement placement, float cellW, float cellH, float pLeft, float pTop, float scroll,
         out int elIndex, bool contentScroll = false, float displayTop = 0f, float displayH = 0f)
@@ -714,7 +763,7 @@ internal sealed partial class WidgetRenderer : IDisposable
         // 只认「声明为交互」的元素：指针落在纯展示元素上不画高光。
         for (int i = rects.Count - 1; i >= 0; i--)
         {
-            var (r, interactive, _) = rects[i];
+            var (r, interactive, _, _) = rects[i];
             if (!interactive || r.Width <= 0.5f || r.Height <= 0.5f) continue;
             if (r.Contains(pointerX, pointerY))
             {
@@ -750,8 +799,8 @@ internal sealed partial class WidgetRenderer : IDisposable
         RenderFrame.Begin(_surface, _display);
 
         float w = s.Width, h = s.Height;
-        // 元素化：画布 = 全屏固定窗口；元素（整托盘）在画布内的原点 = FrameLeft/FrameTop。
-        // 面板、外延 chrome、内容网格、tooltip 全部相对该原点绘制（坐标系整体平移，尺寸口径不变）。
+        // 局部窗口：交换链铺满窗口客户区（托盘尺寸 + TrayPad 留白）；托盘在其中的原点 = FrameLeft/FrameTop。
+        // 面板、外延 chrome、内容网格、tooltip 全部相对该原点绘制；屏幕位置由窗口本身承担。
         float ox = s.ElementLeft;
         float oy = s.ElementTop;
         float radius = Fluent2.CornerPanel * scale;
@@ -820,7 +869,7 @@ internal sealed partial class WidgetRenderer : IDisposable
                 // 悬停/拖动落点目标元素矩形：由内容循环按「元素占位」填充后统一取透镜状态。
                 var lensTargets = new Dictionary<int, System.Drawing.RectangleF>();
                 // 每个条目内各元素矩形（按声明顺序）+ 是否交互与命令，用于把指针映射到「声明为交互的元素」上。
-                _elRects = new Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId)>>();
+                _elRects = new Dictionary<int, List<(System.Drawing.RectangleF Rect, bool Interactive, string CommandId, int ElIndex)>>();
 
                 // 规范 v2.1：元素层绘制的唯一实现。1 格 1 元素时传入的矩形 == 合并矩形，视觉零回归。
                 // 元素可自带内容（文本/副文本/图标/数值/动画），未声明的维度沿用所在条目。
@@ -854,7 +903,7 @@ internal sealed partial class WidgetRenderer : IDisposable
                     if (control.Length > 0)
                     {
                         DrawGenericControl(dc, s, el, control, itemX, itemY, itemW, itemH,
-                            textBrush, scale);
+                            textBrush, scale, itemIndex, elIndex);
                         return;
                     }
                     if (isCover)
@@ -1130,7 +1179,7 @@ internal sealed partial class WidgetRenderer : IDisposable
                         // 供「指针落在哪个（可交互）元素」的悬停高光判定使用。
                         if (!_elRects.TryGetValue(placement.Index, out var rects))
                         {
-                            rects = new List<(System.Drawing.RectangleF, bool, string)>(elements.Count);
+                            rects = new List<(System.Drawing.RectangleF, bool, string, int)>(elements.Count);
                             _elRects[placement.Index] = rects;
                         }
                         // 元素交互口径：组件在该元素上声明了 CommandId；或单元素条目（1 格 1 元素）
@@ -1140,7 +1189,7 @@ internal sealed partial class WidgetRenderer : IDisposable
                             || (elements.Count == 1
                                 && (item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId)
                                     || !string.IsNullOrWhiteSpace(item.Action)));
-                        rects.Add((new System.Drawing.RectangleF(ex, ey, ew, eh), elInteractive, el.CommandId));
+                        rects.Add((new System.Drawing.RectangleF(ex, ey, ew, eh), elInteractive, el.CommandId, elIndex));
                     }
                 }
 
@@ -1260,6 +1309,16 @@ internal sealed partial class WidgetRenderer : IDisposable
                 return false;
             if (id == TrayButton.FontScale)
                 return s.FontScaleSpec != null;
+            if (id >= TrayButton.ExtButtonBase && id < TrayButton.ExtButtonBase + TrayButton.ExtButtonMax)
+            {
+                int idx = id - TrayButton.ExtButtonBase;
+                return idx < s.ExtensionButtons.Count && !string.IsNullOrWhiteSpace(s.ExtensionButtons[idx].CommandId);
+            }
+            if (id >= TrayButton.DropdownBase && id < TrayButton.DropdownBase + TrayButton.DropdownMax)
+            {
+                int idx = id - TrayButton.DropdownBase;
+                return s.DropdownPopover != null && idx < s.DropdownPopover.Options.Count;
+            }
             return true;
         }
 
@@ -1357,14 +1416,42 @@ internal sealed partial class WidgetRenderer : IDisposable
             glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(r.X, r.Y, r.Width, r.Height), iconBrush));
         }
 
+        // 左外延按行按钮列（frame.ExtensionButtons）：按行锚点 Y - 滚动偏移与内容行对齐，
+        // 背景与命中统一走 DrawButtonBg（DisplayList 同源）；danger 色调常驻红底提醒。
+        float extMinY = chrome.TopLeft.Bottom + 2f * scale;
+        float extMaxY = chrome.Path.Y - 2f * scale - chrome.TopLeft.Width;
+        for (int e = 0; e < s.ExtensionButtons.Count && e < TrayButton.ExtButtonMax; e++)
+        {
+            var eb = s.ExtensionButtons[e];
+            float bx = chrome.TopLeft.X, bw = chrome.TopLeft.Width;
+            float centerY = eb.Row >= 0
+                ? dTop + (eb.Row + 0.5f) * cellH - s.ScrollOffset
+                : dTop + (float)eb.AnchorY - s.ScrollOffset;
+            float by = centerY - bw / 2f;
+            if (by < extMinY || by > extMaxY || bw <= 1f) continue;
+            var er = new System.Drawing.RectangleF(bx, by, bw, bw);
+            bool danger = eb.Tone == "danger";
+            if (danger)
+            {
+                var red = Brush(dc, s.IsLight ? Fluent2.C(0xD1, 0x34, 0x34, 235) : Fluent2.C(0xB3, 0x2A, 0x2A, 245));
+                dc.FillRoundedRectangle(new RoundedRectangle(er, btnRadius, btnRadius), red);
+            }
+            DrawButtonBg(er, TrayButton.ExtButtonBase + e);
+            if (eb.Icon.Length == 0) continue;
+            string g = GlyphForIcon(eb.Icon);
+            var gb = danger ? Brush(dc, Fluent2.C(255, 255, 255)) : iconBrush;
+            glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(er.X, er.Y, er.Width, er.Height), gb));
+        }
+
         DrawButtonBg(chrome.Path, TrayButton.Path);
         // 区 7（左下角）设置入口：齿轮图标。folder 托盘保留“更改路径”角标，外部组件不显示角标；
         // 插件 manifest.ui.showSettingsButton=false 时完全隐藏（无设置项时不给无效入口）。
         if (s.SettingsButtonVisible)
         {
             var pathRect = chrome.Path;
-            glyphs.Add(() => dc.DrawText("\uE713", _btnGlyphFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f, IconTop(pathRect), iconBox, iconBox), iconBrush));
-            if (s.TitleIcon.Length == 0)
+            string settingsGlyph = s.SettingsIcon.Length > 0 ? GlyphForIcon(s.SettingsIcon) : "\uE713";
+            glyphs.Add(() => dc.DrawText(settingsGlyph, _btnGlyphFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f, IconTop(pathRect), iconBox, iconBox), iconBrush));
+            if (s.TitleIcon.Length == 0 && s.SettingsIcon.Length == 0)
             {
                 glyphs.Add(() => dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(pathRect) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f), iconBrush));
             }
@@ -1441,6 +1528,24 @@ internal sealed partial class WidgetRenderer : IDisposable
                     }
                 }
             }
+            else if (s.HoverButton >= TrayButton.ExtButtonBase
+                     && s.HoverButton < TrayButton.ExtButtonBase + TrayButton.ExtButtonMax)
+            {
+                int idx = s.HoverButton - TrayButton.ExtButtonBase;
+                if (idx < s.ExtensionButtons.Count && !string.IsNullOrEmpty(s.ExtensionButtons[idx].Tooltip))
+                {
+                    float bw = chrome.TopLeft.Width;
+                    var ebHover = s.ExtensionButtons[idx];
+                    float cyHover = ebHover.Row >= 0
+                        ? dTop + (ebHover.Row + 0.5f) * cellH - s.ScrollOffset
+                        : dTop + (float)ebHover.AnchorY - s.ScrollOffset;
+                    var r = new System.Drawing.RectangleF(chrome.TopLeft.X, cyHover - bw / 2f, bw, bw);
+                    tip = s.ExtensionButtons[idx].Tooltip;
+                    tipCx = r.X + r.Width / 2f;
+                    tipTop = r.Y;
+                    tipBottom = r.Y + r.Height;
+                }
+            }
             if (tip.Length > 0 && _tooltipFormat != null && _popLabelFormat != null)
             {
                 // 元素化：tooltip 为画布坐标（元素原点 ox/oy + 元素内位置）；元素边界按 ox..ox+w / oy..oy+h 夹取，
@@ -1458,7 +1563,7 @@ internal sealed partial class WidgetRenderer : IDisposable
                 float elemT = oy + 4f * scale, elemB = oy + h - 4f * scale;
                 if (s.PointerX >= 0 && s.PointerY >= 0)
                 {
-                    // s.PointerX/Y 是画布坐标（宿主经 ClientXY 换算到元素内后加回元素原点）
+                    // s.PointerX/Y 是局部交换链坐标（宿主经 ClientToSurface 换算）
                     float gapX = 12f * scale, gapY = 16f * scale;
                     boxX = s.PointerX + gapX + boxW > elemR
                         ? s.PointerX - gapX - boxW
@@ -1491,6 +1596,10 @@ internal sealed partial class WidgetRenderer : IDisposable
         _fontPopover = FontPopoverLayout.Empty;
         if (s.FontPopoverVisible && s.FontScaleSpec != null)
             DrawFontPopover(dc, s, chrome, scale, ox, oy, w, h, textBrush);
+
+        // ---- 通用下拉控件浮层（canvas 最上层）：与字体浮层同源的 DisplayList 命中 ----
+        if (s.DropdownPopover != null)
+            DrawDropdownPopover(dc, s, scale, ox, oy, w, h, textBrush);
 
         // ---- 命令反馈浮窗（canvas 最上层）：由 WidgetResult.Message 驱动，自动淡出 ----
         DrawToast(dc, s, scale);

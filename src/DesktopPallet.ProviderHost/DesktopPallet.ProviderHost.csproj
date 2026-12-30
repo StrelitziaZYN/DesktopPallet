@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- 方案 A：provider-host 共享运行时底座（V0.6.0 第一阶段）。
+       官方 provider 业务模块编入同一 AOT 镜像，以 ModuleDescriptor{Id, Factory} 注册表分派；
+       仍保持「每实例一进程」：宿主拉起 provider-host.exe，经命令行参数 pipe / host-pid / module 指派。
+       模块源码以 Compile Link 方式编入（不引用各自 Exe 项目，避免多重入口点）；
+       各插件仍可独立构建 provider.exe（kind: native 载体长期并存），两者共享同一份业务源码。 -->
+  <Import Project="..\DesktopPallet.Providers.props" />
+
+  <PropertyGroup>
+    <RootNamespace>DesktopPallet.ProviderHost</RootNamespace>
+    <AssemblyName>provider-host</AssemblyName>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <!-- 运行时底座版本：manifest.provider.minRuntimeVersion 与此比对（三段式，只增不改） -->
+    <ProviderHostVersion>1.0.0</ProviderHostVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\DesktopPallet.Core\DesktopPallet.Core.csproj" />
+    <ProjectReference Include="..\DesktopPallet.ProviderSdk\DesktopPallet.ProviderSdk.csproj" />
+  </ItemGroup>
+
+  <!-- 官方 7 个 provider 业务模块：业务源码随共享底座编入，宿主舞台零改动。 -->
+  <ItemGroup>
+    <Compile Include="..\DesktopPallet.Providers.MediaControl\MediaControlProvider.cs" Link="Modules\MediaControl\MediaControlProvider.cs" />
+    <Compile Include="..\DesktopPallet.Providers.MediaControl\MediaProbe.cs" Link="Modules\MediaControl\MediaProbe.cs" />
+    <Compile Include="..\DesktopPallet.Providers.FolderTray\FolderTrayProvider.cs" Link="Modules\FolderTray\FolderTrayProvider.cs" />
+    <Compile Include="..\DesktopPallet.Providers.SystemResource\SystemResourceProvider.cs" Link="Modules\SystemResource\SystemResourceProvider.cs" />
+    <Compile Include="..\DesktopPallet.Providers.SystemResource\SystemPerformanceProbe.cs" Link="Modules\SystemResource\SystemPerformanceProbe.cs" />
+    <Compile Include="..\DesktopPallet.Providers.SystemResource\PerfPresenter.cs" Link="Modules\SystemResource\PerfPresenter.cs" />
+    <Compile Include="..\DesktopPallet.Providers.Clipboard\ClipboardProvider.cs" Link="Modules\Clipboard\ClipboardProvider.cs" />
+    <Compile Include="..\DesktopPallet.Providers.FocusTimer\FocusTimerProvider.cs" Link="Modules\FocusTimer\FocusTimerProvider.cs" />
+    <Compile Include="..\DesktopPallet.Providers.Notes\NotesProvider.cs" Link="Modules\Notes\NotesProvider.cs" />
+    <Compile Include="..\DesktopPallet.Providers.Shiji\ShijiProvider.cs" Link="Modules\Shiji\ShijiProvider.cs" />
+  </ItemGroup>
+
+</Project>

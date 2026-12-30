@@ -49,6 +49,12 @@ internal static class TrayButton
     public const int TopGroupMax = 5;
     /// <summary>宿主通用字号入口（区 5，由 frame.FontScale 声明启用）：点击展开字号浮动条，非插件槽位。</summary>
     public const int FontScale = 300;
+    /// <summary>左外延按行按钮列（由 frame.ExtensionButtons 声明）：ExtButtonBase + 行序号。</summary>
+    public const int ExtButtonBase = 400;
+    public const int ExtButtonMax = 48;
+    /// <summary>下拉控件浮层候选项：DropdownBase + 选项序号。</summary>
+    public const int DropdownBase = 500;
+    public const int DropdownMax = 12;
 }
 
 internal readonly record struct ChromeLayout(
@@ -108,8 +114,8 @@ internal static class TrayChrome
 
     /// <param name="centerX/centerY">外延 chrome 居中基准（画布内物理像素）：标题/上按钮组/左区的参照中心。
     /// 拖左/上时由宿主传入锚定框架中心，使这些居中元素屏幕位置恒定；&lt;0 表示按 (w/2, h/2) 常规居中。</param>
-    /// <param name="originX/originY">元素在画布内的原点（FrameLeft/FrameTop）。元素化后画布 = 全屏固定窗口，
-    /// 托盘矩形只是画布内一个元素；chrome 各矩形一律输出为画布坐标（= 元素内坐标 + 原点）。</param>
+    /// <param name="originX/originY">托盘在局部交换链内的原点（FrameLeft/FrameTop = TrayPad）；
+    /// chrome 各矩形一律输出为局部交换链坐标（= 元素内坐标 + 原点）。</param>
     public static ChromeLayout Compute(float w, float h, float scale, float extX, float extY, float gridHeight,
         float titleTextWidth = 0f, int topButtonCount = 0, float centerX = -1f, float centerY = -1f,
         float originX = 0f, float originY = 0f)
@@ -199,7 +205,7 @@ internal static class TrayChrome
             ? RectangleF.Empty
             : new RectangleF(w - 4f * s - btn, middleY, btn, btn);
 
-        // 元素化：全部矩形加上元素在画布内的原点，统一输出为画布坐标。
+        // 合成下沉：全部矩形加上托盘在局部交换链内的原点，统一输出为局部交换链坐标。
         RectangleF ToCanvas(RectangleF r) => r.IsEmpty ? r : new RectangleF(r.X + originX, r.Y + originY, r.Width, r.Height);
 
         return new ChromeLayout(ToCanvas(titleRect), ToCanvas(closeRect), ToCanvas(pathRect), ToCanvas(scrollRect),

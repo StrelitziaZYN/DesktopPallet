@@ -7,11 +7,17 @@ using DesktopPallet.Host.Framework;
 
 namespace DesktopPallet.ProviderSdk;
 
-/// <summary>
-/// 通用声明式帧引擎（宿主与插件 provider 共享的唯一实现）：
-/// manifest.ui 声明内容原语（条目网格/媒体/按钮/数值/进度/文本），编译为 display-list 帧；
-/// manifest.settings 由引擎统一渲染设置表单。纯声明式引擎，不认识任何具体业务能力。
-/// </summary>
+    /// <summary>
+    /// 通用声明式帧引擎（宿主与插件 provider 共享的唯一实现）：
+    /// manifest.ui 声明内容原语（条目网格/媒体/按钮/数值/进度/文本），编译为 display-list 帧；
+    /// manifest.settings 由引擎统一渲染设置表单。纯声明式引擎，不认识任何具体业务能力。
+    ///
+    /// 业务词汇一律经「泛型钩子」注入，引擎自身只保留中性语义（方案 A §4 项 5）：
+    ///   - items(source) → <see cref="AppendItemsSource"/> 可重写；
+    ///   - 动态选项源（如 optionsSource）→ <see cref="ResolveOptionSource"/> / <see cref="GetSourceOptions"/>；
+    ///   - 动态图标（如播放/暂停切换）→ <see cref="ResolveDynamicIcon"/> 的通用别名表（PlayAlias/PauseAlias）；
+    ///   - 多源槽位（left/right）→ <see cref="Devices"/> 列表非空即下发。
+    /// </summary>
 public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, IDisposable
 {
     private const int ScopeEntryLimit = 2000;
@@ -209,8 +215,9 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
                 _ => "",
             };
             if (slot.Length == 0) continue;
-            // 左右切换箭头仅在存在多个媒体会话时下发（归属插件 zones 声明；槽位不下发即不绘制、不命中）
-            if ((slot == "left" || slot == "right") && !HasMultiSource()) continue;
+            // 左右槽位仅在存在多个「多源项」时下发（归属插件 zones 声明；槽位不下发即不绘制、不命中）。
+            // 多源项以 <see cref="GetSourceOptions"/> 的列表为准（媒体会话 / 便签列表 等均由插件提供）。
+            if ((slot == "left" || slot == "right") && !HasMultiOption()) continue;
             // 上外延区按钮组：按声明顺序水平居中固定在顶部中央（播放控制）
             if (slot == "top" && z.Buttons != null && z.Buttons.Count > 0)
             {
@@ -241,13 +248,35 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
         }
     }
 
-    /// <summary>playpause 为动态图标：按当前选定媒体源的播放状态切换暂停 / 播放。</summary>
+    /// <summary>
+    /// 动态图标（通用别名表，框架中立）：
+    /// playpause 为「播放/暂停」双向别名，按 <see cref="ResolveDynamicIcon"/> 的通用状态返回
+    /// 对应图标（播放中 → PauseAlias，否则 PlayAlias）。引擎不认识任何插件语义。
+    /// </summary>
     private string ResolveZoneIcon(string icon)
     {
-        if (string.Equals(icon, "playpause", StringComparison.OrdinalIgnoreCase) && IsPlaying())
-            return "pause";
-        return icon;
+        string resolved = ResolveDynamicIcon(icon ?? "");
+        return string.IsNullOrEmpty(resolved) ? icon ?? "" : resolved;
     }
+
+    /// <summary>
+    /// 动态图标解析（框架中立，可重写）：
+    /// 通用别名 playpause → 由宿主/插件按 <see cref="IsRunning"/> 状态解析为 PlayAlias / PauseAlias。
+    /// 返回 null 或空串表示按原图标原样下发。
+    /// </summary>
+    protected virtual string ResolveDynamicIcon(string icon)
+    {
+        if (string.Equals(icon, "playpause", StringComparison.OrdinalIgnoreCase))
+            return IsRunning() ? PauseAlias : PlayAlias;
+        return "";
+    }
+
+    /// <summary>动态图标别名：播放中 / 停止时分别使用的图标（可由插件覆盖）。</summary>
+    protected virtual string PlayAlias => "play";
+    protected virtual string PauseAlias => "pause";
+
+    /// <summary>当前是否处于「运行中」状态（用于动态图标，默认 false）。</summary>
+    protected virtual bool IsRunning() => false;
 
     private static void ApplyLayout(WidgetFrameItem item, WidgetPrimitiveDef p)
     {
@@ -291,9 +320,8 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
                 AppendItemsSource(items, p);
                 break;
             case "media":
-                if (!AppendPluginPrimitive(items, p)) break;
-                break;
             case "media-control":
+                // 复合/业务原语统一经插件钩子产出；引擎自身不认识其语义。
                 if (!AppendPluginPrimitive(items, p)) break;
                 break;
             case "button":
@@ -426,8 +454,10 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
                     });
                 }
                 break;
-            case "perf":
-                AppendPerfPrimitive(items, p);
+            case "sourced":
+            case "perf": // 兼容别名（v2.x 旧清单）：与 sourced 等价，语义由插件钩子决定。
+                // 通用「外部数据源」原语：具体数据源与条目投影全部由插件钩子提供（引擎不认识任何指标语义）。
+                AppendSourcedPrimitive(items, p);
                 break;
             case "static":
                 if (p.Items == null) return;
@@ -565,7 +595,7 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
                 // type 已 ToLowerInvariant，case 必须同样为全小写；否则驼峰字段类型会静默落入 default
                 case "multiselect":
                 {
-                    bool all = IsAllApps(f);
+                    bool all = IsAllSelected(f);
                     string allLabel = _manifest.Text("settings.all", "Show all");
                     frame.Items.Add(new WidgetFrameItem
                     {
@@ -576,30 +606,31 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
                         Tooltip = string.IsNullOrWhiteSpace(f.Help)
                             ? _manifest.Text("settings.multiHint", "Click to toggle show all / selected only") : f.Help,
                     });
-                    if (string.Equals(f.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase))
+                    // 动态选项源（框架中立）：由插件按 optionsSource 提供候选项；未声明的按静态 options 展开。
+                    var sourceOptions = ResolveOptionSource(f);
+                    if (sourceOptions != null)
                     {
-                        var apps = DistinctOptions();
-                        if (apps.Count == 0)
+                        if (sourceOptions.Count == 0)
                         {
                             frame.Items.Add(new WidgetFrameItem
                             {
-                                Text = _manifest.Text("settings.noApps", "No media apps"),
-                                SubText = _manifest.Text("settings.noAppsSub", "Start music app or browser playback"),
-                                Tooltip = _manifest.Text("settings.noAppsTip", "No active media sessions"),
+                                Text = _manifest.Text("settings.noOptions", "No options"),
+                                SubText = _manifest.Text("settings.noOptionsSub", "Nothing to select yet"),
+                                Tooltip = _manifest.Text("settings.noOptionsTip", "No options from source"),
                             });
                         }
                         else
                         {
-                            foreach (var (appId, appName) in apps)
+                            foreach (var (optionKey, optionName) in sourceOptions)
                             {
-                                bool on = IsAppVisible(f, appId);
+                                bool on = IsOptionSelected(f, optionKey);
                                 frame.Items.Add(new WidgetFrameItem
                                 {
-                                    Text = appName,
+                                    Text = optionName,
                                     SubText = _manifest.Text(on ? "settings.show" : "settings.hide", on ? "Show" : "Hide"),
                                     Icon = on ? "media" : "pause",
-                                    CommandId = "setting:multi:" + f.Key + ":" + appId,
-                                    Tooltip = appId + " · " + _manifest.Text("settings.itemHint", "Click to toggle show / hide"),
+                                    CommandId = "setting:multi:" + f.Key + ":" + optionKey,
+                                    Tooltip = optionKey + " · " + _manifest.Text("settings.itemHint", "Click to toggle show / hide"),
                                 });
                             }
                         }
@@ -608,7 +639,7 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
                     {
                         foreach (var option in f.Options)
                         {
-                            bool on = IsAppVisible(f, option);
+                            bool on = IsOptionSelected(f, option);
                             frame.Items.Add(new WidgetFrameItem
                             {
                                 Text = option,
@@ -640,8 +671,9 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
                     });
                     break;
                 }
-                case "perfitems":
-                    AppendPerfItemsSettings(frame, f);
+                case "sourceditems":
+                case "perfitems": // 兼容别名（v2.x 旧清单）
+                    AppendSourcedItemsSettings(frame, f);
                     break;
                 default:
                 {
@@ -661,35 +693,31 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
         return frame;
     }
 
-    protected bool IsAllApps(WidgetSettingField field)
+    /// <summary>multiSelect 当前是否处于「全选」状态（框架中立）。</summary>
+    protected bool IsAllSelected(WidgetSettingField field)
     {
         var raw = _store.GetRaw(field.Key);
-        if (raw == null)
-        {
-            // 默认：全部显示
-            if (string.Equals(field.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase)) return true;
-            return true;
-        }
+        if (raw == null) return true; // 默认：全部显示
         var list = _store.GetStringList(field.Key);
         if (list.Count == 0) return false;
         if (list.Contains("*")) return true;
-        if (string.Equals(field.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase))
+        // 动态选项源：显式列表覆盖了当前全部候选项也视为全部。
+        var sourceOptions = ResolveOptionSource(field);
+        if (sourceOptions != null)
         {
-            // 显式列表覆盖了当前所有应用也视为全部
-            var all = DistinctOptions();
-            if (all.Count == 0) return false;
-            foreach (var (appId, _) in all)
-                if (!list.Contains(appId)) return false;
+            if (sourceOptions.Count == 0) return false;
+            foreach (var (key, _) in sourceOptions)
+                if (!list.Contains(key)) return false;
             return true;
         }
         return field.Options.Count > 0 && field.Options.All(o => list.Contains(o));
     }
 
-    protected bool IsAppVisible(WidgetSettingField field, string value)
+    /// <summary>multiSelect 候选项是否处于「选中可见」状态（框架中立）。</summary>
+    protected bool IsOptionSelected(WidgetSettingField field, string value)
     {
         var raw = _store.GetRaw(field.Key);
-        if (raw == null)
-            return true; // 默认全部显示
+        if (raw == null) return true; // 默认全部显示
         var list = _store.GetStringList(field.Key);
         if (list.Count == 0) return false;
         if (list.Contains("*")) return true;
@@ -698,29 +726,22 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
 
     private void ToggleAll(WidgetSettingField field)
     {
-        bool all = IsAllApps(field);
+        bool all = IsAllSelected(field);
         _store.SetRaw(field.Key, all ? "[]" : "[\"*\"]");
     }
 
-    private void ToggleApp(WidgetSettingField field, string value)
+    private void ToggleOption(WidgetSettingField field, string value)
     {
         var list = _store.GetStringList(field.Key);
         var raw = _store.GetRaw(field.Key);
-        if (raw == null)
+        if (raw == null || list.Contains("*"))
         {
-            // 首次切换：从“全部显示”转为显式列表（当前所有应用）
+            // 首次切换 / 由「全部显示」转为显式列表：以当前候选项全集为起点。
             list = new List<string>();
-            if (string.Equals(field.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase))
+            var sourceOptions = ResolveOptionSource(field);
+            if (sourceOptions != null)
             {
-                foreach (var (appId, _) in DistinctOptions()) list.Add(appId);
-            }
-        }
-        else if (list.Contains("*"))
-        {
-            list = new List<string>();
-            if (string.Equals(field.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase))
-            {
-                foreach (var (appId, _) in DistinctOptions()) list.Add(appId);
+                foreach (var (key, _) in sourceOptions) list.Add(key);
             }
             else
             {
@@ -731,6 +752,26 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
         else list.Add(value);
         _store.SetStringList(field.Key, list);
     }
+
+    /// <summary>
+    /// 解析设置项的动态选项源（框架中立，可重写）：
+    /// 返回 null 表示该字段未声明 optionsSource 或引擎不认识的源（按静态 options 处理）；
+    /// 返回 (key, 显示名) 列表表示由插件提供的候选项（可为空列表 = 当前无候选项）。
+    /// 默认实现识别通用源名 <see cref="GetSourceOptions"/>；插件可通过重写 <see cref="GetSourceOptions"/>
+    /// 提供自有数据源，或在 manifest 中声明 optionsSource。
+    /// </summary>
+    protected virtual List<(string Key, string Name)>? ResolveOptionSource(WidgetSettingField field)
+    {
+        string src = (field.OptionsSource ?? "").Trim();
+        if (src.Length == 0) return null;
+        return GetSourceOptions(src);
+    }
+
+    /// <summary>按选项源名返回候选项（key, 显示名）；默认无数据源，插件按需重写。</summary>
+    protected virtual List<(string Key, string Name)> GetSourceOptions(string sourceName) => new();
+
+    /// <summary>当前是否存在多个「多源项」——left/right 外延槽位据此决定是否下发。</summary>
+    protected virtual bool HasMultiOption() => GetSourceOptions("").Count > 1;
 
     // ---------------- 命令 ----------------
 
@@ -825,7 +866,7 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
             string key = tail.Substring(0, sep);
             string value = tail.Substring(sep + 1);
             var f = FindField(key);
-            if (f != null) ToggleApp(f, value);
+            if (f != null) ToggleOption(f, value);
             return;
         }
     }
@@ -862,26 +903,20 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
     protected virtual string FormatNumericValue(double value, WidgetPrimitiveDef p)
         => value.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + (p.Unit ?? "");
 
-    /// <summary>items.source=perf 的条目投影；插件 provider 覆盖提供自有指标数据源。</summary>
-    protected virtual void AppendPerfPrimitive(List<WidgetFrameItem> items, WidgetPrimitiveDef p) { }
+    /// <summary>
+    /// 通用「外部数据源」原语（items.source = sourced）的条目投影；插件 provider 覆盖提供自有数据。
+    /// 引擎不保留任何具体指标语义。
+    /// </summary>
+    protected virtual void AppendSourcedPrimitive(List<WidgetFrameItem> items, WidgetPrimitiveDef p) { }
 
-    /// <summary>perfItems 类型设置项的逐项显隐 + 排序；插件 provider 覆盖提供指标列表。</summary>
-    protected virtual void AppendPerfItemsSettings(WidgetFrame frame, WidgetSettingField f) { }
+    /// <summary>sourcedItems 类型设置项的逐项显隐 + 排序；插件 provider 覆盖提供条目列表。</summary>
+    protected virtual void AppendSourcedItemsSettings(WidgetFrame frame, WidgetSettingField f) { }
 
     /// <summary>插件 provider 专属 setting:* 命令；返回 true 表示已处理。</summary>
     protected virtual bool HandlePluginSettingCommand(string id) => false;
 
     /// <summary>随帧回传给宿主的二进制附件（如内存封面）；默认无。</summary>
     public virtual void CollectAttachments(List<ProviderAttachment> outAttachments) { }
-
-    /// <summary>playpause 动态图标所需的“当前是否正在播放”状态。</summary>
-    protected virtual bool IsPlaying() => false;
-
-    /// <summary>设置页 multiSelect.optionsSource=media.apps 的选项列表（appId, 显示名）。</summary>
-    protected virtual List<(string AppId, string AppName)> DistinctOptions() => new();
-
-    /// <summary>多源切换箭头（left/right 槽位）是否下发。</summary>
-    protected virtual bool HasMultiSource() => false;
 
     public void Dispose()
     {

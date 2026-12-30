@@ -63,10 +63,15 @@ public sealed class WidgetPackageManifest
 /// <summary>插件自带 provider 的声明（无审核、无能力位门控，仅做形式校验）。</summary>
 public sealed class WidgetProviderSpec
 {
-    /// <summary>"declarative" | "native" | "script"；省略时按 declarative 处理（旧 manifest 兼容）。</summary>
+    /// <summary>"declarative" | "native" | "module" | "script"；省略时按 declarative 处理（旧 manifest 兼容）。</summary>
     public string Kind { get; set; } = "declarative";
-    /// <summary>包内实现文件相对路径（如 "provider.exe" / "logic.js"）；非 declarative 时必填。</summary>
+    /// <summary>包内实现文件相对路径（如 "provider.exe" / "logic.js" / "module.dll"）；非 declarative 时必填。</summary>
     public string File { get; set; } = "";
+    /// <summary>
+    /// 最低 provider-host 运行时版本（方案 A，只增不改、可省略）：provider-host 共享底座版本不足时明确报错，
+    /// 不静默回落声明式；空串表示不约束。
+    /// </summary>
+    public string MinRuntimeVersion { get; set; } = "";
 }
 
 /// <summary>manifest 文案表读取助手：缺键时回退中性兜底，保证核心不内嵌插件专属文案。</summary>
@@ -133,6 +138,12 @@ public static class WidgetPackageReader
     {
         if (manifest.Ui == null)
             throw new InvalidOperationException("仅支持声明式插件：manifest.ui 必填（不再支持脚本入口）");
+
+        // 方案 A：module 载体（原生能力 DLL，随 provider-host 共享底座运行）与 native 同构打包，
+        // 仅打包清单 + 模块文件；kind 允许取值由 WidgetSpecLinter 统一校验，此处只做载体语义校验。
+        string providerKind = (manifest.Provider?.Kind ?? "").Trim().ToLowerInvariant();
+        if (providerKind == "module" && string.IsNullOrWhiteSpace(manifest.Provider?.File))
+            throw new InvalidOperationException("module 载体必须声明 provider.file（包内模块相对路径）");
         manifest.Entry = "";
         byte[] manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest, PackageJsonContext.Default.WidgetPackageManifest);
 

@@ -96,6 +96,7 @@ internal static class WidgetSceneBuilder
                         Block = fe.Block ?? "",
                         Level = Math.Clamp(fe.Level, 0, 6),
                         Control = fe.Control ?? "",
+                        Options = fe.Options,
                         ValueSuffix = fe.ValueSuffix ?? "",
                     });
                 }
@@ -154,6 +155,27 @@ internal static class WidgetSceneBuilder
                 TrackH = Math.Max(1f, (float)fb.Height),
                 ThumbH = (float)fb.ThumbLength,
                 Value = (float)fb.Value,
+            });
+        }
+    }
+
+    /// <summary>把左外延按行按钮列映射为场景态（仅接受 left 槽位与带命令的声明）。</summary>
+    public static void ApplyExtensionButtons(WidgetScene scene, WidgetFrame frame)
+    {
+        scene.ExtensionButtons.Clear();
+        if (frame.ExtensionButtons is not { Count: > 0 }) return;
+        foreach (var b in frame.ExtensionButtons)
+        {
+            if (b == null || !string.Equals((b.Slot ?? "left").Trim(), "left", StringComparison.OrdinalIgnoreCase)
+                || string.IsNullOrWhiteSpace(b.CommandId)) continue;
+            scene.ExtensionButtons.Add(new WidgetSceneExtensionButton
+            {
+                Row = b.Row,
+                AnchorY = b.AnchorY,
+                Icon = b.Icon ?? "",
+                CommandId = b.CommandId,
+                Tooltip = b.Tooltip ?? "",
+                Tone = (b.Tone ?? "").Trim().ToLowerInvariant(),
             });
         }
     }

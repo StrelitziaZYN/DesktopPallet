@@ -154,7 +154,7 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
         return "";
     }
 
-    protected override bool HasMultiSource() => _order.Count > 1;
+    protected override bool HasMultiOption() => _order.Count > 1;
 
     public override void OnTick()
     {

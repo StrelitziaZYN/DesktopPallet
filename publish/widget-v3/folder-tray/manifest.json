@@ -120,7 +120,7 @@
     "settings.folderHint": "选择要显示的文件夹路径"
   },
   "provider": {
-    "kind": "native",
+    "kind": "module",
     "file": "provider.exe"
   }
 }

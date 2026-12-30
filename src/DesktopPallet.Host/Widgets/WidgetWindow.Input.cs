@@ -35,7 +35,7 @@ internal sealed partial class WidgetWindow
             var w = kv.Value;
             if (w._disposed || !Win32.IsWindowVisible(w._hwnd)) continue;
             if (string.IsNullOrWhiteSpace(w._folderPath)) continue; // 非文件夹类组件不接受文件拖入
-            // 元素化：窗口是全屏画布，落点判定必须用「元素矩形」（屏坐标），不是窗口矩形。
+            // 局部窗口：落点判定用托盘矩形（屏坐标，不含 TrayPad 留白），与渲染/命中同源。
             if (pt.X >= w._curX && pt.X < w._curX + w._curW && pt.Y >= w._curY && pt.Y < w._curY + w._curH)
             {
                 return w;
@@ -120,29 +120,37 @@ internal sealed partial class WidgetWindow
 
     private void OnLButtonDown(IntPtr lParam)
     {
-        var (cx, cy) = ClientXY(lParam);       // 画布坐标（= 屏幕 − 画布原点）
+        var (cx, cy) = ClientXY(lParam);       // 窗口客户区坐标（= 屏幕 − 窗口原点）
+        var (sx, sy) = ClientToSurface(cx, cy); // 局部交换链坐标（与渲染/DisplayList/FontPopover 同源）
         var (x, y) = CanvasToElem(cx, cy);     // 命中用元素内坐标（与绘制相对同一原点）
 
-        // 字号浮动条优先命中：面板/轨道/复位均在画布坐标，与 _renderer.FontPopover 同源。
+        // 原位编辑中点击编辑框之外：先提交当前输入，再按常规点击链路处理。
+        if (_scene.InlineEdit != null)
+        {
+            var (ecx, ecy) = ElemToCanvas(x, y);
+            if (!_scene.InlineEdit.Rect.Contains(ecx, ecy)) CommitInlineEdit();
+        }
+
+        // 字号浮动条优先命中：面板/轨道/复位均在局部交换链坐标，与 _renderer.FontPopover 同源。
         // 放在 resize 边缘与 chrome 命中之前，避免贴右下的面板被边缘缩放或插件槽位抢走。
         var pop = _renderer?.FontPopover ?? FontPopoverLayout.Empty;
         if (pop.Visible && _scene.FontPopoverVisible)
         {
-            if (pop.Track.Contains(cx, cy))
+            if (pop.Track.Contains(sx, sy))
             {
                 _pressMode = PressMode.FontSlider;
                 _dragMoved = false;
                 Win32.GetCursorPos(out _pressCursor);
                 Win32.SetCapture(_hwnd);
-                ApplyFontScaleFromTrack(cx);
+                ApplyFontScaleFromTrack(sx);
                 return;
             }
-            if (pop.Reset.Contains(cx, cy))
+            if (pop.Reset.Contains(sx, sy))
             {
                 ResetFontScale();
                 return;
             }
-            if (pop.Panel.Contains(cx, cy)) return;   // 面板内空白：保持展开，消费本次点击
+            if (pop.Panel.Contains(sx, sy)) return;   // 面板内空白：保持展开，消费本次点击
             // 点击外部：双触发收起之一，收起后本次点击不再向下传递（light dismiss）。
             CloseFontPopover("click-outside");
             return;
@@ -246,9 +254,10 @@ internal sealed partial class WidgetWindow
 
     private void OnMouseMove(IntPtr lParam)
     {
-        // 元素化：客户区坐标 = 画布坐标；x/y 为元素内坐标（命中/chrome/排序用），
-        // 指针光晕与 tooltip 用画布坐标（px/py），与渲染器同一坐标系。
+        // 合成下沉：cx/cy 为窗口客户区坐标；x/y 为元素内坐标（命中/chrome/排序用），
+        // sx/sy 为局部交换链坐标（指针光晕、tooltip、浮层、滚动条与渲染器同一坐标系）。
         var (cx, cy) = ClientXY(lParam);
+        var (sx, sy) = ClientToSurface(cx, cy);
         var (x, y) = CanvasToElem(cx, cy);
 
         if (_pressMode != PressMode.None)
@@ -291,9 +300,9 @@ internal sealed partial class WidgetWindow
                             _curY = my;
                             _animTargetX = mx; _animTargetY = my;
                             _animTargetW = _pressStartRect.Width; _animTargetH = _pressStartRect.Height;
-                            // 元素化：窗口全屏固定，移动 = 改画布内元素原点并重绘同一张画布（跟手）。
-                            ApplyAnimatedGeometry();
-                            RenderNow("move-drag");
+                            // 局部窗口：移动 = 一次 SetWindowPos(SWP_NOSIZE)，静态区域随窗口原子平移，
+                            // 零 D2D 重绘 / 零 Present / 零 SetWindowRgn。
+                            SyncWindowPosition();
                         }
                         Win32.SetCursor(CursorArrow);
                     }
@@ -347,12 +356,12 @@ internal sealed partial class WidgetWindow
 
                 case PressMode.Scrollbar:
                     var track = _chrome.ScrollTrack;
-                    SetScrollFromTrack(Math.Clamp((cx - track.X) / Math.Max(1f, track.Height), 0f, 1f));
+                    SetScrollFromTrack(Math.Clamp((sx - track.X) / Math.Max(1f, track.Height), 0f, 1f));
                     return;
 
                 case PressMode.FontSlider:
-                    // 画布坐标直入：轨道矩形本身是画布坐标，与登记/绘制同源，实时重绘预览字号。
-                    ApplyFontScaleFromTrack(cx);
+                    // 局部交换链坐标直入：轨道矩形与登记/绘制同源，实时重绘预览字号。
+                    ApplyFontScaleFromTrack(sx);
                     return;
             }
         }
@@ -362,15 +371,15 @@ internal sealed partial class WidgetWindow
         var (hvx, hvy) = ElemToCanvas(x, y);
         int hi = HitTestItem(hvx, hvy);
         bool hoverChanged = hb != _scene.HoverButton || hi != _scene.HoverIndex;
-        bool pointerMoved = _scene.PointerX != cx || _scene.PointerY != cy;
+        bool pointerMoved = _scene.PointerX != sx || _scene.PointerY != sy;
         if (hoverChanged)
         {
             _scene.HoverButton = hb;
             _scene.HoverIndex = hi;
         }
-        // 指针/tooltip 用画布坐标（渲染器 O(1) 直接使用）；命中坐标是元素内坐标。
-        _scene.PointerX = cx;
-        _scene.PointerY = cy;
+        // 指针/tooltip 用局部交换链坐标（渲染器 O(1) 直接使用）；命中坐标是元素内坐标。
+        _scene.PointerX = sx;
+        _scene.PointerY = sy;
         // 鼠标光晕以光标为中心，需随每次移动重绘；tooltip 同样锚定光标。
         // 交互状态已进入 BuildExternalSignature，必须置 _sigDirty 才能越过空闲降载的快速 skip
         // （否则静止的外部组件托盘要等下一次 provider tick 才出高光，表现为悬停启动延迟）。
@@ -570,7 +579,8 @@ internal sealed partial class WidgetWindow
 
     private void OnLButtonDblClk(IntPtr lParam)
     {
-        var (x, y) = ClientXY(lParam);
+        var (cx, cy) = ClientXY(lParam);
+        var (x, y) = ClientToSurface(cx, cy); // 局部交换链坐标（与 DisplayList / FontPopover 同源）
         // 浮动条展开时优先消费双击（CS_DBLCLKS 会把第二击变成 DBLCLK 而非 DOWN/UP），
         // 否则快速点击轨道会漏掉一次倍率提交。
         if (_scene.FontPopoverVisible)
@@ -599,9 +609,8 @@ internal sealed partial class WidgetWindow
                     ShellOpen(item.Path);
                     return;
                 }
-                var (dcx, dcy) = ElemToCanvas(x, y);
                 Log($"widget-dblclick: {idx}");
-                InvokeWidgetItem(idx, dcx, dcy);
+                InvokeWidgetItem(idx, x, y);
             }
             return;
         }
@@ -616,7 +625,8 @@ internal sealed partial class WidgetWindow
 
     private void OnRButtonUp(IntPtr lParam)
     {
-        var (x, y) = ClientXY(lParam);
+        var (cx, cy) = ClientXY(lParam);
+        var (x, y) = ClientToSurface(cx, cy); // 局部交换链坐标
         // 右键菜单属于「失焦/点击外部」，先收起浮动条再走 Shell 菜单路径。
         if (_scene.FontPopoverVisible) CloseFontPopover("context-menu");
         int index = HitTestItem(x, y);

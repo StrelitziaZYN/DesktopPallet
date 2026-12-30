@@ -504,7 +504,7 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 ```csharp
 internal interface IWidgetProvider
 {
-    string Kind { get; }                       // "declarative" | "native" | "script"
+    string Kind { get; }                       // "declarative" | "native" | "module" | "script"
     WidgetFrame GetFrame(ProviderContext ctx); // 画面：只返回条目/元素，不绘制
     WidgetResult Invoke(string command);       // 交互：插件声明的动作在此执行
     void OnTick();                             // 定时：周期由插件声明
@@ -522,8 +522,9 @@ manifest 顶层可选 `provider` 字段（省略时按 `declarative` 处理，�
 "provider": { "kind": "native", "file": "provider.exe" }
 ```
 
-- `kind`: `declarative`（进程内通用声明式）| `native`（包内自带独立进程实现）| `script`（预留，本阶段不启用 QuickJS；声明 script 的包通过 `--lint`，但运行时会被明确拒绝，不回落声明式/builtin）；
-- `file`: 包内实现文件相对路径，`native` 必填；`--pack` 将它与 `manifest.json` 一并打进 zip，`WidgetRegistry` 按同一路径解包到 `<Root>/providers/<safeId>/` 并按需启动；
+- `kind`: `declarative`（进程内通用声明式）| `native`（包内自带独立进程实现）| `module`（方案 A：交由共享底座 `provider-host.exe` 按模块 id 指派，不解包 `provider.exe`）| `script`（预留，本阶段不启用 QuickJS；声明 script 的包通过 `--lint`，但运行时会被明确拒绝，不回落声明式/builtin）；
+- `file`: 包内实现文件相对路径，`native`/`module` 必填；`--pack` 将它与 `manifest.json` 一并打进 zip；`native` 由 `WidgetRegistry` 解包到 `<Root>/providers/<safeId>/` 并按需启动，`module` 不解包、直接拉起共享底座 `provider-host.exe --module <id>`；
+- `minRuntimeVersion`（可选，三段式 `x.y.z`）: 最低 provider-host 运行时版本；provider-host 版本不足时明确报错并拒绝加载，不静默回落声明式或 native；
 - 进程外桥：命名管道 + 4 字节小端长度前缀 UTF-8 JSON（`init` / `frame` / `invoke` / `tick` / `config` / `updateConfig` / `shutdown`），`IWidgetProvider` 四个方法逐帧转发，舞台级效果经响应回传宿主；
 - 通用二进制附件：`frame` 响应可附带 `attachments[]`（`{key, bytes}`，HTTP 传输 Base64），宿主按内容键存入内存附件库供舞台绘制（如内存封面 `mem:…`）；不含业务语义；
 - 官方三插件与第三方同构：`dp.media-control`（`MediaProbe` 迁入）、`dp.folder-tray`（fs 投影与 `openFolder` 迁入）、`sample.system-resource`（`SystemPerformanceProbe`/`PerfPresenter` 迁入）全部为 `kind: native` 自带 provider，随包分发；无 `builtin` 分支、无审核、无能力位门控、无审计与 consent，仅保留 `--lint` 形式校验；

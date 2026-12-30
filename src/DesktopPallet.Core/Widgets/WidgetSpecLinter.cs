@@ -10,10 +10,12 @@ namespace DesktopPallet.Core.Widgets;
 public static class WidgetSpecLinter
 {
     private static readonly Regex IdPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.Compiled);
+    private static readonly Regex OptionSourcePattern = new(@"^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z0-9]+)*$", RegexOptions.Compiled);
     private static readonly Regex VersionPattern = new(@"^\d+\.\d+(\.\d+)?([-+][0-9A-Za-z.-]+)?$", RegexOptions.Compiled);
     private static readonly string[] PrimitiveTypes = { "items", "media", "media-control", "button", "value", "progress", "text" };
-    private static readonly string[] ItemSources = { "fs", "perf", "media", "static" };
-    private static readonly string[] SettingTypes = { "toggle", "select", "multiSelect", "number", "text", "folder", "perfItems" };
+    // sourced / sourcedItems 为中性别名（方案 A §4 项 5：引擎去业务命名）；perf 旧值保留兼容。
+    private static readonly string[] ItemSources = { "fs", "sourced", "perf", "media", "static" };
+    private static readonly string[] SettingTypes = { "toggle", "select", "multiSelect", "number", "text", "folder", "sourcedItems", "perfItems" };
     private static readonly string[] ZoneKeys = { "top", "bottomRight", "left", "right" };
     private static readonly string[] DialogElementTypes =
         { "text", "list", "button", "input", "toggle", "progress", "image" };
@@ -132,8 +134,9 @@ public static class WidgetSpecLinter
                     if (src == "fs" && !string.IsNullOrWhiteSpace(p.Action)
                         && !string.Equals(p.Action, "open", StringComparison.OrdinalIgnoreCase))
                         errors.Add($"{at}.action: v1 仅支持 open");
-                    if ((!string.IsNullOrWhiteSpace(p.OrderField) || !string.IsNullOrWhiteSpace(p.EnabledField)) && src != "perf")
-                        errors.Add($"{at}: orderField / enabledField 仅 items.source=perf 支持");
+                    if ((!string.IsNullOrWhiteSpace(p.OrderField) || !string.IsNullOrWhiteSpace(p.EnabledField))
+                        && src != "sourced" && src != "perf")
+                        errors.Add($"{at}: orderField / enabledField 仅 items.source=sourced 支持");
                     if (!string.IsNullOrWhiteSpace(p.HiddenField))
                     {
                         if (src != "fs")
@@ -209,12 +212,12 @@ public static class WidgetSpecLinter
             if (Array.IndexOf(SettingTypes, type) < 0)
                 errors.Add($"{at}.type: 未知类型 '{f.Type}'（允许：{string.Join("/", SettingTypes)}）");
             if (string.IsNullOrWhiteSpace(f.Label)) errors.Add($"{at}.label: 必填");
-            if (type == "perfItems")
+            if (type == "sourcedItems" || type == "perfItems")
             {
                 if (string.IsNullOrWhiteSpace(f.OrderField))
-                    errors.Add($"{at}.orderField: perfItems 必须声明排序存储键");
+                    errors.Add($"{at}.orderField: sourcedItems 必须声明排序存储键");
                 if (string.IsNullOrWhiteSpace(f.EnabledField))
-                    errors.Add($"{at}.enabledField: perfItems 必须声明显隐存储键");
+                    errors.Add($"{at}.enabledField: sourcedItems 必须声明显隐存储键");
             }
             if (type == "select" && (f.Options == null || f.Options.Count == 0))
                 errors.Add($"{at}.options: select 必须提供 options");
@@ -223,8 +226,10 @@ public static class WidgetSpecLinter
                 string src = (f.OptionsSource ?? "").Trim();
                 if (src.Length == 0 && (f.Options == null || f.Options.Count == 0))
                     errors.Add($"{at}: multiSelect 需要 options 或 optionsSource");
-                if (src.Length > 0 && src != "media.apps")
-                    errors.Add($"{at}.optionsSource: 未知选项源 '{f.OptionsSource}'（v1 支持：media.apps）");
+                // 选项源由插件 provider 通过 GetSourceOptions 提供（框架中立，只增不改）：
+                // 引擎不再硬编码业务源名，此处仅校验形式（点分标识符）；未知源在运行时由插件返回空列表。
+                if (src.Length > 0 && !OptionSourcePattern.IsMatch(src))
+                    errors.Add($"{at}.optionsSource: 选项源名不合法 '{f.OptionsSource}'（应为形如 media.apps 的点分标识符）");
             }
         }
     }
@@ -361,9 +366,9 @@ public static class WidgetSpecLinter
         if (p == null) return;
         string kind = (p.Kind ?? "").Trim().ToLowerInvariant();
         if (kind.Length == 0) return;
-        if (kind != "declarative" && kind != "native" && kind != "script")
+        if (kind != "declarative" && kind != "native" && kind != "module" && kind != "script")
         {
-            errors.Add($"provider.kind: 未知实现形态 '{p.Kind}'（允许 declarative / native / script）");
+            errors.Add($"provider.kind: 未知实现形态 '{p.Kind}'（允许 declarative / native / module / script）");
             return;
         }
         string file = (p.File ?? "").Trim();
@@ -371,6 +376,23 @@ public static class WidgetSpecLinter
             errors.Add($"provider.file: {kind} provider 必须声明包内实现文件路径");
         if (file.Length > 0 && (file.Contains("..", StringComparison.Ordinal) || Path.IsPathRooted(file)))
             errors.Add($"provider.file: 必须是包内相对路径 '{file}'");
+        // minRuntimeVersion（方案 A，可选）：仅形式校验（三段式版本号），版本是否满足由 provider-host 运行时在启动时判定。
+        string minRuntime = (p.MinRuntimeVersion ?? "").Trim();
+        if (minRuntime.Length > 0 && !IsThreePartVersion(minRuntime))
+            errors.Add($"provider.minRuntimeVersion: 须为形如 1.0.0 的三段式版本号 '{p.MinRuntimeVersion}'");
+    }
+
+    private static bool IsThreePartVersion(string s)
+    {
+        var parts = s.Split('.');
+        if (parts.Length != 3) return false;
+        foreach (var part in parts)
+        {
+            if (part.Length == 0) return false;
+            for (int i = 0; i < part.Length; i++)
+                if (!char.IsAsciiDigit(part[i])) return false;
+        }
+        return true;
     }
 
     /// <summary>从路径（manifest.json / 插件目录 / .zip 包）加载并校验，返回错误列表。</summary>

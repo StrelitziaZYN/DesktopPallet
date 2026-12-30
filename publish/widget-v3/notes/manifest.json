@@ -1,0 +1,68 @@
+{
+  "id": "dp.notes",
+  "name": "便签",
+  "description": "本地 Markdown 便签，默认 4×4 单元格可自由调节大小；整块功能区为只读预览，点击标题由 Windows 系统默认编辑器打开对应 .md 文件，右下角可调节预览字号；顶中 +/- 新增或删除便签，左右箭头切换便签，左下设置按钮查看所有便签列表。",
+  "author": "DesktopPallet",
+  "version": "1.2.0",
+  "kind": "notes",
+  "icon": "glyph:E70B",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 63,
+  "columns": 4,
+  "rows": 4,
+  "intervalMs": 1000,
+  "ui": {
+    "title": "便签",
+    "icon": "glyph:E70B",
+    "emptyText": "点击标题在系统编辑器中打开便签",
+    "titleCommand": "notes.openExternal",
+    "showSettingsButton": true,
+    "primitives": [
+      {
+        "type": "text",
+        "text": "便签",
+        "spanCols": 4,
+        "spanRows": 1,
+        "cellAnchor": "topLeft"
+      }
+    ]
+  },
+  "zones": {
+    "top": {
+      "buttons": [
+        {
+          "icon": "glyph:E710",
+          "commandId": "notes.add",
+          "tooltip": "新建便签"
+        },
+        {
+          "icon": "glyph:E738",
+          "commandId": "notes.delete",
+          "tooltip": "删除当前便签"
+        }
+      ]
+    },
+    "left": {
+      "icon": "glyph:E76B",
+      "commandId": "notes.prev",
+      "tooltip": "上一个便签"
+    },
+    "right": {
+      "icon": "glyph:E76C",
+      "commandId": "notes.next",
+      "tooltip": "下一个便签"
+    }
+  },
+  "texts": {
+    "notes.allTitle": "所有便签",
+    "notes.listStatus": "{count} 条便签 · 点击切换",
+    "notes.emptyBody": "点击标题在系统编辑器中打开便签",
+    "notes.fontSize": "字号",
+    "settings.back": "返回"
+  },
+  "provider": {
+    "kind": "module",
+    "file": "provider.exe"
+  }
+}

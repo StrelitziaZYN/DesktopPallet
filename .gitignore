@@ -30,3 +30,12 @@ publish/widget-v3/system-resource/*
 !publish/widget-v3/clipboard/
 publish/widget-v3/clipboard/*
 !publish/widget-v3/clipboard/manifest.json
+!publish/widget-v3/focus-timer/
+publish/widget-v3/focus-timer/*
+!publish/widget-v3/focus-timer/manifest.json
+!publish/widget-v3/notes/
+publish/widget-v3/notes/*
+!publish/widget-v3/notes/manifest.json
+!publish/widget-v3/shiji/
+publish/widget-v3/shiji/*
+!publish/widget-v3/shiji/manifest.json

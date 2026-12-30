@@ -185,23 +185,27 @@ internal static class Program
         // 系统关机/注销：PostQuitMessage 让主机退出后由 host.Dispose 并发关闭 provider；
         // 不阻塞关机流程（每个托盘窗口的 WndProc 也会收到 WM_QUERYENDSESSION）。
         Win32.SetProcessShutdownParameters(0x3FF, 0);
+        UiThreadWatchdog.Start();
         while (Win32.GetMessageW(out var msg, IntPtr.Zero, 0, 0) > 0)
         {
+            long startTick = Environment.TickCount64;
+            UiThreadWatchdog.BeginMessage(msg.message, msg.hwnd, msg.wParam);
             Win32.TranslateMessage(ref msg);
             Win32.DispatchMessageW(ref msg);
+            UiThreadWatchdog.EndMessage(msg.message, msg.hwnd, msg.wParam, startTick);
         }
         host.Dispose();
         return 0;
     }
 
-    private static void AppendHostLog(string msg)
+    internal static void AppendHostLog(string msg)
     {
         if (!ConfigPaths.HostLogEnabled) return;
         try
         {
             Directory.CreateDirectory(ConfigPaths.RootDirectory);
             File.AppendAllText(ConfigPaths.HostLogFile,
-                $"{DateTime.Now:HH:mm:ss.fff} {msg}{Environment.NewLine}");
+                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {msg}{Environment.NewLine}");
         }
         catch { }
     }

@@ -99,6 +99,8 @@ internal sealed class DialogScene
     public bool CloseHover { get; set; }
     /// <summary>外延动作（区 1 取消 / 区 5 保存）是否绘制；声明式对话框开启。</summary>
     public bool ShowChromeActions { get; set; }
+    /// <summary>是否绘制文件夹浏览按钮（通用文本输入对话框关闭）。</summary>
+    public bool ShowBrowse { get; set; } = true;
     /// <summary>关闭按钮是否被按下。</summary>
     public bool ClosePressed { get; set; }
     /// <summary>标题栏物理高度（自绘一体化标题栏）。</summary>
@@ -109,7 +111,7 @@ internal sealed class DialogScene
 }
 
 /// <summary>对话框 D2D（HwndRenderTarget）自绘：Fluent 圆角编辑框、按钮与文字；文字输入由原生 EDIT 子窗口承担。</summary>
-internal sealed class DialogRenderer : IDisposable
+internal sealed partial class DialogRenderer : IDisposable
 {
     // 与托盘共用同一绘制引擎：进程级设备池 + D2D DeviceContext + DComp 合成交换链。
     private readonly GlassSurface _surface;
@@ -348,14 +350,17 @@ internal sealed class DialogRenderer : IDisposable
             Math.Max(1f, layout.EditBox.Width - 24f * sc), layout.EditBox.Height),
             light, textBrush, sc);
 
-        // 文件夹浏览按钮
-        DrawButtonBg(rt, layout.Browse, DialogButton.Browse, s, light, false, accent, radius, sc);
-        DrawButtonHover(layout.Browse, radius, DialogButton.Browse);
-        if (_glyphFormat != null)
+        // 文件夹浏览按钮（通用文本输入对话框不显示）
+        if (s.ShowBrowse)
         {
-            var glyphColor = light ? Fluent2.C(0x2B, 0x31, 0x3C) : Fluent2.C(0xE6, 0xEA, 0xF2);
-            var glyphBrush = Brush(rt, glyphColor);
-            rt.DrawText("\uE8B7", _glyphFormat, R(layout.Browse), glyphBrush);
+            DrawButtonBg(rt, layout.Browse, DialogButton.Browse, s, light, false, accent, radius, sc);
+            DrawButtonHover(layout.Browse, radius, DialogButton.Browse);
+            if (_glyphFormat != null)
+            {
+                var glyphColor = light ? Fluent2.C(0x2B, 0x31, 0x3C) : Fluent2.C(0xE6, 0xEA, 0xF2);
+                var glyphBrush = Brush(rt, glyphColor);
+                rt.DrawText("\uE8B7", _glyphFormat, R(layout.Browse), glyphBrush);
+            }
         }
 
         // 提示与错误

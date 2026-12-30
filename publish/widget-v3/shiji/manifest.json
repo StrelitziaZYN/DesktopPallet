@@ -1,0 +1,50 @@
+{
+  "id": "dp.shiji",
+  "name": "时记",
+  "description": "倒计时日清单：每项占一整行，名称左对齐、剩余天数右对齐；设置页可增删项、修改开始日期与两类提醒周期（每 N 天 / 每 X 年·月·日）。",
+  "author": "DesktopPallet",
+  "version": "1.0.0",
+  "kind": "shiji",
+  "icon": "time",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 63,
+  "columns": 4,
+  "rows": 4,
+  "intervalMs": 1000,
+  "ui": {
+    "title": "时记",
+    "icon": "time",
+    "showSettingsButton": true,
+    "emptyText": "暂无倒计时日 · 左下设置添加",
+    "primitives": [
+      {
+        "type": "text",
+        "text": "时记",
+        "spanCols": 4,
+        "spanRows": 1
+      }
+    ]
+  },
+  "texts": {
+    "shiji.title": "时记",
+    "shiji.settingsTitle": "时记 · 设置",
+    "shiji.mainStatus": "按剩余天数升序",
+    "shiji.settingsStatus": "开始日期与周期 · 保存生效",
+    "shiji.empty": "暂无倒计时日 · 左下设置添加",
+    "shiji.add": "增加倒计时日",
+    "shiji.save": "保存并返回",
+    "shiji.back": "返回（放弃未保存修改）",
+    "shiji.startDateLabel": "开始日期",
+    "shiji.freeLabel": "自由日期提醒：每",
+    "shiji.cycleLabel": "每 X 提醒：每",
+    "shiji.daysSuffix": "天提醒",
+    "shiji.unitSuffix": "提醒",
+    "shiji.delHint": "点击一次标记删除，再点一次确认",
+    "shiji.delConfirm": "再次点击删除"
+  },
+  "provider": {
+    "kind": "module",
+    "file": "provider.exe"
+  }
+}

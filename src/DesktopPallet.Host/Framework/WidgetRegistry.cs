@@ -25,6 +25,11 @@ internal sealed class WidgetRegistry : IDisposable
         public required WidgetPackageManifest Manifest { get; init; }
         /// <summary>自带 provider 的实现文件路径（native）；为空表示进程内声明式路径。</summary>
         public string? ProviderExePath { get; init; }
+        /// <summary>
+        /// 方案 A：模块载体（kind: "module"）的指派模块 id；非空时宿主拉起共享底座 provider-host.exe
+        /// 并传 --module &lt;id&gt;，与 native 同走 ExternalProvider 管道，不解包 provider.exe。
+        /// </summary>
+        public string? ModuleId { get; init; }
     }
 
     private readonly Dictionary<string, IWidgetComponent> _components = new(StringComparer.OrdinalIgnoreCase);
@@ -35,6 +40,12 @@ internal sealed class WidgetRegistry : IDisposable
     private readonly string _widgetsRoot;
     private bool _disposed;
 
+    /// <summary>
+    /// 方案 A：共享底座 provider-host.exe 的路径（宿主同目录）。存在时官方 module 承运插件优先走共享底座；
+    /// 缺失时不静默降级到 native，对应插件明确报「provider-host 不可用」（只增不改的显式版本协商）。
+    /// </summary>
+    public string? ProviderHostPath { get; }
+
     public IReadOnlyDictionary<string, IWidgetComponent> Components => _components;
     public IReadOnlyList<string> LoadErrors => _errors;
     public string WidgetsRoot => _widgetsRoot;
@@ -44,6 +55,8 @@ internal sealed class WidgetRegistry : IDisposable
         _hostContext = hostContext;
         _log = log ?? (_ => { });
         _widgetsRoot = Path.Combine(appDirectory, WidgetAbi.WidgetsDirectory);
+        string hostExe = Path.Combine(appDirectory, "provider-host.exe");
+        ProviderHostPath = File.Exists(hostExe) ? hostExe : null;
     }
 
     /// <summary>扫描 widgets/ 下的 .zip 包与声明式开发目录并登记（不执行任何脚本）。</summary>
@@ -102,20 +115,19 @@ internal sealed class WidgetRegistry : IDisposable
             }
             if (RejectLintErrors(manifest, name)) return;
 
-            string? providerExe = ExtractProviderExe(manifest, zipEntry => ReadZipEntry(packagePath, zipEntry));
-            if (manifest.Provider != null && !string.IsNullOrWhiteSpace(manifest.Provider.Kind)
-                && !string.Equals(manifest.Provider.Kind, "declarative", StringComparison.OrdinalIgnoreCase)
-                && providerExe == null)
+            var provider = ResolveProvider(manifest, name, zipEntry => ReadZipEntry(packagePath, zipEntry));
+            if (provider.Rejected) return;
+            _templates[manifest.Id] = new PackageTemplate
             {
-                _errors.Add($"{name}: provider '{manifest.Provider.Kind}' 未启用或实现文件缺失（{manifest.Provider.File}）");
-                _log($"package {name} rejected: provider '{manifest.Provider.Kind}' not available");
-                return;
-            }
-            _templates[manifest.Id] = new PackageTemplate { Manifest = manifest, ProviderExePath = providerExe };
-            if (providerExe != null)
+                Manifest = manifest,
+                ProviderExePath = provider.ExePath,
+                ModuleId = provider.ModuleId,
+            };
+            if (provider.ExePath != null || provider.ModuleId != null)
             {
-                // 自带 provider 的插件：实例由 ExternalProvider 按需创建，不再注册进程内声明式组件。
-                _log($"widget loaded: {manifest.Id} ({manifest.Kind}) native-provider from {packagePath}");
+                // 自带 provider 的插件（native / module）：实例由 ExternalProvider 按需创建，不再注册进程内声明式组件。
+                string tier = provider.ModuleId != null ? "module" : "native";
+                _log($"widget loaded: {manifest.Id} ({manifest.Kind}) {tier}-provider from {packagePath}");
                 return;
             }
             var component = DeclarativeWidgetComponent.TryCreate(manifest, _hostContext, _log);
@@ -158,19 +170,19 @@ internal sealed class WidgetRegistry : IDisposable
             }
             if (RejectLintErrors(manifest, dirName)) return;
 
-            string? providerExe = ExtractProviderExe(manifest,
+            var provider = ResolveProvider(manifest, dirName,
                 rel => File.Exists(Path.Combine(dir, rel)) ? File.ReadAllBytes(Path.Combine(dir, rel)) : null);
-            if (manifest.Provider != null && !string.IsNullOrWhiteSpace(manifest.Provider.Kind)
-                && !string.Equals(manifest.Provider.Kind, "declarative", StringComparison.OrdinalIgnoreCase)
-                && providerExe == null)
+            if (provider.Rejected) return;
+            _templates[manifest.Id] = new PackageTemplate
             {
-                _errors.Add($"{dirName}: provider '{manifest.Provider.Kind}' 未启用或实现文件缺失（{manifest.Provider.File}）");
-                return;
-            }
-            _templates[manifest.Id] = new PackageTemplate { Manifest = manifest, ProviderExePath = providerExe };
-            if (providerExe != null)
+                Manifest = manifest,
+                ProviderExePath = provider.ExePath,
+                ModuleId = provider.ModuleId,
+            };
+            if (provider.ExePath != null || provider.ModuleId != null)
             {
-                _log($"widget loaded: {manifest.Id} ({manifest.Kind}) native-provider from {manifestPath}");
+                string tier = provider.ModuleId != null ? "module" : "native";
+                _log($"widget loaded: {manifest.Id} ({manifest.Kind}) {tier}-provider from {manifestPath}");
                 return;
             }
             var component = DeclarativeWidgetComponent.TryCreate(manifest, _hostContext, _log);
@@ -196,7 +208,7 @@ internal sealed class WidgetRegistry : IDisposable
             Rows = cfg.Rows,
         };
         IWidgetComponent? cmp;
-        if (tpl.ProviderExePath != null)
+        if (tpl.ProviderExePath != null || tpl.ModuleId != null)
         {
             // 插件自带 provider：宿主只启动进程并转发冻结契约，不认识任何具体能力。
             var descriptor = new WidgetDescriptor
@@ -210,16 +222,19 @@ internal sealed class WidgetRegistry : IDisposable
                 Rows = tpl.Manifest.Rows,
                 IntervalMs = tpl.Manifest.IntervalMs,
             }.Normalize();
-            var ext = new ExternalProvider(tpl.ProviderExePath,
+            // module 载体：拉起共享底座 provider-host.exe 并传 --module <id>；native：自带 provider.exe。
+            string exePath = tpl.ModuleId != null ? ProviderHostPath! : tpl.ProviderExePath!;
+            string tier = tpl.ModuleId != null ? "module-provider" : "native-provider";
+            var ext = new ExternalProvider(exePath,
                 JsonSerializer.Serialize(tpl.Manifest, PackageJsonContext.Default.WidgetPackageManifest),
                 JsonSerializer.Serialize(instance, ExternalProviderJsonContext.Default.WidgetInstanceConfig),
-                tpl.Manifest.Version, "native-provider", _hostContext.DpiScale, _hostContext.Theme, log,
-                instanceId: cfg.Id);
-            var adapter = new WidgetProviderAdapter(ext, descriptor, tpl.Manifest.Version, "native-provider",
+                tpl.Manifest.Version, tier, _hostContext.DpiScale, _hostContext.Theme, log,
+                instanceId: cfg.Id, moduleId: tpl.ModuleId ?? "");
+            var adapter = new WidgetProviderAdapter(ext, descriptor, tpl.Manifest.Version, tier,
                 cfg.Columns, cfg.Rows, _hostContext.DpiScale, _hostContext.Theme);
             ext.EffectRequested += e => { e.InstanceId = cfg.Id; adapter.RequestEffect(e); };
             cmp = adapter;
-            log($"external provider started: {descriptor.Id} instance={cfg.Id}");
+            log($"external provider started: {descriptor.Id} instance={cfg.Id} ({tier})");
         }
         else
         {
@@ -229,16 +244,66 @@ internal sealed class WidgetRegistry : IDisposable
         return cmp;
     }
 
+    private readonly record struct ProviderResolution(bool Rejected, string? ExePath, string? ModuleId);
+
+    /// <summary>
+    /// 解析 manifest.provider 声明并决定载体：
+    /// native  → 解包自带实现文件（既有路径，零改动）；
+    /// module  → 不解包、不落盘，指派共享底座 provider-host.exe 并传模块 id（方案 A）；
+    /// declarative/省略 → null（进程内声明式）。
+    /// </summary>
+    private ProviderResolution ResolveProvider(WidgetPackageManifest manifest, string name,
+        Func<string, byte[]?> readFile)
+    {
+        var spec = manifest.Provider;
+        if (spec == null) return default;
+        string kind = (spec.Kind ?? "").Trim().ToLowerInvariant();
+        if (kind.Length == 0 || kind == "declarative") return default;
+        if (kind == "script")
+        {
+            // 预留：script provider（QuickJS）本阶段不启用；不回落 builtin，也不静默按声明式加载。
+            _errors.Add($"{name}: provider 'script' 未启用（预留载体）");
+            return new ProviderResolution(Rejected: true, null, null);
+        }
+        if (kind == "module")
+        {
+            if (ProviderHostPath == null)
+            {
+                _errors.Add($"{name}: provider 'module' 需要共享底座 provider-host.exe（宿主同目录未找到）");
+                _log($"widget {name} rejected: provider-host.exe missing for module carrier");
+                return new ProviderResolution(Rejected: true, null, null);
+            }
+            // 版本协商（只增不改）：manifest 声明 minRuntimeVersion 时，与 provider-host 运行时版本比对，
+            // 不足则明确报错，不静默回落声明式或 native。
+            if (!string.IsNullOrWhiteSpace(spec.MinRuntimeVersion)
+                && !RuntimeSatisfies(spec.MinRuntimeVersion, out string hostVersion))
+            {
+                _errors.Add($"{name}: provider.minRuntimeVersion {spec.MinRuntimeVersion} 不满足共享底座版本（provider-host {hostVersion}）");
+                _log($"widget {name} rejected: minRuntimeVersion {spec.MinRuntimeVersion} > provider-host {hostVersion}");
+                return new ProviderResolution(Rejected: true, null, null);
+            }
+            return new ProviderResolution(false, null, manifest.Id);
+        }
+        if (kind != "native")
+        {
+            _errors.Add($"{name}: provider '{spec.Kind}' 未知实现形态（允许 declarative / native / module / script）");
+            return new ProviderResolution(Rejected: true, null, null);
+        }
+        string? providerExe = ExtractProviderExe(manifest, readFile);
+        if (providerExe == null)
+        {
+            _errors.Add($"{name}: provider '{spec.Kind}' 未启用或实现文件缺失（{spec.File}）");
+            _log($"widget {name} rejected: provider '{spec.Kind}' not available");
+            return new ProviderResolution(Rejected: true, null, null);
+        }
+        return new ProviderResolution(false, providerExe, null);
+    }
+
     /// <summary>按 manifest.provider 声明提取包内实现文件；未声明或 declarative 时返回 null。</summary>
     private static string? ExtractProviderExe(WidgetPackageManifest manifest, Func<string, byte[]?> readFile)
     {
         var spec = manifest.Provider;
         if (spec == null) return null;
-        if (string.Equals(spec.Kind, "script", StringComparison.OrdinalIgnoreCase))
-        {
-            // 预留：script provider（QuickJS）本阶段不启用；不回落 builtin，也不静默按声明式加载。
-            return null;
-        }
         if (!string.Equals(spec.Kind, "native", StringComparison.OrdinalIgnoreCase)) return null;
         string rel = (spec.File ?? "").Replace('\\', '/').TrimStart('/');
         if (rel.Length == 0) return null;
@@ -250,6 +315,34 @@ internal sealed class WidgetRegistry : IDisposable
         try { File.WriteAllBytes(path, bytes); }
         catch { if (!File.Exists(path)) throw; } // 已运行的同名实现保持原文件
         return path;
+    }
+
+    /// <summary>
+    /// provider-host 共享底座的运行时常量（与 DesktopPallet.ProviderHost.Program.RuntimeVersion 同源；
+    /// 独立 exe，宿主不引用其程序集，故以常量镜像一份，版本升级时两处同步）。
+    /// </summary>
+    public const string ProviderHostVersion = "1.0.0";
+
+    /// <summary>
+    /// provider.minRuntimeVersion（三段式）与 provider-host 运行时版本的比对。
+    /// </summary>
+    private static bool RuntimeSatisfies(string minRuntimeVersion, out string hostVersion)
+    {
+        hostVersion = ProviderHostVersion;
+        return CompareVersions(hostVersion, minRuntimeVersion) >= 0;
+    }
+
+    private static int CompareVersions(string a, string b)
+    {
+        var pa = a.Split('.');
+        var pb = b.Split('.');
+        for (int i = 0; i < 3; i++)
+        {
+            int va = i < pa.Length && int.TryParse(pa[i], out var x) ? x : 0;
+            int vb = i < pb.Length && int.TryParse(pb[i], out var y) ? y : 0;
+            if (va != vb) return va.CompareTo(vb);
+        }
+        return 0;
     }
 
     private static byte[]? ReadZipEntry(string packagePath, string rel)
@@ -285,7 +378,8 @@ internal sealed class WidgetRegistry : IDisposable
                 Rows = m.Rows,
                 IntervalMs = m.IntervalMs,
             }.Normalize();
-            string tier = kv.Value.ProviderExePath != null ? "native-provider" : "declarative-host";
+            string tier = kv.Value.ModuleId != null ? "module-provider"
+                : kv.Value.ProviderExePath != null ? "native-provider" : "declarative-host";
             list.Add((d, m.Version, tier));
         }
         return list;

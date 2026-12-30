@@ -65,6 +65,7 @@ internal sealed class ResidentHost : IDisposable
             _tray.ExitRequested += () => Win32.PostQuitMessage(0);
             _tray.ConfigChanged += OnTrayConfigChanged;
             _tray.ShellNotify += OnShellNotify;
+            _tray.DebugLogToggleRequested += OnDebugLogToggleRequested;
         }
         catch (Exception ex)
         {
@@ -165,9 +166,15 @@ internal sealed class ResidentHost : IDisposable
         if (Interlocked.Exchange(ref _iconCheckInFlight, 1) != 0) return;
         _ = Task.Run(() =>
         {
+            long start = Environment.TickCount64;
+            Program.AppendHostLog("icon-check-begin");
             try { CheckIconSignature(); }
-            catch { }
-            finally { Interlocked.Exchange(ref _iconCheckInFlight, 0); }
+            catch (Exception ex) { Program.AppendHostLog("icon-check-fail: " + ex.Message); }
+            finally
+            {
+                Program.AppendHostLog($"icon-check-end: {Environment.TickCount64 - start}ms");
+                Interlocked.Exchange(ref _iconCheckInFlight, 0);
+            }
         });
     }
 
@@ -627,11 +634,13 @@ internal sealed class ResidentHost : IDisposable
     {
         if (_disposed) return;
         // 重入（例如重载期间的嵌套消息/配置保存再次请求重载）不直接丢弃，而是置 pending 等当前轮结束后补跑
-        if (_reloading) { _reloadPending = true; return; }
+        if (_reloading) { _reloadPending = true; Program.AppendHostLog("reload-reentrant: pending=true"); return; }
         _reloading = true;
+        long start = Environment.TickCount64;
+        int guard = 0;
+        Program.AppendHostLog("reload-begin");
         try
         {
-            int guard = 0;
             do
             {
                 _reloadPending = false;
@@ -643,6 +652,7 @@ internal sealed class ResidentHost : IDisposable
         finally
         {
             _reloading = false;
+            Program.AppendHostLog($"reload-end: {Environment.TickCount64 - start}ms rounds={guard}");
         }
     }
 
@@ -865,6 +875,22 @@ internal sealed class ResidentHost : IDisposable
     /// <summary>托盘设置入口「更改路径」：与 pickFolder 效果共用 HostActions.OpenDialog。</summary>
     private void OnChangePathRequested(string id) => _actions.OpenDialog(DialogMode.ChangePath, id);
 
+    /// <summary>任务栏右键菜单「调试日志」：即时切换运行状态并持久化标记，重启后沿用。</summary>
+    private void OnDebugLogToggleRequested()
+    {
+        if (ConfigPaths.HostLogEnabled)
+        {
+            Program.AppendHostLog("debug-log: disabled");
+            ConfigPaths.SetHostLogEnabled(false);
+        }
+        else
+        {
+            ConfigPaths.SetHostLogEnabled(true);
+            UiThreadWatchdog.Reset();
+            Program.AppendHostLog("debug-log: enabled");
+        }
+    }
+
     private void OnBootToggleRequested(bool enabled)
     {
         try
@@ -907,18 +933,8 @@ internal sealed class ResidentHost : IDisposable
 
     private static void WriteLog(string message)
     {
-        // 发布版默认不写 host.log；需排查时设 DESKTOPPALLET_LOG=1。
-        if (!ConfigPaths.HostLogEnabled) return;
-        try
-        {
-            Directory.CreateDirectory(ConfigPaths.RootDirectory);
-            File.AppendAllText(ConfigPaths.HostLogFile,
-                $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {message}{Environment.NewLine}");
-        }
-        catch
-        {
-            // 日志失败不影响主流程
-        }
+        // 发布版默认不写 host.log；由任务栏右键菜单「调试日志」、DESKTOPPALLET_LOG=1 或 host.log.debug 标记开启。
+        Program.AppendHostLog(message);
     }
 
     public void Dispose()

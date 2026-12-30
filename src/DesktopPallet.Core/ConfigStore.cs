@@ -61,10 +61,38 @@ public static class ConfigPaths
     /// </summary>
     public static string HostLogFile => Path.Combine(RootDirectory, "host.log");
 
-    /// <summary>运行日志开关：默认关闭（发布版不产生 host.log）；需排查时设环境变量 DESKTOPPALLET_LOG=1。</summary>
-    public static bool HostLogEnabled =>
-        string.Equals(Environment.GetEnvironmentVariable("DESKTOPPALLET_LOG"), "1", StringComparison.Ordinal)
-        || string.Equals(Environment.GetEnvironmentVariable("DESKTOPPALLET_LOG"), "true", StringComparison.OrdinalIgnoreCase);
+    /// <summary>运行日志开关：默认关闭（发布版不产生 host.log）。
+    /// 启动时可由环境变量 DESKTOPPALLET_LOG=1 或 &lt;RootDirectory&gt;\host.log.debug 标记开启；
+    /// 运行期由任务栏右键菜单「调试日志」即时切换，状态持久化到 host.log.debug 标记。</summary>
+    private static int _hostLogEnabled = ResolveHostLogEnabled() ? 1 : 0;
+
+    public static bool HostLogEnabled => Volatile.Read(ref _hostLogEnabled) != 0;
+
+    private static bool ResolveHostLogEnabled()
+    {
+        var env = Environment.GetEnvironmentVariable("DESKTOPPALLET_LOG");
+        if (string.Equals(env, "1", StringComparison.Ordinal)
+            || string.Equals(env, "true", StringComparison.OrdinalIgnoreCase)) return true;
+        try { return File.Exists(Path.Combine(RootDirectory, "host.log.debug")); }
+        catch { return false; }
+    }
+
+    /// <summary>运行期切换调试日志并持久化标记，返回切换后的状态。</summary>
+    public static bool SetHostLogEnabled(bool enabled)
+    {
+        try
+        {
+            string marker = Path.Combine(RootDirectory, "host.log.debug");
+            if (enabled) File.WriteAllText(marker, "");
+            else if (File.Exists(marker)) File.Delete(marker);
+        }
+        catch
+        {
+            // 标记写入失败不影响内存开关
+        }
+        Volatile.Write(ref _hostLogEnabled, enabled ? 1 : 0);
+        return enabled;
+    }
 
     private static string ResolveAppDirectory()
     {

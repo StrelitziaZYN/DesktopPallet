@@ -75,22 +75,58 @@ internal sealed partial class WidgetRenderer
     }
 
     /// <summary>
-    /// 通用控件绘制（框架中立）：组件在元素上声明 control=toggle/button/status 时，
-    /// 渲染器按控件的通用外观绘制——开关（Value≥0.5 开）、按钮（Text 标签）、状态标签（Text）。
-    /// 渲染器不认识任何业务语义，只做外观与状态呈现；命中/悬停由条目表与元素命令统一处理。
+    /// 通用控件绘制（框架中立）：组件在元素上声明 control=toggle/button/status/radio/input/date/dropdown/label 时，
+    /// 渲染器按控件的通用外观绘制；行内文本一律垂直居中，命中/悬停由条目表与元素命令统一处理。
+    /// 渲染器不认识任何业务语义，只做外观与状态呈现。
     /// </summary>
     private void DrawGenericControl(ID2D1DeviceContext dc, WidgetScene s, WidgetSceneElement el,
-        string control, float x, float y, float w, float h, ID2D1Brush textBrush, float scale)
+        string control, float x, float y, float w, float h, ID2D1Brush textBrush, float scale,
+        int itemIndex = -1, int elIndex = -1)
     {
         bool light = s.IsLight;
         float s2 = Math.Max(0.5f, scale);
+        float fs = el.FontScale > 0f ? el.FontScale : 1f;
         Color4 accent = Fluent2.C(s.AccentR, s.AccentG, s.AccentB);
+        var (anchorH, _) = WidgetGridLayout.ParseAnchor(el.CellAnchor);
+
+        // 控件框（input/date/dropdown）共用底纹、边框与垂直居中文本；可选右侧图标字形。
+        void DrawBox(string glyph, float glyphW)
+        {
+            float r = 5f * s2;
+            dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), r, r),
+                Brush(dc, light ? Fluent2.C(255, 255, 255, 220) : Fluent2.C(0x2D, 0x2D, 0x2D, 220)));
+            dc.DrawRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), r, r),
+                Brush(dc, light ? Fluent2.C(0, 0, 0, 38) : Fluent2.C(255, 255, 255, 48)), 1f * s2);
+            float padL = 5f * s2, padR = 5f * s2 + glyphW;
+            var fmt = GetRowTextFormat(fs, s2, control == "date" ? 1 : 0);
+            if (el.Text.Length > 0)
+                dc.DrawText(el.Text, fmt, new Rect(x + padL, y, Math.Max(1f, w - padL - padR), h), textBrush);
+            // 控件内图标与行内文字同量级，不复用大号主图标格式（_glyphFormat），避免撑破控件框。
+            var glyphFmt = _btnGlyphSmallFormat ?? _glyphFormat;
+            if (glyph.Length > 0 && glyphFmt != null)
+                dc.DrawText(glyph, glyphFmt,
+                    new Rect(x + w - padR + 1f * s2, y, Math.Max(1f, glyphW - 2f * s2), h),
+                    Brush(dc, Fluent2.TextSecondary(light)));
+            // 原位编辑光标：与当前帧编辑态同源（仅绘制在未提交的输入控件内）
+            var edit = s.InlineEdit;
+            if (edit != null && edit.ItemIndex == itemIndex && edit.ElIndex == elIndex && edit.CaretVisible)
+            {
+                int caret = Math.Clamp(edit.Caret, 0, el.Text.Length);
+                float prefixW = caret > 0 ? MeasureTextWidth(el.Text[..caret], fmt) : 0f;
+                float caretX = control == "date"
+                    ? x + (w - glyphW) / 2f - MeasureTextWidth(el.Text, fmt) / 2f + prefixW
+                    : x + padL + prefixW;
+                caretX = Math.Clamp(caretX, x + padL, x + Math.Max(padL, w - padR));
+                dc.FillRectangle(new Rect(caretX, y + 4f * s2, Math.Max(1f, 1.2f * s2), Math.Max(1f, h - 8f * s2)),
+                    Brush(dc, accent));
+            }
+        }
+
         switch (control)
         {
             case "toggle":
             {
                 bool on = el.Value >= 0.5f;
-                // 控件尺寸由元素矩形决定（矩形即控件槽位，可随合并单元格区域自适应）。
                 float tw = Math.Max(1f, w), th = Math.Max(1f, h);
                 float r = th / 2f;
                 var track = Brush(dc, on ? accent : Fluent2.ControlTrack(light));
@@ -117,19 +153,47 @@ internal sealed partial class WidgetRenderer
                 break;
             }
             case "status":
+            case "label":
             {
                 string label = el.Text ?? "";
-                if (label.Length > 0 && _subFormat != null)
+                if (label.Length > 0)
                 {
-                    // 对齐由元素 cellAnchor 的水平方向决定（*Left / *Right / center）。
-                    var (ah, _) = WidgetGridLayout.ParseAnchor(el.CellAnchor);
-                    var fmt = ah == 0 ? (_subLeftFormat ?? _subFormat)
-                        : ah == 2 ? (_subRightFormat ?? _subFormat) : _subFormat;
-                    var sb = Brush(dc, el.Value >= 0.5f ? accent : Fluent2.TextSecondary(light));
+                    var fmt = GetRowTextFormat(fs, s2, anchorH == 0 ? 0 : anchorH == 2 ? 2 : 1);
+                    var sb = control == "status" && el.Value >= 0.5f
+                        ? Brush(dc, accent) : (control == "label" ? textBrush
+                            : Brush(dc, Fluent2.TextSecondary(light)));
                     dc.DrawText(label, fmt, new Rect(x, y, w, h), sb);
                 }
                 break;
             }
+            case "radio":
+            {
+                bool on = el.Value >= 0.5f;
+                float d = Math.Min(Math.Max(6f, h - 4f * s2), 14f * s2);
+                float cy = y + (h - d) / 2f;
+                var circle = new Ellipse(new Vector2(x + d / 2f, cy + d / 2f), d / 2f, d / 2f);
+                dc.DrawEllipse(circle, Brush(dc, on ? accent : Fluent2.TextSecondary(light)), 1.2f * s2);
+                if (on)
+                {
+                    var inner = new Ellipse(new Vector2(x + d / 2f, cy + d / 2f), d * 0.27f, d * 0.27f);
+                    dc.FillEllipse(inner, Brush(dc, accent));
+                }
+                float tx = x + d + 6f * s2;
+                if (el.Text.Length > 0)
+                    dc.DrawText(el.Text, GetRowTextFormat(fs, s2, 0),
+                        new Rect(tx, y, Math.Max(1f, w - (tx - x)), h), textBrush);
+                break;
+            }
+            case "input":
+                DrawBox("", 0f);
+                break;
+            case "date":
+                DrawBox("\uE787", 12f * s2);
+                break;
+            case "dropdown":
+                // 箭头使用 Segoe Fluent / MDL2 图标字形，避免正文文字字体显示缺字方框。
+                DrawBox("\uE70D", 12f * s2);
+                break;
         }
     }
 
@@ -310,5 +374,44 @@ internal sealed partial class WidgetRenderer
         byte ta = (byte)Math.Round(255f * _toastOpacity);
         using (var text = dc.CreateSolidColorBrush(s.IsLight ? Fluent2.C(255, 255, 255, ta) : Fluent2.C(28, 30, 38, ta)))
             dc.DrawText(_toastText, _toastFormat, new Rect(rect.X, rect.Y, rect.Width, rect.Height), text);
+    }
+
+    /// <summary>绘制通用 dropdown 浮层：候选项按 DrawButtonBg 登记 DisplayList Button，命中与悬停同源。</summary>
+    private void DrawDropdownPopover(ID2D1DeviceContext dc, WidgetScene s, float scale,
+        float ox, float oy, float w, float h, ID2D1Brush textBrush)
+    {
+        var pop = s.DropdownPopover!;
+        if (pop.Options.Count <= 0 || pop.Options.Count > TrayButton.DropdownMax) return;
+        pop.OptionRects.Clear();
+        float itemH = 28f * scale, pad = 6f * scale;
+        float optionW = Math.Max(72f * scale, pop.Anchor.Width);
+        float px = Math.Clamp(pop.Anchor.X, ox + 4f * scale, Math.Max(ox + 4f * scale, ox + w - optionW - 4f * scale));
+        float ph = pop.Options.Count * itemH + pad * 2f;
+        float py = pop.Anchor.Bottom + 4f * scale;
+        if (py + ph > oy + h - 4f * scale)
+            py = Math.Max(oy + 4f * scale, pop.Anchor.Y - ph - 4f * scale);
+        var panel = new System.Drawing.RectangleF(px, py, optionW, ph);
+        pop.Panel = panel;
+        float r = 8f * scale;
+        dc.FillRoundedRectangle(new RoundedRectangle(panel, r, r),
+            Brush(dc, s.IsLight ? Fluent2.C(255, 255, 255, 245) : Fluent2.C(36, 38, 46, 248)));
+        dc.DrawRoundedRectangle(new RoundedRectangle(panel, r, r),
+            Brush(dc, s.IsLight ? Fluent2.C(0, 0, 0, 36) : Fluent2.C(255, 255, 255, 46)), 1f * scale);
+        for (int i = 0; i < pop.Options.Count; i++)
+        {
+            var rect = new System.Drawing.RectangleF(px + pad, py + pad + i * itemH, optionW - pad * 2f, itemH);
+            pop.OptionRects.Add(rect);
+            int id = TrayButton.DropdownBase + i;
+            var st = new DisplayEntryState(s.HoverButton == id, s.PressedButton == id,
+                !string.IsNullOrWhiteSpace(pop.CommandId));
+            _display.Add(DisplayIds.ButtonBase + id, DisplayEntryKind.Button, rect,
+                $"tray:dropdown:{id}", st, id);
+            if (st.Hovered || st.Pressed)
+                _display.AddPaint(new DisplayPaint(DisplayPaintKind.ButtonFeedback, rect, DisplayLayer.Chrome,
+                    Fluent2.SubtlePressed(s.IsLight), Radius: 6f * scale, State: st, AlphaScale: 0.8f));
+            if (_buttonFormat != null)
+                dc.DrawText(pop.Options[i], _buttonFormat,
+                    new Rect(rect.X + 8f * scale, rect.Y, rect.Width - 16f * scale, rect.Height), textBrush);
+        }
     }
 }

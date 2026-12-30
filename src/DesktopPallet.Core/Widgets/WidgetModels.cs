@@ -83,6 +83,13 @@ public sealed class WidgetFrame
     public bool ShowSettingsButton { get; set; } = true;
 
     /// <summary>
+    /// 区 7 左下角入口的通用图标与命令覆盖（只增不改，框架中立）：非空时宿主以该图标绘制，
+    /// 点击回传 SettingsButtonCommandId 而非固定 "settings"（如设置页把左下入口变为保存）。
+    /// </summary>
+    public string SettingsButtonIcon { get; set; } = "";
+    public string SettingsButtonCommandId { get; set; } = "";
+
+    /// <summary>
     /// 功能区预览字号调节声明（框架中立，可选）：非空时宿主在右下外延区（区 5）提供入口与浮动拖拉条，
     /// 拖动实时作用于预览区通用样式排版；值由组件自行持久化（每实例隔离），宿主在值稳定后回传 CommandId。
     /// 宿主只解释「字号倍率」这一通用显示参数，不认识任何组件业务语义。
@@ -100,6 +107,13 @@ public sealed class WidgetFrame
     public double ContentHeight { get; set; }
     /// <summary>本帧声明的纵向滚动条（通用声明，可选）：宿主按内容帧给定几何以统一外观绘制并登记命中。</summary>
     public List<WidgetFrameScrollbar> Scrollbars { get; set; } = new();
+
+    /// <summary>
+    /// 左外延区「按行按钮列」（框架中立，可选）：组件为每一行声明一个按钮锚点 Y（相对功能区内容顶部，
+    /// 随滚动偏移同步平移），宿主在左外延带按该锚点垂直居中绘制并按 DisplayList 同源命中。
+    /// 典型用途为逐行删除/操作按钮；宿主只解释通用几何与危险态外观，不认识业务语义。
+    /// </summary>
+    public List<WidgetFrameExtensionButton> ExtensionButtons { get; set; } = new();
 
     /// <summary>空列表文案（可选）；为空时外部组件显示中性英文兜底。</summary>
     public string EmptyText { get; set; } = "";
@@ -128,6 +142,25 @@ public sealed class WidgetFrameScrollbar
     public double ThumbLength { get; set; }
     /// <summary>滑块位置比例 0..1（0 = 顶部，1 = 底部）。</summary>
     public double Value { get; set; }
+}
+
+/// <summary>左外延区按行按钮声明（框架中立）：按锚点 Y 与功能区内容行对齐。</summary>
+public sealed class WidgetFrameExtensionButton
+{
+    /// <summary>外延区键（当前支持 "left"；其它值忽略）。</summary>
+    public string Slot { get; set; } = "left";
+    /// <summary>0 基行号：≥0 时宿主按内容行几何（含滚动）自动对齐行中心，无需组件感知像素。</summary>
+    public int Row { get; set; } = -1;
+    /// <summary>行内容中心相对功能区显示区顶部的物理像素 Y（Row &lt; 0 时使用，未扣滚动偏移）。</summary>
+    public double AnchorY { get; set; }
+    /// <summary>图标别名（Core 解析为字形）。</summary>
+    public string Icon { get; set; } = "";
+    /// <summary>点击回传给组件的命令 id；为空表示不参与命中。</summary>
+    public string CommandId { get; set; } = "";
+    /// <summary>可选悬停提示。</summary>
+    public string Tooltip { get; set; } = "";
+    /// <summary>通用外观色调："danger" 为红底提醒态（如二次确认删除）；空为中性。</summary>
+    public string Tone { get; set; } = "";
 }
 
 /// <summary>外框槽位声明：由 widget 指定槽位图标与点击回传命令，Core 负责定位与绘制。</summary>
@@ -294,9 +327,16 @@ public sealed class WidgetFrameElement
     /// <summary>
     /// 通用控件语义（只增不改，框架中立）：元素按控件的通用外观绘制，框架只按枚举解释、不认识业务语义。
     /// 取值："toggle"（开关：Value≥0.5 为开）、"button"（按钮：Text 为标签）、"status"（纯状态标签：Text 为文本）、
+    /// "radio"（单选框：Value≥0.5 为选中，Text 为标签）、"input"（原位编辑文本：点击由宿主就地接收键盘输入，
+    /// Enter 提交后以 CommandId 携带新值回传）、"date"（日期：点击打开宿主八区日历对话框，选日期后以 CommandId
+    /// 携带 yyyy-MM-dd 回传）、"label"（垂直居中静态文本）、"dropdown"（下拉选择：Options 列出候选项，
+    /// 选择后以 CommandId 携带选中项回传）；
     /// 空/省略时沿用原有「文本 + 图标 + 数值」渲染。
     /// </summary>
     public string Control { get; set; } = "";
+
+    /// <summary>dropdown 控件的候选项列表（框架中立）。</summary>
+    public List<string>? Options { get; set; }
     /// <summary>
     /// 值字段的常驻后缀（只增不改，框架中立）：非空时该数值元素（如设置页的 select 当前值）
     /// 渲染为「数值字段 + 单位字段」的组合——本元素文本为数值字段，本属性为紧随其后固定不变的
@@ -506,6 +546,7 @@ public sealed class WidgetResult
 [JsonSerializable(typeof(WidgetFrame))]
 [JsonSerializable(typeof(WidgetFrameItem))]
 [JsonSerializable(typeof(WidgetFrameSlot))]
+[JsonSerializable(typeof(WidgetFrameExtensionButton))]
 [JsonSerializable(typeof(WidgetTextStyle))]
 [JsonSerializable(typeof(WidgetFontScaleSpec))]
 [JsonSerializable(typeof(WidgetCommand))]
