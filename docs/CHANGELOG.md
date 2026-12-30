@@ -11,9 +11,20 @@
 | `z` | patch | UI 小改动、修复问题 |
 
 - 提交标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前版本为 `V0.5.2`（待机唤醒假死修复 + 悬停高光响应修复）。
+- 当前版本为 `V0.6.0`（provider-host 共享底座方案 A + 交互/托盘优化）。
 
 ## 更新日志
+
+### V0.6.0（2026-12-30）
+
+- **provider-host 共享运行时底座（方案 A，§4 项 1–6 全部落地）**：新增 `DesktopPallet.ProviderHost`（AOT 单文件 `provider-host.exe`，`ModuleDescriptor{Id, Factory}` 注册表编入 7 个官方模块）；`manifest.provider` 扩展 `kind: "module"` 与 `minRuntimeVersion`；`WidgetRegistry` 对 module 载体不解包、直接拉起 `provider-host --module <id>`，底座缺失或版本不足显式报错拒绝（不静默回落）；`ExternalProvider` 支持 `--module`；官方 7 个 zip 切 `module` 载体；`provider-host.exe` 随宿主部署，`providers/` 下 7 份 `provider.exe` 副本删除（30 M → 29 K）。
+- **通用声明式引擎去业务命名（§4 项 5）**：`AppendPerfPrimitive`→`AppendSourcedPrimitive`（`source=sourced`）、`AppendPerfItemsSettings`→`AppendSourcedItemsSettings`（`type=sourcedItems`）、`IsPlaying`→`IsRunning`+`PlayAlias`/`PauseAlias`+`ResolveDynamicIcon`、`DistinctOptions`→`GetSourceOptions(sourceName)`+`ResolveOptionSource`、`HasMultiSource`→`HasMultiOption`、`IsAllApps`/`IsAppVisible`/`ToggleApp`→`IsAllSelected`/`IsOptionSelected`/`ToggleOption`；旧值（`perf`/`perfItems`/`playpause`）保留兼容，`optionsSource` 改为点分标识符形式校验。
+- **IPC 紧凑帧字段（§4 项 6，只增不改）**：`ProviderResponse` 新增 `FrameData`（`WidgetFrame` 对象直嵌，一次序列化）；旧 `Frame` 文本字段保留；宿主优先读 `FrameData`，为空回退 `Frame`。
+- **时记插件 `dp.shiji` 1.0.0**：倒计时日；主界面整行合并、名称左对齐 /「还有 N 天」右对齐、大字号、剩余天数升序；设置页上中「+」、左中按行两击删除、名称右侧可改开始日期、上下两类单选项（自由每 N 天 / 每 X 年·月·日，按月取月末）；8 区外延声明（`ExtensionButtons` 左外延按行按钮列、`SettingsButtonIcon`/`SettingsButtonCommandId` 覆盖区 7）；`WidgetFrameElement.Control` 增 `radio`/`input`/`dropdown`/`date` + `Options`；宿主通用自绘文本输入框与日历对话框（`DialogMode.Calendar`）。
+- **托盘合成下沉（方案 B）**：局部窗口 + 静态区域 + DWM 原子平移——窗口矩形 = 托盘矩形 + 四周 `TrayPad`，`SetWindowRgn` 为紧贴面板轮廓的静态区域（首次/尺寸变化重建），平移拖动只发一次 `SetWindowPos(SWP_NOSIZE)`，DComp 偏移恒为 0、交换链铺满窗口客户区；解决全屏画布遮挡桌面图标与多托盘互相遮挡问题。
+- **调试日志常驻化 + 任务栏右键菜单开关**：`ConfigStore.HostLogEnabled` 运行期可切换（`SetHostLogEnabled`，持久化到 `host.log.debug` 标记，启动初值由 `DESKTOPPALLET_LOG`/标记决定）；`UiThreadWatchdog` 常驻看门狗（日志开启时记录 `ui-slow-msg`/`ui-stall`/`ui-stall-still`）；`TrayIcon` 新增「调试日志」勾选菜单项；`HostActions` 补 `ShellExecuteW` 返回值判错（`ret<=32` 记 `shell-open-fail`）。
+- **基线（部署目录，10 s 空闲采样，6 module 实例）**：宿主 CPU 46.9 ms/10s、私有工作集 88.2 MB、句柄 668；6 个 provider-host 各 0 ms/10s、16.7–21.5 MB、157–248 句柄。
+- **文档**：`docs/PROVIDER_RUNTIME_ROUTE.md` §3.5 记录方案 A 全量落地；`docs/BUILDING.md` 同步 `--pack` 描述；`docs/plugin-spec-v1.md` 附录 A 同步 `module` 载体与 `minRuntimeVersion`；`docs/schema/widget-manifest.schema.json` 同步；新增 `docs/DRAG_COMPOSITING_ROUTE.md`、`docs/OUTREACH_FRAMEWORK.md`。
 
 ### V0.5.2（2026-12-29）
 
