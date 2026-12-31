@@ -1,7 +1,0 @@
-{
-  "version": 1,
-  "cases": [
-    { "name": "grid-light", "theme": "light" },
-    { "name": "grid-dark", "theme": "dark" }
-  ]
-}

@@ -10,7 +10,7 @@
 | -- | ---- | ---- | ---- |
 | 契约/几何 | `src/DesktopPallet.Core` | 配置模型、布局几何、插件契约 DTO（ABI）、能力口径 | 20 个 `.cs` |
 | 框架 SDK | `src/DesktopPallet.ProviderSdk` | provider 宿主侧公共类型、命名管道协议（长度前缀 JSON）、声明式引擎共享源码 | 14 个 `.cs` |
-| 无头渲染 | `src/DesktopPallet.Render` | 无头取帧（D1-04）：manifest → 载体取帧 → DisplayList / 渲染文档；离屏光栅（D1-05）：DisplayList → D2D/DWrite → PNG；快照比对（D1-06）：`SnapshotComparer`（JSON 结构差异 + PNG 像素容差/差异图）、`PngReader`；不引用 Host | 7 个 `.cs` |
+| 无头渲染 | `src/DesktopPallet.Render` | 无头取帧（D1-04）：manifest → 载体取帧 → DisplayList / 渲染文档；离屏光栅（D1-05）：DisplayList → D2D/DWrite → PNG；不引用 Host | 5 个 `.cs` |
 | 舞台 | `src/DesktopPallet.Host` | 声明式 UI 引擎、Direct2D/DComp 渲染、窗口/托盘元素化、Shell 交互、设置与对话框 | 58 个 `.cs` |
 | 插件 provider | `src/DesktopPallet.Providers.*` | 进程外 `provider.exe`，每个插件一个，经 `Providers/ProviderProtocol.cs`（`ProviderPipe`）被宿主 `ExternalProvider` 拉起 | 4–11 个 `.cs`/项 |
 | 插件声明 | `publish/widget-v3/<name>/manifest.json` | 纯声明式 UI/设置/对话框/文本；无脚本 | — |
@@ -74,7 +74,7 @@
 | 宿主渲染/元素样式 | `Rendering/WidgetRenderer.cs`、`WidgetScene.cs`、`Core/Widgets/WidgetGrid.cs` |
 | 声明式场景构建 | `ProviderSdk/Shared/DeclarativeFrameEngine.cs`、`Rendering/WidgetSceneBuilder.cs` |
 | provider 通信 | `Host/Providers/ProviderProtocol.cs`、`ExternalProvider.cs`、`ProviderSdk/ProviderRunner.cs` |
-| 命令行工具 | `Probe/`（宿主内 `--lint` / `--pack` / `--list-widgets`）、`src/DesktopPallet.Cli`（独立 `dp`：`lint` / `pack` / `render`（JSON / `--out *.png`）/ `test`（快照回归，`--update` / `--json`），JSON 信封；无头渲染与降级规则见 [HEADLESS_RENDER.md](HEADLESS_RENDER.md)，快照格式见 [SNAPSHOT_TESTING.md](SNAPSHOT_TESTING.md)） |
+| 命令行工具 | `Probe/`（宿主内 `--lint` / `--pack` / `--list-widgets`）、`src/DesktopPallet.Cli`（独立 `dp`：`lint` / `pack` / `render`（JSON / `--out *.png`），JSON 信封；无头渲染与降级规则见 [HEADLESS_RENDER.md](HEADLESS_RENDER.md)） |
 | 部署目录 | `E:/系统工具/DesktopPallet`（`widget/packages/*.zip`、`widget/providers/provider-host.exe` 与 `<id>/provider.exe`、`config/` 持久化设置与数据；路径真相源 `Core/ConfigStore.cs`） |
 
 ## 6. 阅读顺序建议（省 token）
