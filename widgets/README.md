@@ -40,7 +40,7 @@ dp version
 - 校验：`dp lint` 与宿主加载期共用 `WidgetSpecLinter`（`Core/Widgets/WidgetSpecLinter.cs`）同一套规则，错误以 `DPxxx` 编号。
 - 作用域：`items.fs` 只枚举实例 `folderPath` 一级内容；`shell.open:` 目标仅允许 https?://、ms-settings:、explorer.exe 或已存在的绝对路径。
 - 隔离：`native` / `module` 组件每实例一进程，保留 Job Object 与看门狗；`native` 解包到 `widget/providers/<id>/`。
-- 卸载清理：`DesktopPallet.exe --purge-widget <id>`（删除 `config/widgets/<id>/`、`widget-data/<id>/`、`widget-cache/<id>-*`）；`dp remove` 随 M2 提供。
+- 卸载清理：`DesktopPallet.exe --purge-widget <id>`（删除 `config/widgets/<id>/`、`widget-data/<id>/`、`widget-cache/<id>-*`）。
 
 ## 在 `config/config.json` 中挂载实例
 

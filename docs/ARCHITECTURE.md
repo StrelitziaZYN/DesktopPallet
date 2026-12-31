@@ -1,17 +1,19 @@
 # DesktopPallet 架构入口
 
 > 本页是**阅读代码的导航图**：项目分层、关键契约所在位置、改动常落点。  
-> 首次接手 / AI 助手先读根目录 [AGENTS.md](../AGENTS.md)（4 KB 内）与 [llms.txt](../llms.txt)；概念与编写手册见 [docs/ai/](ai/concepts.md)。  
+> 首次接手 / AI 助手先读根目录 [AGENTS.md](../AGENTS.md)（4 KB 内）与 [llms.txt](../llms.txt)；随后按需求查 [docs/ai/change-map.md](ai/change-map.md)（需求 → 必改文件 → 联动 → 验证）；概念与编写手册见 [docs/ai/](ai/concepts.md)。  
 > 产品/路线决策见 [WIDGET_EVO_PLAN.md](WIDGET_EVO_PLAN.md)，插件格式见 [plugin-spec-v1.md](plugin-spec-v1.md)，历史重构见 [MIGRATION_ROADMAP.md](MIGRATION_ROADMAP.md)（归档）。
 
 ## 1. 分层一览
 
 | 层 | 项目 | 职责 | 规模 |
 | -- | ---- | ---- | ---- |
-| 契约/几何 | `src/DesktopPallet.Core` | 配置模型、布局几何、插件契约 DTO（ABI）、能力口径 | 20 个 `.cs` |
-| 框架 SDK | `src/DesktopPallet.ProviderSdk` | provider 宿主侧公共类型、命名管道协议（长度前缀 JSON） | 12 个 `.cs` |
-| 舞台 | `src/DesktopPallet.Host` | 声明式 UI 引擎、Direct2D/DComp 渲染、窗口/托盘元素化、Shell 交互、设置与对话框 | 58 个 `.cs` |
+| 契约/几何 | `src/DesktopPallet.Core` | 配置模型、布局几何、插件契约 DTO（ABI）、能力口径、`WidgetSpecLinter` 与错误码目录 | 14 个 `.cs` |
+| 框架 SDK | `src/DesktopPallet.ProviderSdk` | `ProviderRunner`、`Shared/DeclarativeFrameEngine`、管道协议（长度前缀 JSON） | 3 个 `.cs`（+ `Shared/` 共享源码） |
+| 舞台 | `src/DesktopPallet.Host` | 声明式 UI 引擎、Direct2D/DComp 渲染、窗口/托盘元素化、Shell 交互、设置与对话框 | 56 个 `.cs` |
+| 模块宿主 | `src/DesktopPallet.ProviderHost` | 共享底座 `provider-host.exe`：`ModuleRegistry` 静态注册官方模块，按 `--module <id>` 分发 | 3 个 `.cs` |
 | 插件 provider | `src/DesktopPallet.Providers.*` | 进程外 `provider.exe`，每个插件一个，经 `Providers/ProviderProtocol.cs`（`ProviderPipe`）被宿主 `ExternalProvider` 拉起 | 4–11 个 `.cs`/项 |
+| 命令行 | `src/DesktopPallet.Cli` | 独立 `dp`（`lint` / `pack`，JSON 信封与稳定退出码），只引 `Core`，不引 `Host` | 3 个 `.cs` |
 | 插件声明 | `publish/widget-v3/<name>/manifest.json` | 纯声明式 UI/设置/对话框/文本；无脚本 | — |
 
 宿主**只留舞台 + provider 契约**，不含任何插件业务代码；插件业务全部在 `Providers.*` 进程外实现。
@@ -66,6 +68,8 @@
 
 ## 5. 按任务找入口
 
+> 完整落点（含联动同步与验证命令）见 [docs/ai/change-map.md](ai/change-map.md)；本表只是速查。
+
 | 想改什么 | 先看 |
 | ---- | ---- |
 | 新增/修改插件 | `docs/plugin-spec-v1.md`、`publish/widget-v3/<name>/manifest.json` |
@@ -78,7 +82,7 @@
 
 ## 6. 阅读顺序建议（省 token）
 
-0. 新人/模型入口：根目录 [AGENTS.md](../AGENTS.md)（约束、命令、最小 manifest）→ [docs/ai/](../docs/ai/concepts.md) 按需展开；机器索引 [llms.txt](../llms.txt)。
+0. 新人/模型入口：根目录 [AGENTS.md](../AGENTS.md)（约束、命令、最小 manifest）→ [docs/ai/change-map.md](ai/change-map.md) 按需求取落点 → 只读 1–3 个目标文件；概念 [docs/ai/](../docs/ai/concepts.md)；机器索引 [llms.txt](../llms.txt)。
 1. 本页 → 明确层次与不变量。
 2. `docs/WIDGET_EVO_PLAN.md` §0.0–0.2（完成态/架构/范围收敛）、§2（结论与排序）→ 判断是否在当前路线内。
 3. 按上表只读 1–2 个目标文件；不要整读 `MIGRATION_ROADMAP.md` 与 `WIDGET_EVO_PLAN.md` 全文（各约 38–47 KB）。

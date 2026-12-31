@@ -1,20 +1,18 @@
 # 错误码速查（docs/ai/errors-quickref.md）
 
-> 全表（86 个 lint 码 + 5 个 CLI 码）见 [../errors.md](../errors.md)，由 `src/DesktopPallet.Core/Widgets/LintIssue.cs` 生成；`tools/SpecCheck` 保证两者一致。本页只列分组、高频码与排查路径。
+> 全表（86 个 lint 码 + 3 个 CLI 码）见 [../errors.md](../errors.md)，由 `src/DesktopPallet.Core/Widgets/LintIssue.cs` 生成；`tools/SpecCheck` 保证两者一致。本页只列分组、高频码与排查路径。
 
 ## 1. 输出模型
 
-- `dp lint` / `dp pack` / `dp render` / `dp test` 的 `--json` 均输出信封：
+- `dp lint` / `dp pack` 的 `--json` 均输出信封：
   `{ schemaVersion, ok, command, subject, issues[], data{} }`，每条 issue：`{ code, severity, path, message, hint }`；人类可读文本走 stderr。
-- 退出码：`0` 成功 / `1` 校验或快照失败 / `2` 用法错误（`CLI001`/`CLI002`）/ `4` 环境错误（`CLI004` 等）。
+- 退出码：`0` 成功 / `1` 校验失败 / `2` 用法错误（`CLI001`/`CLI002`）/ `4` 环境错误（`CLI004`）。
 
 | CLI 码 | 含义 | 处置 |
 | ---- | ---- | ---- |
-| `CLI001` | 未知命令 | `dp help` 查看可用命令 |
-| `CLI002` | 用法/参数错误 | 检查拼写、必填值、互斥组合（如 `--json` 与 `.png`） |
-| `CLI004` | 环境错误 | 路径不存在、缺 `provider-host.exe`/native、夹具非法等 |
-| `CLI005` | 无头渲染失败 | 看 `issues[].message` 或 `--verbose` 的 provider 日志 |
-| `CLI006` | 快照回归失败 | 看 JSON Pointer 差异或 `__snapshots__/<case>.diff.png`；确认有意变更再 `--update` |
+| `CLI001` | 未知命令 | `dp --help` 查看可用命令 |
+| `CLI002` | 用法/参数错误 | 检查拼写与必填参数 |
+| `CLI004` | 环境错误 | 路径不存在、目录不可写、zip/IO 异常等 |
 
 ## 2. lint 错误分组
 
@@ -37,12 +35,10 @@
 5. **`DP222` / `DP223`**：`hiddenField` 只能用于 `items.fs`，且必须引用 `settings.fields[]` 中 `type=toggle` 的 `key`。
 6. **`DP413`**：对话框元素满足 `col + spanCols <= columns` 且 `row + spanRows <= rows`，`col/row >= 0`。
 7. **`DP501` / `DP503`**：`zones` 仅允许 `top` / `bottomRight` / `left` / `right`；`buttons` 仅 `top` 且最多 5 项。
-8. **`CLI004` 渲染 module 组件失败**：先构建 `provider-host.exe`（`bash ../environments/build.sh Debug`），再用 `--provider-host` 显式指定；native 组件检查包内 `provider.exe` 是否存在。
-9. **`CLI006` 仅像素不同**：确认是主题/字体/DPI 变化还是误改 manifest；结构差异看 `issues[].path` 指向的 JSON Pointer（如 `/displayList/entries/5/spanCols`）。
+8. **`DP704` 但 JSON 肉眼合法**：多为类型不符，如 `settings.fields[].default` 写了数字/布尔（必须写 `"30"`/`"true"` 字符串）。
 
 ## 4. 定位顺序
 
-1. `"$DP" lint <dir> --json` → 按 `issues[].code` 查 [../errors.md](../errors.md)；全部修复后再继续。
-2. `"$DP" render <dir> --out out.json` → 对照 `frame.items` 与 `displayList.entries`（`chrome`/`item`/`emptyText` 等 kind）。
-3. `"$DP" test <dir> --json` → 先看结构差异，再看 `pixels` 与 `diff.pixelDiffImage`；必要时 `--verbose` 查看 provider 日志。
-4. 涉及规范/错误码变更：`dotnet tools/SpecCheck/bin/Debug/net8.0/SpecCheck.dll`（必要时 `--write` 重新生成 `docs/errors.md`、`docs/spec-fields.md`）。
+1. `"$DP" lint <dir> --json` → 按 `issues[].code` 查 [../errors.md](../errors.md)、按 `issues[].path` 定位字段；全部修复后再继续。
+2. 涉及规范/错误码变更：`dotnet tools/SpecCheck/bin/Debug/net8.0/SpecCheck.dll`（必要时加 `--write` 重生成 `docs/errors.md`、`docs/spec-fields.md`）。
+3. 需要看画面：部署后由用户目视描述问题，按 [change-map.md](change-map.md) 定位到渲染落点，不要在宿主之外另建预览渲染。

@@ -1,5 +1,7 @@
 # AI 开发闭环（D1）与契约单一真相源（D2）任务拆解
 
+> **2026-12-31 范围收敛（以本注为准）**：只保留「为 AI 开发提供清晰指引、降上下文成本」的部分——M1（`dp lint`/`pack` 与 JSON 信封、`LintIssue` 结构化错误码、SpecCheck 一致性与文档生成、`widgets/README.md` 重写）与 D2-05（`AGENTS.md`、`llms.txt`、`docs/ai/*`），并新增 `docs/ai/change-map.md` 作为需求到文件的落点表。D1-04/05/06（无头取帧、离屏 PNG、`dp test` 快照）已回退；D1-07/08/09、D2-06/07 暂缓。新需求先查 `docs/ai/change-map.md`，不要按本文件重做已回退项。
+
 > 日期：2026-12-31｜基线：DesktopPallet V0.6.0（`5df3d31`）｜范围：仅 D1（自动验证闭环）与 D2（契约真相源 + 面向模型分发），不含 D3–D7（表达力 / 脚本载体 / 宿主通用性 / 分发信任 / 度量）。
 > 上游：`docs/FRAMEWORK_RESEARCH.md`；约束：`docs/ARCHITECTURE.md` §4 不变量、`docs/plugin-spec-v1.md`「只增不改」。
 > 验收约定：CLI 产物（快照 PNG / DisplayList JSON）用于自动断言，**不替代**用户对部署后 UI 的目视验收。

@@ -1,16 +1,17 @@
 # DesktopPallet
 
-> Windows 桌面文件夹平铺托盘与声明式组件平台：宿主 NativeAOT 单文件，组件以 `manifest.json` 声明 `ui`（原语 + 网格占格），可选 `module`/`native` provider 承载逻辑；配套独立 CLI `dp`（lint / pack / 无头 render / 快照 test）。
+> Windows 桌面文件夹平铺托盘与声明式组件平台：宿主 NativeAOT 单文件，组件以 `manifest.json` 声明 `ui`（原语 + 网格占格），可选 `module`/`native` provider 承载逻辑；配套独立 CLI `dp`（lint / pack）。
 
-面向 AI 编码助手的入口：先读 [AGENTS.md](AGENTS.md)，再按任务查下列文档。契约与规范「只增不改」；完整字段以 [docs/spec-fields.md](docs/spec-fields.md) 与 [docs/errors.md](docs/errors.md) 为准。
+面向 AI 编码助手的入口：先读 [AGENTS.md](AGENTS.md)，再按需求查 [docs/ai/change-map.md](docs/ai/change-map.md)（需求 → 必改文件 → 联动 → 验证），只读命中文件。契约与规范「只增不改」；完整字段以 [docs/spec-fields.md](docs/spec-fields.md) 与 [docs/errors.md](docs/errors.md) 为准。
 
 ## 必读入口
 
-- [AGENTS.md](AGENTS.md): 仓库约束、常用命令、最小可 lint 的声明式 manifest 与工作流（≤4 KB）
+- [AGENTS.md](AGENTS.md): 仓库约束、常用命令、最小可 lint 的声明式 manifest、按需求定阅读范围（≤4 KB）
+- [docs/ai/change-map.md](docs/ai/change-map.md): 改动导航——需求类型到文件落点、契约变更清单、上下文预算规则
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): 分层、代码导览、关键不变量、按任务找入口
-- [docs/ai/concepts.md](docs/ai/concepts.md): 组件模型、载体、原语与数据源、九宫格布局、无头渲染心智模型
-- [docs/ai/authoring.md](docs/ai/authoring.md): 声明式组件编写步骤、字段要点、设置/区/对话框、校验与快照
-- [docs/ai/errors-quickref.md](docs/ai/errors-quickref.md): 错误码分组、常见坑与排查路径
+- [docs/ai/concepts.md](docs/ai/concepts.md): 组件模型、载体、原语与数据源、九宫格布局、校验工具链
+- [docs/ai/authoring.md](docs/ai/authoring.md): 声明式组件编写步骤、字段要点、设置/区/对话框、校验与打包
+- [docs/ai/errors-quickref.md](docs/ai/errors-quickref.md): 错误码分组、高频问题与排查路径
 
 ## 规范与契约
 
@@ -19,22 +20,15 @@
 - [docs/spec-fields.md](docs/spec-fields.md): manifest 字段速查（由 schema 生成，勿手改）
 - [docs/errors.md](docs/errors.md): lint 与 CLI 错误码全表（由错误目录生成，勿手改）
 
-## 工具与回归
+## 工具与构建
 
-- [docs/HEADLESS_RENDER.md](docs/HEADLESS_RENDER.md): `dp render` 参数、渲染文档结构、夹具/固定时钟、PNG 降级边界
-- [docs/SNAPSHOT_TESTING.md](docs/SNAPSHOT_TESTING.md): `dp test` 用例格式、基线布局、JSON/像素比对规则
 - [docs/BUILDING.md](docs/BUILDING.md): 构建、AOT 发布、打包
-- [docs/AI_DEV_LOOP_ROUTE.md](docs/AI_DEV_LOOP_ROUTE.md): 当前开发路线与任务表（D1/D2 编号）
-
-## 示例与资源
-
-- [examples/hello-text](examples/hello-text): 最小纯声明式文本组件与快照
-- [examples/static-items](examples/static-items): 静态条目、进度值、跨格布局与按钮
-- [publish/widget-v4-templates/_template](publish/widget-v4-templates/_template): 官方声明式模板 manifest
-- [widgets/README.md](widgets/README.md): 组件目录（安装、三分类便携布局、命令行、实例挂载）
-
-## 可选
-
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): 配置目录、`config.json`、Win+D 行为
 - [docs/CHANGELOG.md](docs/CHANGELOG.md): 版本规则与历史
 - [docs/OPTIMIZATION_CHECKLIST.md](docs/OPTIMIZATION_CHECKLIST.md): 结构与性能优化候选
+
+## 示例与资源
+
+- [publish/widget-v4-templates/_template](publish/widget-v4-templates/_template): 官方声明式模板 manifest
+- [publish/widget-v3](publish/widget-v3): 7 个官方插件 manifest（`dp.folder-tray` / `dp.media-control` / `sample.system-resource` / `dp.clipboard` / `dp.focus-timer` / `dp.notes` / `dp.shiji`）
+- [widgets/README.md](widgets/README.md): 组件目录（安装、三分类便携布局、命令行、实例挂载）

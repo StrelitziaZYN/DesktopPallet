@@ -7,9 +7,7 @@
 ```
 my-widget/
 ├── manifest.json
-├── README.md            # 一行说明（示例库要求）
-├── preview/cases.json   # 可选：快照用例
-└── __snapshots__/       # 由 dp test --update 生成
+└── README.md            # 可选：一行说明
 ```
 
 ```json
@@ -99,25 +97,18 @@ my-widget/
 
 `dialogs[]`（声明式对话框，至少 1 个元素）：`id` 唯一、`columns`/`rows` 合法、元素类型 `text|list|button|input|toggle|progress|image`；元素用 `col/row/spanCols/spanRows` 定位且不得越界；`list` 必带 `bind`（白名单：`media.sessions`/`selectedApp`/`folderPath`/`showHidden`/`perf.items`），`button` 必带 `action`，`toggle`/`input` 需 `key` 或 `bind`。`showDialogSpec` 须指向已声明 `id`。
 
-## 5. 校验、渲染与快照
+## 5. 校验与打包
 
 ```bash
-DP=src/DesktopPallet.Cli/bin/Debug/net8.0-windows/dp.exe
-"$DP" lint my-widget                       # 人类输出；--json 为统一信封
-"$DP" render my-widget --out out.json      # DisplayList 结构
-"$DP" render my-widget --out out.png       # 离屏 PNG（--theme dark / --scale 1.5 / --size 4x3）
+DP=src/DesktopPallet.Cli/bin/Debug/net8.0/dp.exe
+"$DP" lint my-widget                       # 人类文本输出；--json 为统一信封
+"$DP" lint my-widget --json                # {schemaVersion, ok, command, subject, issues[], data{}}
+"$DP" pack --dir my-widget --out my-widget.zip   # 先 lint 后打包，同输入字节一致
 ```
 
-`my-widget/preview/cases.json`：
-
-```json
-{ "version": 1, "cases": [
-  { "name": "light", "theme": "light", "size": "3x2" },
-  { "name": "dark", "theme": "dark", "scale": 1.25 }
-]}
-```
-
-用例字段：`name`（必填、唯一）、`widget`（可选，缺省为组件目录）、`size`、`theme`、`scale`、`instanceConfig`、`dataFixtures`、`now`、`pixelTolerance`、`maxDiffPixelRatio`；未知字段报错。`"$DP" test my-widget --update` 写基线 `__snapshots__/<case>.json|.png`，随后 `"$DP" test my-widget` 必须通过。基线变化须为有意变更；详见 [../SNAPSHOT_TESTING.md](../SNAPSHOT_TESTING.md)。
+- 错误定位看 `issues[].code`（查 `../errors.md`）与 `issues[].path`（字段路径，如 `ui.primitives[0].type`）。
+- 改完 manifest 以 `dp lint` 0 错误为准；**画面效果由部署后目视验收**，不要为“预览样式”去改宿主或另建渲染路径。
+- 涉及 schema / 错误码 / 规范改动：跑 `dotnet tools/SpecCheck/bin/Debug/net8.0/SpecCheck.dll`，需要时加 `--write` 重生成 `docs/spec-fields.md`、`docs/errors.md`。
 
 ## 6. 常见坑
 
@@ -126,4 +117,5 @@ DP=src/DesktopPallet.Cli/bin/Debug/net8.0-windows/dp.exe
 - `fs`/`perf`/`media` 数据源与 provider 能力不匹配、`hiddenField` 没有对应的 toggle 设置键 → `DP217`/`DP222` 等。
 - 对话框元素 `col+spanCols > columns` 或 `row+spanRows > rows` → `DP413`。
 - `shell.open:` 只接受 `https?://`、`ms-settings:`、`explorer.exe` 或已存在的绝对路径。
-- 不改 `src/DesktopPallet.Host/**` 来“修”预览效果；显示差异先看 `dp render --out x.json` 的结构，再看 PNG 降级规则。
+- `settings.fields[].default` 必须是字符串：number 写 `"30"`、toggle 写 `"true"`，否则 `DP704` 解析失败。
+- 不为“修显示效果”改 `src/DesktopPallet.Host/**`；需求确实要动宿主时按 [change-map.md](change-map.md) 命中行走。
