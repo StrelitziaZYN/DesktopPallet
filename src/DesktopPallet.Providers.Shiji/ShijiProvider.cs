@@ -331,7 +331,6 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
                 SpanCols = cols,
                 SpanRows = 1,
                 CellAnchor = "center",
-                Clickable = false,
                 Elements = new List<WidgetFrameElement>
                 {
                     new()
@@ -389,7 +388,6 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
                 SpanCols = cols,
                 SpanRows = 1,
                 CellAnchor = "topLeft",
-                Clickable = false,
                 Elements = new List<WidgetFrameElement>
                 {
                     // 内容统一内缩 0.06 格，避让左外延按行删除按钮；三行等高、同中心距，

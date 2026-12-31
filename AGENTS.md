@@ -30,10 +30,8 @@ dotnet tools/SpecCheck/bin/Debug/net8.0/SpecCheck.dll [--write]  # 一致性校�
   "name": "我的组件",
   "version": "1.0.0",
   "minCoreAbi": 4,
-  "capabilities": 55,
   "columns": 3,
   "rows": 2,
-  "entry": "",
   "ui": {
     "title": "我的组件",
     "emptyText": "暂无内容",
@@ -47,7 +45,7 @@ dotnet tools/SpecCheck/bin/Debug/net8.0/SpecCheck.dll [--write]  # 一致性校�
 }
 ```
 
-- `entry` 必须为空；声明式组件无脚本引擎。`settings.fields[].default` 一律写成字符串（如 `"30"`、`"true"`）。
+- 声明式组件无脚本引擎。`settings.fields[].default` 一律写成字符串（如 `"30"`、`"true"`）。
 - 原语 `type`：`items`（`source`：`static`/`fs`/`perf`/`media`）、`text`、`button`、`value`、`progress`、`media`、`media-control`。
 - 布局：`spanCols`(1–12)、`spanRows`(1–16)、`cellAnchor`（九宫格，默认 `topCenter`，如 `center`/`centerLeft`）。
 - 图标别名：`back` `chevron` `cpu` `mem` `gpu` `disk` `net` `time` `volume` `battery` `perf` `settings` `service` `gear` `folder` `prev` `next` `play` `pause` `playpause` `media`（或 `glyph:EXXX`）。

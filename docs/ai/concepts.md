@@ -25,7 +25,6 @@
 | `declarative` | 仅清单，宿主通用原语渲染 | 静态文本、条目、进度、按钮等纯展示/轻交互 |
 | `module` | 清单 + 模块文件，由 `provider-host.exe --module <id>` 承载（官方模块静态注册在 `ProviderHost/ModuleRegistry.cs`） | 官方/内置能力，可声明 `minRuntimeVersion` |
 | `native` | 清单 + 自带 `provider.exe`（任意语言），走长度前缀 JSON 管道协议 | 第三方需要逻辑/外部数据，零框架锁定 |
-| `script` | 预留，lint 可过但运行期拒绝 | 不要使用 |
 
 ## 3. 声明式 UI 的层次
 
@@ -34,7 +33,7 @@
 3. **原语（`ui.primitives[]`）**：`items`、`text`、`button`、`value`、`progress`、`media`、`media-control`。每个原语产出一组格子内容（图标 + 主文本 + 副文本 + 进度值）。
 4. **条目**：`items.source=static` 内联条目；`fs`/`perf`/`media` 由宿主读真实数据。条目字段：`text`、`subText`、`icon`、`value`（0..1 进度，`-1` 不显示）、`commandId`、`tooltip`、布局覆盖。
 
-交互：`button.command`、条目/覆盖层 `commandId`、`zones.*.commandId` 回传给 provider；`shell.open:` 前缀由宿主直接执行（仅 `https?://`、`ms-settings:`、`explorer.exe` 或已存在的绝对路径）。`capabilities` 只用于组件管理的能力预览，不做运行时门控。
+交互：`button.command`、条目/覆盖层 `commandId`、`zones.*.commandId` 回传给 provider；`shell.open:` 前缀由宿主直接执行（仅 `https?://`、`ms-settings:`、`explorer.exe` 或已存在的绝对路径）。
 
 ## 4. 校验工具链
 

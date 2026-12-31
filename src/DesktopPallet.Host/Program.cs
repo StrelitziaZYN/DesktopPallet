@@ -305,10 +305,6 @@ internal static class Program
                     Rows = int.TryParse(flag("rows", "2"), out var rowsVal) ? rowsVal : 2,
                     IntervalMs = int.TryParse(flag("interval", "2000"), out var interval) ? interval : 2000,
                 };
-                if (int.TryParse(flag("caps", ""), out var caps))
-                {
-                    manifest.Capabilities = (WidgetCapability)caps;
-                }
             }
             WidgetPackageReader.Pack(inputDir, manifest, outPath, Console.WriteLine);
             return 0;

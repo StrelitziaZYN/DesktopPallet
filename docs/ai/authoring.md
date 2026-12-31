@@ -18,11 +18,9 @@ my-widget/
   "author": "Your Name",
   "version": "1.0.0",
   "minCoreAbi": 4,
-  "capabilities": 55,
   "columns": 3,
   "rows": 2,
   "intervalMs": 0,
-  "entry": "",
   "ui": { "title": "我的组件", "emptyText": "暂无内容", "primitives": [ /* 至少 1 项 */ ] }
 }
 ```
@@ -32,10 +30,8 @@ my-widget/
 | `id` | `^[A-Za-z0-9][A-Za-z0-9._-]*$`，建议 `dp.` / `sample.` 前缀 |
 | `version` | `x.y.z`（可带 `-pre` / `+build`） |
 | `minCoreAbi` | 现行填 `4`（范围 `[1,4]`） |
-| `capabilities` | 位掩码（如 55 = Render\|Interact\|Timer\|LocalStorage\|Theme），仅能力预览，不做门控 |
 | `columns`/`rows` | 初始格数：`[1,12]` / `[1,16]` |
 | `intervalMs` | 刷新间隔，`>=0`；静态组件填 `0` |
-| `entry` | 必须为空串或省略（脚本入口已移除） |
 | `ui` | 必填；`primitives` 至少 1 项；可选 `title`/`icon`/`status`/`emptyText`/`emptyTextHidden`/`titleCommand` |
 | `provider` | 可选；`{ "kind": "module"|"native", "file": "相对路径", "minRuntimeVersion": "1.0.0" }` |
 

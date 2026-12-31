@@ -40,10 +40,6 @@ public static class WidgetSpecLinter
         if (m.Columns < 1 || m.Columns > 12) Add(issues, "DP107", "columns", $"{m.Columns} 超出 [1, 12]");
         if (m.Rows < 1 || m.Rows > 16) Add(issues, "DP108", "rows", $"{m.Rows} 超出 [1, 16]");
         if (m.IntervalMs < 0) Add(issues, "DP109", "intervalMs", "不能为负");
-
-        // 规范 v2.0：仅支持声明式插件；保留 entry 仅为识别并拒绝旧脚本包。
-        if (!string.IsNullOrWhiteSpace(m.Entry))
-            Add(issues, "DP110", "entry", "本版本核心不支持脚本入口（仅支持声明式插件，entry 必须为空）");
         if (m.Ui == null)
             Add(issues, "DP111", "ui", "声明式插件必须声明 ui.primitives");
         else

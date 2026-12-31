@@ -63,7 +63,6 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         Version = "1.0.0",
         Kind = "widget-manager",
         Icon = "settings",
-        Entry = "",
         MinCoreAbi = WidgetAbi.Version,
         Columns = 8,
         Rows = 3,
@@ -293,7 +292,6 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         "inproc" => "内置",
         "declarative-host" => "声明式",
         "native-provider" => "插件 provider",
-        "script" => "脚本",
         _ => tier,
     };
 

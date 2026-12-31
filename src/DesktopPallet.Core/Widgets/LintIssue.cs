@@ -37,7 +37,6 @@ public static class LintIssueCatalog
         new("DP107", "columns 越界", "columns 取值 [1, 12]"),
         new("DP108", "rows 越界", "rows 取值 [1, 16]"),
         new("DP109", "intervalMs 为负", "intervalMs 须 >= 0，或省略"),
-        new("DP110", "entry 非空", "本版本已移除脚本入口，entry 必须为空串或省略"),
         new("DP111", "ui 缺失", "声明式组件必须提供 ui 与 ui.primitives"),
         new("DP112", "showDialogSpec 未指向已声明对话框", "令 showDialogSpec 等于某个 dialogs[].id"),
 
@@ -156,7 +155,7 @@ public static class WidgetSpecVocabulary
     public static readonly string[] DialogBinds =
         { "media.sessions", "selectedApp", "folderPath", "showHidden", "perf.items" };
 
-    public static readonly string[] ProviderKinds = { "declarative", "native", "module", "script" };
+    public static readonly string[] ProviderKinds = { "declarative", "native", "module" };
 
     /// <summary>optionsSource 合法形式（点分标识符）。</summary>
     public const string OptionSourcePattern = "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z0-9]+)*$";

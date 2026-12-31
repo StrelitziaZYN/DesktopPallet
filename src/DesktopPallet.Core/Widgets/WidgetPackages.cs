@@ -8,12 +8,10 @@ using DesktopPallet.Core;
 namespace DesktopPallet.Core.Widgets;
 
 /// <summary>
-/// 组件包（.zip）的清单。规范 v2.0 仅支持声明式插件（无入口脚本），包布局：
-///   manifest.json    本清单（含 ui / settings / zones 与能力声明）
+/// 组件包（.zip）的清单。包布局：
+///   manifest.json    本清单（含 ui / settings / zones / texts 与 optional provider 声明）
 ///   assets/...       可选资源
-///
-/// 安全模型：不做签名/信任校验，<c>widgets/</c> 目录内即视为用户自行安装的本地内容；
-/// 运行期由宿主声明式引擎按能力位与作用域约束行为。
+///   provider 文件    provider.kind 非 declarative 时由 provider.file 指定的实现文件
 /// </summary>
 public sealed class WidgetPackageManifest
 {
@@ -25,13 +23,7 @@ public sealed class WidgetPackageManifest
     public string Kind { get; set; } = "generic";
     /// <summary>标题图标别名（规范图标集，见 WidgetLayoutSpec.AllowedIcons）。</summary>
     public string Icon { get; set; } = "";
-    /// <summary>历史兼容字段：v3 脚本入口名。规范 v2.0 仅支持声明式插件，必须为空（非空会被校验拒绝）。</summary>
-    public string Entry { get; set; } = "";
     public int MinCoreAbi { get; set; } = WidgetAbi.Version;
-    /// <summary>历史兼容字段：v2 原生 DLL 的隔离级别声明；v3+ 统一由宿主渲染（declarative-host）。</summary>
-    public string Isolation { get; set; } = WidgetIsolation.AppContainer;
-    /// <summary>声明能力位（与 dpw_describe 一致；用于未启动前即可注册与权限裁决）。</summary>
-    public WidgetCapability Capabilities { get; set; } = WidgetCapability.Render | WidgetCapability.Interact | WidgetCapability.Timer | WidgetCapability.Theme;
     /// <summary>建议初始列数/行数/刷新间隔（与 dpw_describe 一致）。</summary>
     public int Columns { get; set; } = 3;
     public int Rows { get; set; } = 2;
@@ -63,9 +55,9 @@ public sealed class WidgetPackageManifest
 /// <summary>插件自带 provider 的声明（无审核、无能力位门控，仅做形式校验）。</summary>
 public sealed class WidgetProviderSpec
 {
-    /// <summary>"declarative" | "native" | "module" | "script"；省略时按 declarative 处理（旧 manifest 兼容）。</summary>
+    /// <summary>"declarative" | "native" | "module"；省略时按 declarative 处理（旧 manifest 兼容）。</summary>
     public string Kind { get; set; } = "declarative";
-    /// <summary>包内实现文件相对路径（如 "provider.exe" / "logic.js" / "module.dll"）；非 declarative 时必填。</summary>
+    /// <summary>包内实现文件相对路径（如 "provider.exe"）；非 declarative 时必填。</summary>
     public string File { get; set; } = "";
     /// <summary>
     /// 最低 provider-host 运行时版本（方案 A，只增不改、可省略）：provider-host 共享底座版本不足时明确报错，
@@ -144,7 +136,6 @@ public static class WidgetPackageReader
         string providerKind = (manifest.Provider?.Kind ?? "").Trim().ToLowerInvariant();
         if (providerKind == "module" && string.IsNullOrWhiteSpace(manifest.Provider?.File))
             throw new InvalidOperationException("module 载体必须声明 provider.file（包内模块相对路径）");
-        manifest.Entry = "";
         byte[] manifestBytes = JsonSerializer.SerializeToUtf8Bytes(manifest, PackageJsonContext.Default.WidgetPackageManifest);
 
         Directory.CreateDirectory(Path.GetDirectoryName(System.IO.Path.GetFullPath(outputPath))!);

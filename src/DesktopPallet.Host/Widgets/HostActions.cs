@@ -115,7 +115,7 @@ internal sealed class HostActions
         write($"loaded: {count}");
         foreach (var (d, version, tier) in probeRegistry.GetTemplateDescriptors())
         {
-            write($"  - {d.Id} [{d.Kind}] caps={d.Capabilities} abi={d.AbiVersion} isolation={tier} version={version}");
+            write($"  - {d.Id} [{d.Kind}] abi={d.AbiVersion} tier={tier} version={version}");
             // 顺带按实例创建路径取帧，验证数据面可用（含自带 provider 的 IPC 出帧）。
             try
             {

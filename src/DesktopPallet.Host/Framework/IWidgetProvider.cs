@@ -9,7 +9,7 @@ namespace DesktopPallet.Host.Framework;
 /// </summary>
 public interface IWidgetProvider
 {
-    /// <summary>实现形态："declarative" | "native" | "script"。</summary>
+    /// <summary>实现形态："declarative" | "native" | "module"。</summary>
     string Kind { get; }
 
     /// <summary>画面：只返回条目/元素数据，不绘制、不接触窗口句柄。</summary>

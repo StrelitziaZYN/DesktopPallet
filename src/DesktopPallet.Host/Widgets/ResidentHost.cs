@@ -517,8 +517,6 @@ internal sealed class ResidentHost : IDisposable
                 Rows = entry?.Rows ?? (d.Rows > 0 ? d.Rows : WidgetLimits.DefaultRows),
                 InstanceCount = entries.Count,
                 RunningCount = entries.Count(w => w.Visible && _windows.ContainsKey(w.Id)),
-                CapabilityText = WidgetCapabilityPolicy.Describe(d.Capabilities),
-                DetailTip = "能力：" + WidgetCapabilityPolicy.Describe(d.Capabilities),
             });
         }
         return items

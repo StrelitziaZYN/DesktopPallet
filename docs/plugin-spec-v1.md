@@ -1,16 +1,17 @@
-# DesktopPallet 官方插件规范 v2.1
+# DesktopPallet 官方插件规范 v3.0
 
 > 适用版本：core ABI v4（DesktopPallet V0.3.0 起）。演进：v1.1 新增 `media-control` 原语与 `zones.top.buttons` 按钮组；v1.2 增补 §11 后续机制；v1.3 新增 `ui.titleCommand` / `ui.emptyTextHidden` / `items.hiddenField` / `settings.fields[].type="folder"`；**v2.0 为破坏性版本：插件仅支持纯声明式（`ui` 必填、`entry` 必须为空），脚本入口（QuickJS）已从核心移除**；**v2.1 只增不改：单元格 / 元素双层模型、`dialogs[]` 声明式对话框与 `showDialogSpec`（§12）**。
 
-> 规范由 `DesktopPallet.Core.Widgets.WidgetSpec`（模型 + 校验器）实现，`DesktopPallet.exe --lint` 与组件加载期共用同一套规则；  
-> JSON Schema 见 [`docs/schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（`$id: widget-manifest-v2.json`）。
+> **v3.0 破坏性清理**：删除 `capabilities`、`entry`、`isolation` 字段与 `script` 载体。  
+> 规范由 `DesktopPallet.Core.Widgets.WidgetSpecLinter` 实现，`DesktopPallet.exe --lint`、`dp lint` 与组件加载期共用同一套规则；  
+> JSON Schema 见 [`docs/schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（`$id: widget-manifest-v3.0.json`）。
 
 ## 1. 设计取向
 
-1. **声明式 + 自带 provider**：插件在 `manifest.json` 里声明 `ui` / `settings` / `zones`；宿主把声明编译为 display-list 帧并用统一渲染器绘制。旧脚本入口（`entry`）已移除，`entry` 必须为 `""`（或省略）。数据来源类能力（文件投影、媒体会话、性能指标等）由插件**自带的 provider** 实现（`manifest.provider`：`native` 独立进程 + IPC 桥，`declarative` 走进程内通用声明式引擎）；宿主只保留舞台与冻结契约，不内置任何具体能力。
+1. **声明式 + 自带 provider**：插件在 `manifest.json` 里声明 `ui` / `settings` / `zones`；宿主把声明编译为 display-list 帧并用统一渲染器绘制。旧脚本入口已移除。数据来源类能力（文件投影、媒体会话、性能指标等）由插件**自带的 provider** 实现（`manifest.provider`：`native` 独立进程 + IPC 桥，`declarative` 走进程内通用声明式引擎）；宿主只保留舞台与冻结契约，不内置任何具体能力。
 2. **官方插件与第三方同构**：内建三插件与第三方插件一样从 `widgets/` 加载、实现全部随包分发（`provider.exe` 打进 zip），没有「内建」特权分支；「新增功能 = 改插件或写新插件，不改宿主」。
-3. **`capabilities` 仅作能力预览**：`capabilities` 位掩码保留为组件管理里展示「该插件涉及的功能/能力」的预览字段（`WidgetCapabilityPolicy.Describe`），**不做运行时门控**，也不再要求显式声明才授予；`--lint` 不再做能力位联动报错。未知能力位在管理中按十六进制显示，不报错。
-4. **规范版本**：v1.x 只增不改；v2.0 移除脚本入口属破坏性变更，已另开 v2 文档（本文件）；v2.5（widget-evo）为 provider 化增量：`provider` 字段、`capabilities` 降级为预览、通用 `shell.open` 开放 `provider` 进程桥接。
+3. **零门控**：没有能力位。宿主不按插件声明授予或拒绝任何能力，只做形式校验；`manifest` 不再有 `capabilities` / `entry` / `isolation` 字段。
+4. **规范版本**：v3.0 为破坏性版本：删除 `capabilities` / `entry` / `isolation` 与 `script` 载体；后续版本只增不改。
 
 ## 2. 包格式
 
@@ -20,9 +21,9 @@ media-control.zip
 ```
 
 - 组件包内只读取 `manifest.json`（`--pack` 会忽略目录中的其它文件，如遗留的 `widget.js`）；`assets/` 等附加文件不再被脚本入口引用。
-- 打包：`DesktopPallet.exe --pack --dir <发布目录> --out <x.zip> [--id … --name … --version … --kind … --caps … --columns … --rows … --interval … --min-abi …]`；`--dir` 含 `manifest.json` 时以清单为准并先执行 lint。`--entry` 参数已移除。
+- 打包：`DesktopPallet.exe --pack --dir <发布目录> --out <x.zip> [--id … --name … --version … --kind … --columns … --rows … --interval … --min-abi …]`；`--dir` 含 `manifest.json` 时以清单为准并先执行 lint。`--entry` 参数已移除。
 - 校验：`DesktopPallet.exe --lint <manifest.json | 插件目录 | .zip>`，通过输出 `lint ok: …`，否则逐条列出错误并返回非零退出码。
-- 不做签名/信任校验：`widgets/` 目录即授权（开放分发，无审核/无审计/无 consent 门控）；运行期由契约与 `--lint` 形式校验约束行为，`capabilities` 仅作能力预览。
+- 不做签名/信任校验：`widgets/` 目录即授权（开放分发，无审核/无审计/无 consent 门控）；运行期由契约与 `--lint` 形式校验约束行为。
 - provider 声明（可选）：`"provider": { "kind": "native", "file": "provider.exe" }`；`--pack` 把实现文件与 `manifest.json` 一并打进 zip，宿主解包到 `<Root>/providers/<safeId>/` 后按需启动。
 
 ## 3. manifest.json 字段
@@ -36,9 +37,7 @@ media-control.zip
 | `version` | string | 是 | `x.y.z`（可带 `-pre` / `+build`） |
 | `kind` | string | 否 | 旧版内置映射键（如 `folder-tray` / `media-control`）；新插件可省略，使用 `id` |
 | `icon` | string | 否 | 标题图标别名（见 §7） |
-| `entry` | string | 否 | **必须为空串（或省略）**；保留字段仅用于识别旧脚本包，非空时 `--lint` 报错「本版本核心不支持脚本入口」 |
 | `minCoreAbi` | int | 是 | 最低 ABI；v1 规范与 `media` 能力要求 `>= 4`，取值 `[1, 4]` |
-| `capabilities` | int(位掩码) | 是 | 能力预览位（§6）：仅用于组件管理展示涉及的功能/能力，**不做运行时门控** |
 | `columns` / `rows` | int | 是 | 建议初始尺寸（格）：`columns ∈ [1,12]`，`rows ∈ [1,16]` |
 | `intervalMs` | int | 否 | 刷新间隔毫秒（`>= 0`） |
 | `ui` | object | 是 | 声明式 UI（§4）；v2.0 起必填 |
@@ -47,7 +46,7 @@ media-control.zip
 | `dialogs` | array | 否 | 声明式对话框（v2.1，§12）：与托盘共用「格 + 元素」双层语义 |
 | `showDialogSpec` | string | 否 | 默认对话框 id（v2.1），须指向 `dialogs[].id`；由 `--lint` 校验 |
 
-> `isolation` 为历史兼容字段（v2 原生 DLL 沙箱）；v3/v4 曾有脚本宿主，v2.0 起脚本引擎与 `--host` 进程已从核心移除，组件一律由宿主进程内声明式引擎渲染（隔离档位 `declarative-host`）。`memoryLimitMb` 字段随脚本 runtime 一并移除。
+> 脚本引擎与 `--host` 进程已从核心移除，组件一律由宿主声明式引擎渲染（隔离档位 `declarative-host`）。v3.0 起 `entry`、`capabilities`、`isolation` 字段不再被读取（旧清单中的这些字段被忽略）。
 
 ## 4. `ui` —— 声明式 UI
 
@@ -224,32 +223,7 @@ media-control.zip
 }
 ```
 
-## 6. 能力位（`capabilities`，仅作能力预览）
-
-| 位 | 值 | 名称 | 授予内容 |
-| --- | --- | --- | --- |
-| 0 | 1 | `Render` | 可渲染内容帧 |
-| 1 | 2 | `Interact` | 可接收交互命令 |
-| 2 | 4 | `Timer` | 定时刷新 |
-| 3 | 8 | `DesktopMetrics` | 桌面网格度量（图标尺寸/间距/DPI/原点） |
-| 4 | 16 | `LocalStorage` | 实例配置目录读写 |
-| 5 | 32 | `Theme` | 深/浅色主题信息 |
-| 6 | 64 | `Canvas` | 内容区位图画布的自绘能力（保留，当前核心未启用） |
-| 7 | 128 | `Network` | 默认不授予（保留） |
-| 8 | 256 | `System` | 只读系统指标 |
-| 9 | 512 | `Performance` | 系统性能快照（CPU/内存/磁盘/网络） |
-| 10 | 1024 | `File` | 作用域文件枚举（实例 folderPath 一层） |
-| 11 | 2048 | `Shell` | 用户手势内的 Shell 动作（打开/选目录） |
-| 12 | 4096 | `FileOps` | 拖放文件移动语义 |
-| 13 | 8192 | `Media` | 系统媒体会话枚举与播放控制（GSMTC） |
-
-声明式媒体插件的最小组合：`Render|Interact|Timer|LocalStorage|Theme|Media` = `1+2+4+16+32+8192 = 8247`。
-
-> **widget-evo 口径（已生效）**：`capabilities` 位掩码仅作**能力预览字段**——宿主在组件管理中按 `WidgetCapabilityPolicy.Describe` 显示「该插件涉及的功能/能力」，
-> **不做任何运行时门控**（宿主不再有 `GrantedCapabilities` / `WidgetCapabilityPolicy.Grant` / `--lint` 位联动报错）。
-> 数据来源类能力一律由插件自带 provider 实现（`manifest.provider`），官方三插件与第三方同构，见附录 A。
-
-### 6.1 命令命名空间（EV-03）
+## 6. 命令命名空间（EV-03）
 
 命令 id 由「处理方」路由，宿主只分发舞台级通用动作，不认识插件业务语义。
 
@@ -289,9 +263,7 @@ media-control.zip
   "version": "2.0.0",
   "kind": "media-control",
   "icon": "media",
-  "entry": "",
   "minCoreAbi": 4,
-  "capabilities": 8247,
   "columns": 3,
   "rows": 2,
   "intervalMs": 1000,
@@ -318,7 +290,7 @@ media-control.zip
 
 ### 8.2 声明式文件夹托盘 `dp.folder-tray`（1.2.0）
 
-`publish/widget-v3/folder-tray`（`kind: "folder-tray"`，`entry: ""`，`minCoreAbi: 4`，`capabilities: 7223` = Render|Interact|Timer|LocalStorage|Theme|File|Shell|FileOps）自带 `native` provider：`items.source=fs` 目录枚举与隐藏过滤、`openFolder` 均由插件包内 provider 实现（宿主不再持有文件投影），`settings.fields` 由通用声明式引擎持久化与渲染。v1.1 脚本版（`widget.js`）已删除。
+`publish/widget-v3/folder-tray`（`kind: "folder-tray"`，`minCoreAbi: 4`）自带 `native` provider：`items.source=fs` 目录枚举与隐藏过滤、`openFolder` 均由插件包内 provider 实现（宿主不再持有文件投影），`settings.fields` 由通用声明式引擎持久化与渲染。v1.1 脚本版（`widget.js`）已删除。
 
 ```json
 {
@@ -342,20 +314,20 @@ media-control.zip
 
 ### 8.3 声明式系统资源 `sample.system-resource`（1.4.0）
 
-`publish/widget-v3/system-resource`（`kind: "system-resource"`，`entry: ""`，`minCoreAbi: 4`，`capabilities: 831` = Render|Interact|Timer|LocalStorage|Theme|System|Performance）为自带 `native` provider（v2.0）：`items.source=perf` + `settings.fields[].type="perfItems"` 的交互面不变，性能采集（`SystemPerformanceProbe`）与指标投影（`PerfPresenter`）随插件包分发。原 1.3.0 QuickJS 脚本版已随脚本引擎一并移除，部署包 `widgets/system-resource.zip` 为 `manifest.json` + `provider.exe`。
+`publish/widget-v3/system-resource`（`kind: "system-resource"`，`minCoreAbi: 4`）为自带 `native` provider（v2.0）：`items.source=perf` + `settings.fields[].type="perfItems"` 的交互面不变，性能采集（`SystemPerformanceProbe`）与指标投影（`PerfPresenter`）随插件包分发。原 1.3.0 QuickJS 脚本版已随脚本引擎一并移除，部署包 `widgets/system-resource.zip` 为 `manifest.json` + `provider.exe`。
 
 - 指标显隐开关、拖拽排序：`enabled` / `order` 实例存储键（与旧脚本版存储兼容）。
 - 点击指标条目查看详情：退出设置并以指标 tooltip 作为状态栏文案约 3 秒。
 - 状态栏文案：常态 `ui.status`，设置页 `settings.status`。
 
-> 版本沿革：v1.x 曾支持 `entry` 指向的 `widget.js`（宿主 `--host` 进程内 QuickJS 运行）；v2.0 起 QuickJS 引擎、`ScriptHost*` 与 `--host` 子进程已从代码与构建中彻底移除，核心仅加载声明式插件（`--list-widgets` 隔离档位统一为 `declarative-host`）。现有旧脚本包（`entry` 非空）会被 `--lint` 与加载期拒绝并给出明确提示。
+> 版本沿革：v1.x 曾支持 `entry` 指向的 `widget.js`（宿主 `--host` 进程内 QuickJS 运行）；v2.0 起 QuickJS 引擎、`ScriptHost*` 与 `--host` 子进程已从代码与构建中彻底移除，核心仅加载声明式插件（`--list-widgets` 隔离档位统一为 `declarative-host`）。v3.0 起 `entry` 字段被忽略；缺少 `ui` 的旧脚本包仍会被 `--lint`（`DP111`）与加载期拒绝。
 
 ## 9. 校验规则（`--lint`）
 
 `WidgetSpecLinter.Validate` 当前规则：
 
-1. 基础：`id` 格式；`name` 非空；`version` 形如 `x.y.z`；`minCoreAbi ∈ [1, 4]`；`columns ∈ [1,12]`；`rows ∈ [1,16]`；`intervalMs >= 0`；`provider`（可选）的 `kind` ∈ {declarative, native, script} 且非 declarative 时 `file` 为包内相对路径。
-2. 入口（v2.0）：`entry` 必须为空，非空报「本版本核心不支持脚本入口（仅支持声明式插件，entry 必须为空）」；`ui` 必填，缺失报「声明式插件必须声明 ui.primitives」；`ui.primitives` 至少一项。
+1. 基础：`id` 格式；`name` 非空；`version` 形如 `x.y.z`；`minCoreAbi ∈ [1, 4]`；`columns ∈ [1,12]`；`rows ∈ [1,16]`；`intervalMs >= 0`；`provider`（可选）的 `kind` ∈ {declarative, native, module} 且非 declarative 时 `file` 为包内相对路径。
+2. 入口：`ui` 必填，缺失报「声明式插件必须提供 ui 与 ui.primitives」；`ui.primitives` 至少一项。
 3. `ui`：`icon` 合法；`titleCommand` 为通用命令 id（`shell.open:` 前缀目标须合法）；原语 `type ∈ {items, media, media-control, button, value, progress, text}`（`media`/`media-control` 需 `Media` 位）；`items.source ∈ {fs, perf, media, static}`；`fs` 需 `File`、`perf` 需 `Performance`、`media` 需 `Media`；`static` 必须有 `items`；`button` 必须有 `command`；`value`/`progress` 必须有 `field` 且需 `Performance`；`text` 必须有 `text`；`action` 仅 `open`；`hiddenField` 仅 `items.fs` 可声明，且必须引用 `settings.fields[]` 中 `type=toggle` 的键（v1.3）；`orderField` / `enabledField` 仅 `items.source=perf` 支持（v2.0）；布局字段 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值（或空串按默认 `topCenter`），原语及其 `items` 条目均校验。`ui.status` / `settings.status` 为自由文本。
 4. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text, folder, perfItems}`（`folder` 需 `File` 位，v1.3；`perfItems` 需 `Performance` 位且必须声明 `orderField` 与 `enabledField`，v2.0）；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`；`optionsSource` 仅 `media.apps` 且需 `Media`。
 5. `zones`：键 ∈ `{top, bottomRight, left, right}`；`icon` 合法；`commandId` 必填。声明 `buttons` 时：仅 `top` 区允许、最多 5 项、逐项校验 `icon`（合法别名）与 `commandId`（必填），且忽略单槽位字段。
@@ -364,7 +336,7 @@ media-control.zip
 
 ## 10. JSON Schema
 
-完整机器可读 schema 见 [`schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（JSON Schema Draft 2020-12，v2.1：`$id` = `widget-manifest-v2.1.json`，新增 `$defs/dialog` 与 `$defs/dialogElement`）。注意：schema 负责结构与枚举约束，格越界与 `showDialogSpec` 指向由 `--lint` 负责（能力位联动校验已随能力位预览化移除）。
+完整机器可读 schema 见 [`schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（JSON Schema Draft 2020-12，v3.0：`$id` = `widget-manifest-v3.0.json`）。注意：schema 负责结构与枚举约束，格越界与 `showDialogSpec` 指向由 `--lint` 负责。
 
 ## 11. 后续机制（v1.2 增补，只增不改）
 
@@ -395,7 +367,7 @@ media-control.zip
 
 ### 11.4 Canvas 通道
 
-`Canvas` 位（`1<<6`）保留为内容区自绘通道，未来经共享内存位图（预乘 BGRA + 热点）在宿主进程内交换；v1.2 仅记录通道位置与登记要求，不改变 §6 中「默认不授予」的状态，也不纳入 `WidgetCapabilityPolicy.Allowed`。宿主 WinUI 3 / MSIX 化后，该通道的完整性级别与 DirectComposition 截图限制须重新实测。
+`Canvas` 自绘通道（原 `1<<6` 位）已随能力位一并删除，不再保留；内容区只经 `WidgetFrame` 节点树描述。
 
 ### 11.5 v1.3 声明式增量（文件夹托盘声明化）
 
@@ -506,7 +478,7 @@ element = 视觉/交互单位：相对「所占格合并矩形」的逻辑像素
 ```csharp
 internal interface IWidgetProvider
 {
-    string Kind { get; }                       // "declarative" | "native" | "module" | "script"
+    string Kind { get; }                       // "declarative" | "native" | "module"
     WidgetFrame GetFrame(ProviderContext ctx); // 画面：只返回条目/元素，不绘制
     WidgetResult Invoke(string command);       // 交互：插件声明的动作在此执行
     void OnTick();                             // 定时：周期由插件声明
@@ -524,7 +496,7 @@ manifest 顶层可选 `provider` 字段（省略时按 `declarative` 处理，�
 "provider": { "kind": "native", "file": "provider.exe" }
 ```
 
-- `kind`: `declarative`（进程内通用声明式）| `native`（包内自带独立进程实现）| `module`（方案 A：交由共享底座 `provider-host.exe` 按模块 id 指派，不解包 `provider.exe`）| `script`（预留，本阶段不启用 QuickJS；声明 script 的包通过 `--lint`，但运行时会被明确拒绝，不回落声明式/builtin）；
+- `kind`: `declarative`（进程内通用声明式）| `native`（包内自带独立进程实现）| `module`（方案 A：交由共享底座 `provider-host.exe` 按模块 id 指派，不解包 `provider.exe`）；
 - `file`: 包内实现文件相对路径，`native`/`module` 必填；`--pack` 将它与 `manifest.json` 一并打进 zip；`native` 由 `WidgetRegistry` 解包到 `<Root>/providers/<safeId>/` 并按需启动，`module` 不解包、直接拉起共享底座 `provider-host.exe --module <id>`；
 - `minRuntimeVersion`（可选，三段式 `x.y.z`）: 最低 provider-host 运行时版本；provider-host 版本不足时明确报错并拒绝加载，不静默回落声明式或 native；
 - 进程外桥：命名管道 + 4 字节小端长度前缀 UTF-8 JSON（`init` / `frame` / `invoke` / `tick` / `config` / `updateConfig` / `shutdown`），`IWidgetProvider` 四个方法逐帧转发，舞台级效果经响应回传宿主；

@@ -76,13 +76,12 @@ internal sealed class DeclarativeWidgetComponent : DeclarativeFrameEngine, IWidg
                 DisplayName = string.IsNullOrWhiteSpace(m.Name) ? m.Id : m.Name,
                 Kind = string.IsNullOrWhiteSpace(m.Kind) ? "generic" : m.Kind,
                 AbiVersion = WidgetAbi.Version,
-                Capabilities = m.Capabilities,
                 Columns = m.Columns,
                 Rows = m.Rows,
                 IntervalMs = m.IntervalMs,
             }.Normalize();
             var cmp = new DeclarativeWidgetComponent(m, descriptor, instance, hostContext.Theme, hostContext.DpiScale, log);
-            log?.Invoke($"declarative widget created: {descriptor.Id} instance={cmp.InstanceId} caps={descriptor.Capabilities} " +
+            log?.Invoke($"declarative widget created: {descriptor.Id} instance={cmp.InstanceId} " +
                         $"primitives={m.Ui?.Primitives.Count ?? 0} settings={m.Settings?.Fields.Count ?? 0}");
             return cmp;
         }

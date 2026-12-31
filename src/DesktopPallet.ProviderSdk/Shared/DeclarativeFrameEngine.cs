@@ -82,7 +82,6 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
             DisplayName = string.IsNullOrWhiteSpace(manifest.Name) ? manifest.Id : manifest.Name,
             Kind = string.IsNullOrWhiteSpace(manifest.Kind) ? "generic" : manifest.Kind,
             AbiVersion = WidgetAbi.Version,
-            Capabilities = manifest.Capabilities,
             Columns = manifest.Columns,
             Rows = manifest.Rows,
             IntervalMs = manifest.IntervalMs,

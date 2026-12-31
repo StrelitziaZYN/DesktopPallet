@@ -217,7 +217,6 @@ internal sealed class WidgetRegistry : IDisposable
                 DisplayName = string.IsNullOrWhiteSpace(tpl.Manifest.Name) ? tpl.Manifest.Id : tpl.Manifest.Name,
                 Kind = string.IsNullOrWhiteSpace(tpl.Manifest.Kind) ? "generic" : tpl.Manifest.Kind,
                 AbiVersion = WidgetAbi.Version,
-                Capabilities = tpl.Manifest.Capabilities,
                 Columns = tpl.Manifest.Columns,
                 Rows = tpl.Manifest.Rows,
                 IntervalMs = tpl.Manifest.IntervalMs,
@@ -259,12 +258,6 @@ internal sealed class WidgetRegistry : IDisposable
         if (spec == null) return default;
         string kind = (spec.Kind ?? "").Trim().ToLowerInvariant();
         if (kind.Length == 0 || kind == "declarative") return default;
-        if (kind == "script")
-        {
-            // 预留：script provider（QuickJS）本阶段不启用；不回落 builtin，也不静默按声明式加载。
-            _errors.Add($"{name}: provider 'script' 未启用（预留载体）");
-            return new ProviderResolution(Rejected: true, null, null);
-        }
         if (kind == "module")
         {
             if (ProviderHostPath == null)
@@ -286,7 +279,7 @@ internal sealed class WidgetRegistry : IDisposable
         }
         if (kind != "native")
         {
-            _errors.Add($"{name}: provider '{spec.Kind}' 未知实现形态（允许 declarative / native / module / script）");
+            _errors.Add($"{name}: provider '{spec.Kind}' 未知实现形态（允许 declarative / native / module）");
             return new ProviderResolution(Rejected: true, null, null);
         }
         string? providerExe = ExtractProviderExe(manifest, readFile);
@@ -318,17 +311,11 @@ internal sealed class WidgetRegistry : IDisposable
     }
 
     /// <summary>
-    /// provider-host 共享底座的运行时常量（与 DesktopPallet.ProviderHost.Program.RuntimeVersion 同源；
-    /// 独立 exe，宿主不引用其程序集，故以常量镜像一份，版本升级时两处同步）。
-    /// </summary>
-    public const string ProviderHostVersion = "1.0.0";
-
-    /// <summary>
-    /// provider.minRuntimeVersion（三段式）与 provider-host 运行时版本的比对。
+    /// provider.minRuntimeVersion（三段式）与 provider-host 运行时版本的比对（版本常量单一来源：ProviderHostContract）。
     /// </summary>
     private static bool RuntimeSatisfies(string minRuntimeVersion, out string hostVersion)
     {
-        hostVersion = ProviderHostVersion;
+        hostVersion = ProviderHostContract.RuntimeVersion;
         return CompareVersions(hostVersion, minRuntimeVersion) >= 0;
     }
 
@@ -373,7 +360,6 @@ internal sealed class WidgetRegistry : IDisposable
                 DisplayName = string.IsNullOrWhiteSpace(m.Name) ? m.Id : m.Name,
                 Kind = string.IsNullOrWhiteSpace(m.Kind) ? "generic" : m.Kind,
                 AbiVersion = WidgetAbi.Version,
-                Capabilities = m.Capabilities,
                 Columns = m.Columns,
                 Rows = m.Rows,
                 IntervalMs = m.IntervalMs,

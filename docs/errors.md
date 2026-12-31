@@ -17,7 +17,6 @@
 | `DP107` | columns 越界 | columns 取值 [1, 12] |
 | `DP108` | rows 越界 | rows 取值 [1, 16] |
 | `DP109` | intervalMs 为负 | intervalMs 须 >= 0，或省略 |
-| `DP110` | entry 非空 | 本版本已移除脚本入口，entry 必须为空串或省略 |
 | `DP111` | ui 缺失 | 声明式组件必须提供 ui 与 ui.primitives |
 | `DP112` | showDialogSpec 未指向已声明对话框 | 令 showDialogSpec 等于某个 dialogs[].id |
 

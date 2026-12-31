@@ -1,3 +1,4 @@
+using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
 using DesktopPallet.ProviderProtocol;
 using DesktopPallet.ProviderSdk;
@@ -30,8 +31,8 @@ internal static class Program
         return 0;
     }
 
-    /// <summary>provider-host 运行时版本（三段式），与 manifest.provider.minRuntimeVersion 比对。</summary>
-    public const string RuntimeVersion = "1.0.0";
+    /// <summary>provider-host 运行时版本（三段式），与 manifest.provider.minRuntimeVersion 比对；唯一来源见 ProviderHostContract。</summary>
+    public const string RuntimeVersion = ProviderHostContract.RuntimeVersion;
 
     private static bool TryParseValue(string[] args, string flag, out string value)
     {

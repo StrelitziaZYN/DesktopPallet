@@ -11,8 +11,6 @@
     <RootNamespace>DesktopPallet.ProviderHost</RootNamespace>
     <AssemblyName>provider-host</AssemblyName>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- 运行时底座版本：manifest.provider.minRuntimeVersion 与此比对（三段式，只增不改） -->
-    <ProviderHostVersion>1.0.0</ProviderHostVersion>
   </PropertyGroup>
 
   <ItemGroup>

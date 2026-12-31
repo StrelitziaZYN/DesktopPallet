@@ -15,14 +15,11 @@
 | `version` | string | 是 | pattern `^\d+\.\d+(\.\d+)?([-+][0-9A-Za-z.-]+)?$` |  |
 | `kind` | string | 否 |  | 旧版内置映射键（folder-tray / media-control 等） |
 | `icon` | iconAlias | 否 |  |  |
-| `entry` | const "" | 否 | = "" | 规范 v2.0 仅支持声明式插件：entry 必须为空或省略；非空将被 --lint 拒绝 |
 | `minCoreAbi` | integer | 是 | min 1；max 4 |  |
 | `provider` | object | 否 |  | widget-evo / EV-20：插件自带 provider 声明；省略走默认声明式路径，官方与第三方同构 |
-| `capabilities` | integer | 是 | min 0；max 32767 | 能力位：Render=1, Interact=2, Timer=4, DesktopMetrics=8, LocalStorage=16, Theme=32, Canvas=64, Network=128, System=256, Performance=512, File=1024, Shell=2048, FileOps=4096, Media=8192 |
 | `columns` | integer | 是 | min 1；max 12 |  |
 | `rows` | integer | 是 | min 1；max 16 |  |
 | `intervalMs` | integer | 否 | min 0 |  |
-| `isolation` | enum | 否 | 取值：appcontainer / sandbox / strict / inproc | 历史兼容字段；v3+ 组件统一由宿主声明式引擎渲染（declarative-host） |
 | `ui` | ui | 是 |  |  |
 | `settings` | settings | 否 |  |  |
 | `zones` | zones | 否 |  |  |

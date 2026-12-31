@@ -1,15 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://desktoppallet.local/schema/widget-manifest-v2.5.json",
-  "title": "DesktopPallet widget manifest (official plugin spec v2.5)",
-  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v2.5（core ABI v4 / DesktopPallet V0.6+）。v2.0 仅支持声明式插件（entry 必须为空、ui 必填）；v2.1 只增不改：dialogs[] 与 showDialogSpec；v2.5 增量：provider 载体（declarative/native/module/script）与 minRuntimeVersion，capabilities 仅作能力预览不做门控。本文件是结构唯一真相源；跨字段与取值联动由 dp lint / --lint 校验，语义说明见 docs/plugin-spec-v1.md，错误码见 docs/errors.md。",
+  "$id": "https://desktoppallet.local/schema/widget-manifest-v3.0.json",
+  "title": "DesktopPallet widget manifest (official plugin spec v3.0)",
+  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v3.0（core ABI v4 / DesktopPallet V0.6+）。v3.0 破坏性清理：删除 capabilities / entry / isolation 与 script 载体，剩下身份、网格、ui、settings、zones、dialogs、texts、provider 八组。本文件是结构唯一真相源；跨字段与取值联动由 dp lint / --lint 校验，语义说明见 docs/plugin-spec-v1.md，错误码见 docs/errors.md。",
   "type": "object",
   "required": [
     "id",
     "name",
     "version",
     "minCoreAbi",
-    "capabilities",
     "columns",
     "rows",
     "ui"
@@ -49,11 +48,6 @@
     "icon": {
       "$ref": "#/$defs/iconAlias"
     },
-    "entry": {
-      "type": "string",
-      "const": "",
-      "description": "规范 v2.0 仅支持声明式插件：entry 必须为空或省略；非空将被 --lint 拒绝"
-    },
     "minCoreAbi": {
       "type": "integer",
       "minimum": 1,
@@ -69,8 +63,7 @@
           "enum": [
             "declarative",
             "native",
-            "module",
-            "script"
+            "module"
           ]
         },
         "file": {
@@ -83,12 +76,6 @@
           "description": "最低 provider-host 运行时版本（三段式，可省略）；版本不足明确报错，不静默回落声明式"
         }
       }
-    },
-    "capabilities": {
-      "type": "integer",
-      "minimum": 0,
-      "maximum": 32767,
-      "description": "能力位：Render=1, Interact=2, Timer=4, DesktopMetrics=8, LocalStorage=16, Theme=32, Canvas=64, Network=128, System=256, Performance=512, File=1024, Shell=2048, FileOps=4096, Media=8192"
     },
     "columns": {
       "type": "integer",
@@ -103,16 +90,6 @@
     "intervalMs": {
       "type": "integer",
       "minimum": 0
-    },
-    "isolation": {
-      "type": "string",
-      "enum": [
-        "appcontainer",
-        "sandbox",
-        "strict",
-        "inproc"
-      ],
-      "description": "历史兼容字段；v3+ 组件统一由宿主声明式引擎渲染（declarative-host）"
     },
     "ui": {
       "$ref": "#/$defs/ui"

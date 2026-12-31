@@ -16,7 +16,7 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 
 ## 构建思路
 
-- **三层声明式架构**：`Core` 定义契约与几何，`Host` 统一承载桌面嵌入、渲染与动作调度；插件仅凭 `manifest.json` 放入 `widgets/` 即生效，无脚本引擎、能力位门控。
+- **三层声明式架构**：`Core` 定义契约与几何，`Host` 统一承载桌面嵌入、渲染与动作调度；插件仅凭 `manifest.json` 放入 `widgets/` 即生效，无脚本引擎、无能力位门控。
 - **DisplayList 帧命令表**：托盘与三类对话框的命中、绘制与坐标同源，共用一条 Direct2D / DirectComposition 帧路径。
 - **托盘元素化**：固定全屏透明画布 + `SetWindowRgn` 区域虚拟化，拖动/缩放只改元素几何并重绘同一画布，消除 DWM 双通道错位且不遮挡桌面图标。
 - **桌面层与材质**：`WS_CHILD` 嵌入 `Progman`/`WorkerW`（Win+D 常驻）；Direct2D 自绘 Liquid Glass，条目操作复用系统 Shell 菜单与原生对话框。

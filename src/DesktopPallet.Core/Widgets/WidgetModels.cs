@@ -19,9 +19,6 @@ public sealed class WidgetDescriptor
     /// <summary>实现者声明的 ABI 版本。</summary>
     public int AbiVersion { get; set; } = WidgetAbi.Version;
 
-    /// <summary>声明所需能力位（core 会与自身策略取交集后授予）。</summary>
-    public WidgetCapability Capabilities { get; set; } = WidgetCapability.Render;
-
     /// <summary>建议初始列数。</summary>
     public int Columns { get; set; } = 3;
 
@@ -194,8 +191,6 @@ public sealed class WidgetFrameItem
     public string ValueSuffix { get; set; } = "";
     /// <summary>可选图标资源标识（文件名或系统图标别名）；core 解析，widget 不接触 HWND。</summary>
     public string Icon { get; set; } = "";
-    /// <summary>可选渲染提示：内容项是否可点击（由 core 结合 Interact 能力位裁决）。</summary>
-    public bool Clickable { get; set; } = true;
     /// <summary>可选数值（0..1），用于进度类组件。</summary>
     public double Value { get; set; } = -1;
     /// <summary>点击该条目时回传给 widget 的命令标识。</summary>
@@ -213,12 +208,6 @@ public sealed class WidgetFrameItem
     /// 无 Action 且有 CommandId 的条目维持单击回调语义。
     /// </summary>
     public string Action { get; set; } = "";
-
-    /// <summary>
-    /// 预留排版提示字段（保留兼容）：当前渲染端统一走“图标 - 名称 - 数据”网格，
-    /// 进度条仅由 Value 是否 >= 0 决定，不解析纯文字布局。
-    /// </summary>
-    public string Layout { get; set; } = "";
 
     /// <summary>
     /// 功能区标准单元格占用列数（默认 1）：元素横向占用的标准单元格数，宿主按标准网格落位。
