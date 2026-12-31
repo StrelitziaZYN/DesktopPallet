@@ -47,20 +47,8 @@ public static class ConfigPaths
     /// <summary>可执行文件所在目录。</summary>
     public static string AppDirectory { get; } = ResolveAppDirectory();
 
-    private static readonly string DefaultRootDirectory = ResolveRoot();
-    private static string _rootOverride = "";
-
-    /// <summary>配置根目录：DESKTOPPALLET_HOME 或程序目录；工具/测试可经 <see cref="OverrideRootDirectory"/> 临时重定向。</summary>
-    public static string RootDirectory => _rootOverride.Length > 0 ? _rootOverride : DefaultRootDirectory;
-
-    /// <summary>
-    /// 工具/测试用：进程内重定向配置根目录（如无头渲染的隔离 home），避免污染真实 home；
-    /// 传 null 或空串恢复为 DESKTOPPALLET_HOME / 程序目录。仅影响本进程内后续对 ConfigPaths 的访问。
-    /// </summary>
-    public static void OverrideRootDirectory(string? root)
-    {
-        _rootOverride = string.IsNullOrWhiteSpace(root) ? "" : Path.GetFullPath(root.Trim());
-    }
+    /// <summary>配置根目录：DESKTOPPALLET_HOME 或程序目录。</summary>
+    public static string RootDirectory { get; } = ResolveRoot();
 
     /// <summary>配置文件夹：&lt;RootDirectory&gt;\config（所有持久化设置与数据的唯一位置）。</summary>
     public static string ConfigDirectory => Path.Combine(RootDirectory, ConfigDirName);

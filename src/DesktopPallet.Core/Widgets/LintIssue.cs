@@ -123,7 +123,6 @@ public static class LintIssueCatalog
         new("CLI001", "未知命令", "运行 dp --help 查看可用命令"),
         new("CLI002", "命令行用法错误", "检查参数拼写与必填参数（dp --help）"),
         new("CLI004", "命令行环境错误", "检查路径、权限与运行环境"),
-        new("CLI005", "无头渲染失败", "查看 issues[].message 或 --verbose 的 provider 日志，确认 manifest 与载体可用"),
     };
 
     private static readonly Dictionary<string, LintIssueInfo> ByCode =
