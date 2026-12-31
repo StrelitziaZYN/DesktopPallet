@@ -173,8 +173,8 @@ public static class WidgetSpecLinter
                 string src = (f.OptionsSource ?? "").Trim();
                 if (src.Length == 0 && (f.Options == null || f.Options.Count == 0))
                     Add(issues, "DP308", at, "multiSelect 需要 options 或 optionsSource");
-                // 选项源由插件 provider 通过 GetSourceOptions 提供（框架中立，只增不改）：
-                // 引擎不再硬编码业务源名，此处仅校验形式（点分标识符）；未知源在运行时由插件返回空列表。
+                // 选项源由插件 provider 覆写 ResolveOptionSource 提供（框架中立，只增不改）：
+                // 引擎不再硬编码业务源名，此处仅校验形式（点分标识符）；未覆写时运行时为空列表。
                 if (src.Length > 0 && !OptionSourcePattern.IsMatch(src))
                     Add(issues, "DP309", $"{at}.optionsSource", $"选项源名不合法 '{f.OptionsSource}'（应为形如 media.apps 的点分标识符）");
             }

@@ -50,7 +50,9 @@ internal sealed class MediaControlProvider : DeclarativeFrameEngine, IWidgetProv
 
     private bool IsPlaying() => SelectedSession()?.Playing == true;
 
-    protected override List<(string Key, string Name)> GetSourceOptions(string sourceName) => DistinctOptions();
+    /// <summary>设置项动态选项源：候选为当前可见的媒体会话应用（key=AppId，显示名=应用名）。</summary>
+    protected override List<(string Key, string Name)>? ResolveOptionSource(WidgetSettingField field)
+        => string.IsNullOrWhiteSpace(field.OptionsSource) ? null : DistinctOptions();
 
     private List<(string AppId, string AppName)> DistinctOptions()
     {

@@ -55,8 +55,12 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
         return frame;
     }
 
-    protected override void AppendSourcedItemsSettings(WidgetFrame frame, WidgetSettingField f)
+    /// <summary>设置页：基类渲染标准字段后，为 sourcedItems 设置项追加逐项显隐/排序行。</summary>
+    protected override WidgetFrame BuildSettingsFrame()
     {
+        var frame = base.BuildSettingsFrame();
+        var f = FindSourcedItemsField();
+        if (f == null) return frame;
         var raw = BuildPerfRawItems();
         var ordered = OrderPerfItems(raw, f.OrderField ?? "");
         var enabledMap = string.IsNullOrWhiteSpace(f.EnabledField)
@@ -77,6 +81,7 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
                     on ? "Click to hide" : "Click to show") + " · " + Manifest.Text("settings.dragSort", "Drag to sort"),
             });
         }
+        return frame;
     }
 
     private List<WidgetFrameItem> BuildPerfRawItems()
@@ -169,6 +174,11 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
     public override WidgetResult Invoke(WidgetCommand command)
     {
         string id = command?.Id ?? "";
+        if (id.StartsWith("setting:perf-toggle:", StringComparison.Ordinal))
+        {
+            HandlePerfToggle(id.Substring("setting:perf-toggle:".Length));
+            return new WidgetResult { Handled = true };
+        }
         if (id.StartsWith("reorder:", StringComparison.Ordinal))
         {
             HandlePerfReorder(id);
@@ -182,17 +192,15 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
         return base.Invoke(command ?? new WidgetCommand());
     }
 
-    protected override bool HandlePluginSettingCommand(string id)
+    /// <summary>设置页逐项显隐切换：setting:perf-toggle:&lt;metricId&gt;，写回 enabledField。</summary>
+    private void HandlePerfToggle(string metricId)
     {
-        if (!id.StartsWith("setting:perf-toggle:", StringComparison.Ordinal)) return false;
-        string metricId = id.Substring("setting:perf-toggle:".Length);
         var pf = FindSourcedItemsField();
-        if (pf == null || string.IsNullOrWhiteSpace(pf.EnabledField)) return true;
+        if (pf == null || string.IsNullOrWhiteSpace(pf.EnabledField)) return;
         var map = ReadEnabledMap(pf.EnabledField);
         bool on = !(map.TryGetValue(metricId, out bool v) && !v);
         map[metricId] = !on;
         WriteEnabledMap(pf.EnabledField, map);
-        return true;
     }
 
     /// <summary>perfItems 设置页拖拽排序：reorder:&lt;from&gt;:&lt;to&gt; 作用于合并后的完整指标顺序并写回 orderField。</summary>

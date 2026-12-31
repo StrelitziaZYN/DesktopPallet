@@ -212,8 +212,8 @@
 
 - 表单由共享引擎统一渲染（`BuildSettingsFrame`），插件不写 UI 代码。
 - `type: "folder"`：显示实例 `folderPath`，点击由宿主弹出更改路径对话框。
-- `type: "sourcedItems"` / `"perfItems"`：必须同时声明 `orderField` 与 `enabledField`；每个候选项渲染为一行（`setting:*` 切换显隐、`reorder:<from>:<to>` 拖动排序），候选项由插件 provider 的 `AppendSourcedItemsSettings` 提供。
-- `optionsSource` 为点分标识符；候选项由插件 provider 的 `GetSourceOptions` 返回，未知源运行时为空列表。
+- `type: "sourcedItems"` / `"perfItems"`：必须同时声明 `orderField` 与 `enabledField`；每个候选项渲染为一行（`setting:*` 切换显隐、`reorder:<from>:<to>` 拖动排序），候选项由插件 provider 覆写 `BuildSettingsFrame` 追加。
+- `optionsSource` 为点分标识符；候选项由插件 provider 覆写 `ResolveOptionSource` 返回，未覆写时运行时为空列表。
 - 选择结果保存在实例私有存储 `config/widgets/<widgetId>/<instanceId>.json`，键即 `key`。
 
 ### 5.2 `texts` 文案表

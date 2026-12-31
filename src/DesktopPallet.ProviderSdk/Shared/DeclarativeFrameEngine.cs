@@ -11,7 +11,8 @@ namespace DesktopPallet.ProviderSdk;
     /// 共享运行时声明式引擎（宿主与插件 provider 共享的唯一实现）：
     /// 单一画面模型 —— manifest.ui 就是与 WidgetFrame 同型的静态基础帧，引擎默认原样克隆后套用
     /// 实例标题与临时状态栏；插件 provider 在 <see cref="BuildFrame"/> 中按自身能力产出/改写帧。
-    /// manifest.settings 由引擎统一渲染设置表单（动态选项源经 <see cref="ResolveOptionSource"/> / <see cref="GetSourceOptions"/>）。
+    /// manifest.settings 由引擎统一渲染设置表单（动态选项源经 <see cref="ResolveOptionSource"/>；
+    /// 扩展设置类型由插件 provider 覆写 <see cref="BuildSettingsFrame"/> 自行追加行）。
     /// 引擎不认识任何具体业务能力，也不再有原语词汇、数据源分支或业务钩子。
     /// </summary>
 public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, IDisposable
@@ -227,7 +228,11 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
         return result;
     }
 
-    private WidgetFrame BuildSettingsFrame()
+    /// <summary>
+    /// 设置页帧（宿主统一按帧绘制）：manifest.settings 的标准字段类型（toggle / select / multiSelect / folder /
+    /// 其余只读展示）由此渲染；扩展设置类型留空，由插件 provider 覆写本方法在基类结果上追加自定义行。
+    /// </summary>
+    protected virtual WidgetFrame BuildSettingsFrame()
     {
         var schema = _manifest.Settings;
         // 规范 v2.1：设置页可由 dialogs["settings"] 声明状态栏文案与字段顺序（绘制仍走宿主统一帧）。
@@ -375,8 +380,7 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
                     break;
                 }
                 case "sourceditems":
-                case "perfitems": // 兼容别名（v2.x 旧清单）
-                    AppendSourcedItemsSettings(frame, f);
+                case "perfitems": // 扩展设置类型：基类不渲染，由覆写 BuildSettingsFrame 的 provider 自行追加
                     break;
                 default:
                 {
@@ -458,20 +462,12 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
 
     /// <summary>
     /// 解析设置项的动态选项源（框架中立，可重写）：
-    /// 返回 null 表示该字段未声明 optionsSource 或引擎不认识的源（按静态 options 处理）；
-    /// 返回 (key, 显示名) 列表表示由插件提供的候选项（可为空列表 = 当前无候选项）。
-    /// 默认实现识别通用源名 <see cref="GetSourceOptions"/>；插件可通过重写 <see cref="GetSourceOptions"/>
-    /// 提供自有数据源，或在 manifest 中声明 optionsSource。
+    /// 返回 null 表示该字段未声明 optionsSource（按静态 options 处理）；
+    /// 返回 (key, 显示名) 列表表示候选项（可为空列表 = 当前无候选项）。
+    /// 默认实现：声明了 optionsSource 但未覆写时返回空列表；插件 provider 覆写本方法提供自有数据源。
     /// </summary>
     protected virtual List<(string Key, string Name)>? ResolveOptionSource(WidgetSettingField field)
-    {
-        string src = (field.OptionsSource ?? "").Trim();
-        if (src.Length == 0) return null;
-        return GetSourceOptions(src);
-    }
-
-    /// <summary>按选项源名返回候选项（key, 显示名）；默认无数据源，插件按需重写。</summary>
-    protected virtual List<(string Key, string Name)> GetSourceOptions(string sourceName) => new();
+        => string.IsNullOrWhiteSpace(field.OptionsSource) ? null : new List<(string Key, string Name)>();
 
     // ---------------- 命令 ----------------
 
@@ -496,7 +492,7 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
             }
             if (id.StartsWith("setting:", StringComparison.Ordinal))
             {
-                if (!HandlePluginSettingCommand(id)) HandleSettingCommand(id);
+                HandleSettingCommand(id);
                 return new WidgetResult { Handled = true };
             }
             if (id.StartsWith(WidgetSpecLinter.ShellOpenPrefix, StringComparison.OrdinalIgnoreCase))
@@ -574,14 +570,6 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
     private void WriteLog(string message) => EmitLog(message);
 
     // ---------------- 小工具 ----------------
-
-    // ---------------- 设置项的 provider 扩展点 ----------------
-
-    /// <summary>sourcedItems 类型设置项的逐项显隐 + 排序；插件 provider 覆盖提供条目列表。</summary>
-    protected virtual void AppendSourcedItemsSettings(WidgetFrame frame, WidgetSettingField f) { }
-
-    /// <summary>插件 provider 专属 setting:* 命令；返回 true 表示已处理。</summary>
-    protected virtual bool HandlePluginSettingCommand(string id) => false;
 
     /// <summary>随帧回传给宿主的二进制附件（如内存封面）；默认无。</summary>
     public virtual void CollectAttachments(List<ProviderAttachment> outAttachments) { }
