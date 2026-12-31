@@ -154,14 +154,6 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
         return "";
     }
 
-    public override void OnTick()
-    {
-        lock (_gate)
-        {
-            EnsureLoaded();
-        }
-    }
-
     public override WidgetFrame GetFrame()
     {
         lock (_gate)

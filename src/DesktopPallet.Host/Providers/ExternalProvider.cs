@@ -144,24 +144,6 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
             ?? new WidgetResult { Handled = false };
     }
 
-    public void OnTick()
-    {
-        var r = RoundTrip(new ProviderRequest { Op = "tick" });
-        Drain(r);
-    }
-
-    public string GetConfig()
-    {
-        var r = RoundTrip(new ProviderRequest { Op = "config" });
-        return r.Ok ? r.Config : "";
-    }
-
-    public bool UpdateConfig(string configJson)
-    {
-        var r = RoundTrip(new ProviderRequest { Op = "updateConfig", Config = configJson });
-        return r.Ok;
-    }
-
     private void Drain(ProviderResponse r)
     {
         foreach (var line in r.Logs) _log?.Invoke(line);

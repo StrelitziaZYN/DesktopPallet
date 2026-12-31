@@ -31,8 +31,6 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
         => string.IsNullOrWhiteSpace(init.Instance)
             ? null : JsonSerializer.Deserialize(init.Instance, SdkJsonContext.Default.WidgetInstanceConfig);
 
-    public override void OnTick() { }
-
     // ---------------- 帧与性能数据源（provider 自有能力） ----------------
 
     /// <summary>主页面：性能快照 → 条目，按设置页保存的顺序排列并应用逐项显隐（order/enabled 键取自 sourcedItems 设置项）。</summary>

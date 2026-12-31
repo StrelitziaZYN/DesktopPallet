@@ -77,9 +77,6 @@ internal sealed class ClipboardProvider : DeclarativeFrameEngine, IWidgetProvide
 
     // ---------------- 剪贴板轮询（仅文本，图片/文件不加入） ----------------
 
-    /// <summary>宿主按 intervalMs 下发 tick；出帧前再兜底一次，保证与帧内容同批。</summary>
-    public override void OnTick() => PollClipboard();
-
     private void PollClipboard()
     {
         try

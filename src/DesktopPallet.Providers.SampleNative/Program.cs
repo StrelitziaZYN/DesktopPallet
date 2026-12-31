@@ -22,8 +22,6 @@ internal sealed class SampleNativeProvider : IWidgetProvider
     };
 
     public WidgetResult Invoke(string command) => new() { Handled = true };
-    public void OnTick() { }
-    public string GetConfig() => "{}";
 }
 
 internal static class Program

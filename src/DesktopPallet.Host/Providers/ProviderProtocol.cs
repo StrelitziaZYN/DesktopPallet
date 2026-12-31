@@ -65,7 +65,6 @@ public sealed class ProviderRequest
     public string Command { get; set; } = "";
     /// <summary>交互命令可选参数（WidgetCommand.Args），随命令原样转发。</summary>
     public string CommandArgs { get; set; } = "";
-    public string Config { get; set; } = "";
     public string Context { get; set; } = "";
     public string Manifest { get; set; } = "";
     public string Instance { get; set; } = "";
@@ -93,7 +92,6 @@ public sealed class ProviderResponse
     /// </summary>
     public DesktopPallet.Core.Widgets.WidgetFrame? FrameData { get; set; }
     public string Result { get; set; } = "";
-    public string Config { get; set; } = "";
     public List<ProviderEffect> Effects { get; set; } = new();
     public List<string> Logs { get; set; } = new();
     /// <summary>通用二进制附件（如内存封面字节）：随帧回传给宿主，按 key 取用。</summary>

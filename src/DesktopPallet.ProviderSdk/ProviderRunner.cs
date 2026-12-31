@@ -127,18 +127,6 @@ public static class ProviderRunner
                             provider is IWidgetCommandProvider cp ? cp.Invoke(cmd) : provider.Invoke(cmd.Id),
                             WidgetJsonContext.Default.WidgetResult);
                         break;
-                    case "tick":
-                        provider?.OnTick();
-                        break;
-                    case "config":
-                        resp.Config = provider?.GetConfig() ?? "";
-                        break;
-                    case "updateConfig":
-                        if (provider is null) throw new InvalidOperationException("provider not initialized");
-                        resp.Ok = provider is DeclarativeFrameEngine eng
-                            ? eng.UpdateConfig(req.Config)
-                            : true;
-                        break;
                     case "shutdown":
                         // 先写回包再释放：provider.Dispose 可能较慢（如媒体探测在等 WinRT），
                         // 不能阻塞宿主退出。回包发出后宿主可立即 WaitForExit，进程随之退出；

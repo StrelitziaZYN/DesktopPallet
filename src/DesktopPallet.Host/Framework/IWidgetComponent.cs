@@ -12,7 +12,6 @@ internal interface IWidgetComponent : IDisposable
     WidgetDescriptor Descriptor { get; }
     WidgetFrame GetFrame();
     WidgetResult Invoke(WidgetCommand command);
-    bool UpdateConfig(string configJson);
 
     /// <summary>需要由宿主 UI 处理的效果（如 pickFolder：弹文件夹选择/更改路径对话框）。</summary>
     event Action<WidgetEffect>? EffectRequested;

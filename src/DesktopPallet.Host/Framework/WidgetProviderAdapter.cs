@@ -34,7 +34,6 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
     public IWidgetProvider Provider => _provider;
     public double DpiScale { get; }
     public string Theme { get; }
-    private string ConfigJson { get; set; } = "";
 
     public event Action<WidgetEffect>? EffectRequested;
 
@@ -48,21 +47,13 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
         Rows = _rows,
         DpiScale = DpiScale,
         Theme = Theme,
-        ConfigJson = ConfigJson,
+        ConfigJson = "",
     });
 
     public WidgetResult Invoke(WidgetCommand command) =>
         _provider is IWidgetCommandProvider cp
             ? cp.Invoke(command)
             : _provider.Invoke(command?.Id ?? "");
-
-    public void OnTick() => _provider.OnTick();
-
-    public bool UpdateConfig(string configJson)
-    {
-        ConfigJson = configJson ?? "";
-        return true;
-    }
 
     public void StopWorker() { }
 
@@ -71,8 +62,6 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
         _columns = columns;
         _rows = rows;
     }
-
-    public string GetConfig() => _provider.GetConfig();
 
     public void Dispose()
     {

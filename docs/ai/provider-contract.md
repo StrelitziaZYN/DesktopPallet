@@ -2,7 +2,7 @@
 
 > 适用：写/改 `provider.exe`（`native` 载体）、官方模块（`module` 载体走同一协议）、或宿主侧 `ExternalProvider` / `ProviderProtocol`。
 > 源码真相源：协议与 DTO `src/DesktopPallet.Host/Providers/ProviderProtocol.cs`；宿主客户端 `src/DesktopPallet.Host/Providers/ExternalProvider.cs`；服务端循环 `src/DesktopPallet.ProviderSdk/ProviderRunner.cs`；帧模型 `src/DesktopPallet.Core/Widgets/WidgetModels.cs`；最小样例 `src/DesktopPallet.Providers.SampleNative/Program.cs`、`publish/widget-v4-templates/_sample-native/`。
-> 本页核对日期 2026-12-31；协议「只增不改」，新字段必须带默认值。
+> 本页核对日期 2026-12-31；契约 v3（全量允许破坏性变更）：管道 op 收敛为 4 个、响应只写 `frameData`，新增字段须带默认值。
 
 ## 1. 进程启动与生命周期
 
@@ -36,14 +36,13 @@
 
 | 字段 | 类型 | 用于 op | 说明 |
 | ---- | ---- | ---- | ---- |
-| `op` | string | 全部 | `init` \| `frame` \| `invoke` \| `tick` \| `config` \| `updateConfig` \| `shutdown` |
+| `op` | string | 全部 | `init` \| `frame` \| `invoke` \| `shutdown` |
 | `manifest` | string | `init` | 插件 `manifest.json` 原文 |
 | `instance` | string | `init` | 实例配置 JSON：`{instanceId, folderPath, displayName, columns, rows}`（`WidgetInstanceConfig`） |
 | `meta` | string | `init` | 宿主元信息 JSON：`{version, isolationTier, dpiScale, theme}` |
 | `context` | string | `frame` | 舞台上下文 JSON：`{instanceId, columns, rows, dpiScale, theme, configJson}`（`ProviderContext`） |
 | `command` | string | `invoke` | 命令 id（条目/元素 `commandId` / `slots`/`topButtons` 回传值） |
 | `commandArgs` | string | `invoke` | 命令可选参数（如原位编辑提交的新文本），无则 `""` |
-| `config` | string | `updateConfig` | 新配置 JSON 字符串 |
 
 未用到的字段为 `""`（缺省），可忽略。
 
@@ -56,26 +55,22 @@
 | `frameData` | object \| null | `frame` 响应：**优先**读取的 `WidgetFrame` 对象（直嵌，省一次序列化） |
 | `frame` | string | `frame` 响应：旧字段，`WidgetFrame` 再序列化成字符串；`frameData` 为空/缺失时宿主回退解析它 |
 | `result` | string | `invoke` 响应：`WidgetResult` 的 JSON 字符串 `{"handled":true,"message":""}` |
-| `config` | string | `config` 响应：实例配置 JSON 字符串 |
 | `effects` | array | 舞台级效果 `[{type, ref}]`；宿主处理的 type：`pickFolder`、`shell.open`（`ref` 为路径/URL），其余记日志 `widget-effect-unhandled` |
 | `logs` | string[] | 日志行，宿主写入 `host.log` |
 | `attachments` | array | `[{key, bytes}]`，`bytes` 为 Base64；宿主按 `key` 存入实例级 `WidgetBlobStore`，帧内 `coverPath: "mem:<key>"` 即可引用（仅 `frame` 响应） |
 
 响应缺省字段可省略；`ProviderRunner` 每次都会带 `ok`、`effects`、`logs`（可能为空数组）。
 
-## 5. 七个 op
+## 5. 四个 op
 
 | op | 请求字段 | 响应字段 | 语义与宿主行为 |
 | ---- | ---- | ---- | ---- |
 | `init` | `manifest` + `instance` + `meta` | `ok` / `error` | 只发一次；provider 在此读取清单与实例、初始化状态。`ok:false` → 宿主销毁进程并抛错 |
-| `frame` | `context` | `frameData`（或 `frame`）、`attachments`、`effects`、`logs` | 宿主刷新周期内反复调用，取当前画面。`ok:false` → 宿主记 `provider-frame-error` 并返回空 `WidgetFrame`（不崩）；超时 15 s 记 `provider-roundtrip-fail` |
+| `frame` | `context` | `frameData`、`attachments`、`effects`、`logs` | 宿主刷新周期内反复调用，取当前画面。`ok:false` → 宿主记 `provider-frame-error` 并返回空 `WidgetFrame`（不崩）；超时 15 s 记 `provider-roundtrip-fail` |
 | `invoke` | `command`（+ `commandArgs`） | `result`（`WidgetResult` JSON）、`effects`、`logs` | 用户交互（点击/区按钮/对话框动作/原位编辑）。`ok:false` 或 `result` 无法解析 → 宿主视为 `{"handled":false}` |
-| `tick` | 无 | `ok`、`effects`、`logs` | 定时节拍。**现状：协议与 `ProviderRunner` 支持，但宿主当前没有调用点（`WidgetProviderAdapter.OnTick` 无调用方）**；provider 仍应实现并回 `ok:true`，勿依赖它做刷新 |
-| `config` | 无 | `config` | 读取实例配置字符串。**现状：宿主当前未调用**（同上，以 `frame.context.configJson` / 自行读 `ConfigPaths` 为准） |
-| `updateConfig` | `config` | `ok` | 写入配置；`ok` 即宿主返回值。**现状：宿主当前未调用** |
 | `shutdown` | 无 | 先回 `ok` 再退出 | 宿主等待 400 ms 回包 + 400 ms 退出；实现上须**先写响应再释放资源**（见 `ProviderRunner` 的异步 Dispose 处理），否则被强杀 |
 
-> 结论速记：当前宿主真正驱动的只有 `init` / `frame` / `invoke` / `shutdown`。需要周期刷新就把逻辑放在 `frame`（宿主按 `manifest.intervalMs` 周期取帧）；不要等待 `tick`。
+> 结论速记：需要周期刷新就把逻辑放在 `frame`（宿主按 `manifest.intervalMs` 取帧）；实例配置读写自行走 `ConfigPaths`（provider 进程已注入 `DESKTOPPALLET_HOME`）。
 
 ## 6. 帧对象（`frameData`）常用字段
 
@@ -144,8 +139,6 @@ with open("\\\\.\\pipe\\" + name, "r+b", buffering=0) as pipe:
         elif op == "shutdown":
             write_frame(pipe, resp)
             break
-        elif op in ("tick", "config", "updateConfig"):
-            pass
         else:
             resp = {"ok": False, "error": "unknown op " + str(op)}
         write_frame(pipe, resp)

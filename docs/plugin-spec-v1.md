@@ -379,12 +379,10 @@ internal interface IWidgetProvider
     string Kind { get; }                       // "declarative" | "native" | "module"
     WidgetFrame GetFrame(ProviderContext ctx); // 画面：返回同一张帧模型
     WidgetResult Invoke(string command);       // 交互
-    void OnTick();                             // 定时
-    string GetConfig();                        // 实例存储键值
 }
 ```
 
-`IWidgetComponent` 是该契约在宿主内的薄适配层；`WidgetFrame` / `WidgetCommand` / `WidgetResult` / `WidgetEffect`（ABI v4 字段）只增不改。
+`IWidgetComponent` 是该契约在宿主内的薄适配层；`WidgetFrame` / `WidgetCommand` / `WidgetResult` / `WidgetEffect`（ABI v4 字段）只增不改。管道 op 只有 `init` / `frame` / `invoke` / `shutdown` 四个：周期工作放 `frame`，配置读写走 `ConfigPaths`。
 
 ### 自带 provider 声明与加载路径
 
@@ -392,11 +390,11 @@ internal interface IWidgetProvider
 "provider": { "kind": "native", "file": "provider.exe" }
 ```
 
-- `kind`：`declarative`（进程内共享声明式引擎）| `native`（包内自带独立进程实现）| `module`（由共享底座 `provider-host.exe --module <id>` 指派，包内不解包 `provider.exe`）；
+- `kind`：`declarative` / 省略（由 `provider-host.exe --module @declarative` 的通用声明式引擎按清单出帧）| `native`（包内自带独立进程实现）| `module`（由共享底座 `provider-host.exe --module <id>` 指派，包内不解包 `provider.exe`）；
 - `file`：包内实现文件相对路径，`native`/`module` 必填；`--pack` 与 `manifest.json` 一并打进 zip；
 - `minRuntimeVersion`（可选，三段式 `x.y.z`）：最低 provider-host 运行时版本，不足时明确报错拒绝加载；
-- 进程外桥：命名管道 + 4 字节小端长度前缀 UTF-8 JSON（`init`/`frame`/`invoke`/`tick`/`config`/`updateConfig`/`shutdown`），`IWidgetProvider` 方法逐帧转发，舞台级效果经响应回传；
+- 进程外桥：命名管道 + 4 字节小端长度前缀 UTF-8 JSON（`init`/`frame`/`invoke`/`shutdown`），`IWidgetProvider` 方法逐帧转发，舞台级效果经响应回传；
 - 通用二进制附件：`frame` 响应可附带 `attachments[]`，宿主按内容键存入内存附件库（如内存封面），不含业务语义；
-- 共享声明式引擎 `DeclarativeFrameEngine` 位于 ProviderSdk：`GetFrame` 默认返回 `manifest.ui` 克隆帧；插件 provider 重写 `BuildFrame` 以改写帧，重写 `Invoke` / `OnTick` 处理交互与节拍。
+- 共享声明式引擎 `DeclarativeFrameEngine` 位于 ProviderSdk：`GetFrame` 默认返回 `manifest.ui` 克隆帧；插件 provider 重写 `BuildFrame` 改写帧、重写 `BuildSettingsFrame` 追加扩展设置行、重写 `Invoke` 处理交互。
 
 四条铁律：① 宿主核心与契约文档不出现任何具体业务能力名；② 官方插件不享有内核特权，与第三方同从 `widgets/` 加载；③ 新增功能 = 改插件或写新插件，不改宿主；④ 接口只增不改，开放分发、无审核、无审计、无 consent 门控，仅保留 `--lint` 规范校验。

@@ -32,8 +32,6 @@ internal sealed class FolderTrayProvider : DeclarativeFrameEngine, IWidgetProvid
         => string.IsNullOrWhiteSpace(init.Instance)
             ? null : JsonSerializer.Deserialize(init.Instance, SdkJsonContext.Default.WidgetInstanceConfig);
 
-    public override void OnTick() { }
-
     // ---------------- 文件夹投影（provider 自有能力） ----------------
 
     /// <summary>主页面：目录枚举 + 隐藏过滤；隐藏项全部被跳过时改用专用占位文案。</summary>

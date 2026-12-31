@@ -88,8 +88,6 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
         _store = new InstanceStore(storePath, log);
     }
 
-    public string GetConfig() => _store.ToJsonObjectText();
-
     // ---------------- 帧构建 ----------------
 
     /// <summary>IWidgetProvider 契约入口：宿主/管道每帧传入的舞台上下文只用于刷新网格与主题。</summary>
@@ -101,12 +99,6 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
 
     /// <summary>IWidgetProvider 契约入口：字符串命令转交命令分发。</summary>
     public virtual WidgetResult Invoke(string command) => Invoke(new WidgetCommand { Id = command ?? "" });
-
-    /// <summary>IWidgetProvider 契约入口：定时节拍（默认无周期工作）。</summary>
-    public virtual void OnTick() { }
-
-    /// <summary>宿主下发的实例配置变更（JSON 字符串）；默认忽略，provider 可覆盖。</summary>
-    public virtual bool UpdateConfig(string configJson) => true;
 
     public virtual WidgetFrame GetFrame()
     {

@@ -3,9 +3,10 @@ using DesktopPallet.Core.Widgets;
 namespace DesktopPallet.Host.Framework;
 
 /// <summary>
-/// provider 契约（widget-evo / EV-17，冻结只增不改）：
+/// provider 契约（契约 v3：只保留宿主实际驱动的能力面）：
 /// 宿主只保留舞台与接口，业务能力实现全部下放插件包。
 /// 契约本身不出现任何具体业务能力名，官方插件与第三方同构。
+/// 管道上的 op 为 init / frame / invoke / shutdown 四个（周期工作放 frame，配置读写走 ConfigPaths）。
 /// </summary>
 public interface IWidgetProvider
 {
@@ -17,12 +18,6 @@ public interface IWidgetProvider
 
     /// <summary>交互：执行插件自己声明的命令。</summary>
     WidgetResult Invoke(string command);
-
-    /// <summary>定时：周期由插件声明，宿主只提供节拍。</summary>
-    void OnTick();
-
-    /// <summary>数据：实例存储键值（JSON 字符串）。</summary>
-    string GetConfig();
 }
 
 /// <summary>
