@@ -1,6 +1,6 @@
 # DesktopPallet
 
-> Windows 桌面文件夹平铺托盘与声明式组件平台：宿主 NativeAOT 单文件，组件以 `manifest.json` 声明 `ui`（原语 + 网格占格），可选 `module`/`native` provider 承载逻辑；配套独立 CLI `dp`（lint / pack）。
+> Windows 桌面文件夹平铺托盘与声明式组件平台：宿主 NativeAOT 单文件，组件以 `manifest.json` 声明 `ui`（静态基础帧 + 网格占格），可选 `module`/`native` provider 承载逻辑；配套独立 CLI `dp`（lint / pack）。
 
 面向 AI 编码助手的入口：先读 [AGENTS.md](AGENTS.md)，再按需求查 [docs/ai/change-map.md](docs/ai/change-map.md)（需求 → 必改文件 → 联动 → 验证），只读命中文件。契约与规范「只增不改」；完整字段以 [docs/spec-fields.md](docs/spec-fields.md) 与 [docs/errors.md](docs/errors.md) 为准。
 
@@ -9,9 +9,9 @@
 - [AGENTS.md](AGENTS.md): 仓库约束、常用命令、最小可 lint 的声明式 manifest、按需求定阅读范围（≤4 KB）
 - [docs/ai/change-map.md](docs/ai/change-map.md): 改动导航——需求类型到文件落点、契约变更清单、上下文预算规则
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): 分层、代码导览、关键不变量、按任务找入口
-- [docs/ai/concepts.md](docs/ai/concepts.md): 组件模型、载体、原语与数据源、九宫格布局、校验工具链
+- [docs/ai/concepts.md](docs/ai/concepts.md): 组件模型、载体（declarative/module/native）、单一画面模型与 8 区布局、校验工具链
 - [docs/ai/authoring.md](docs/ai/authoring.md): 声明式组件编写步骤、字段要点、设置/区/对话框、校验与打包
-- [docs/ai/provider-contract.md](docs/ai/provider-contract.md): provider 管道契约（启动参数、4 字节长度前缀 JSON 帧、7 个 op 的请求/响应字段、WidgetFrame 常用字段、Python 骨架、排障）
+- [docs/ai/provider-contract.md](docs/ai/provider-contract.md): provider 管道契约（启动参数、4 字节长度前缀 JSON 帧、4 个 op 的请求/响应字段、WidgetFrame 常用字段、Python 骨架、排障）
 - [docs/ai/errors-quickref.md](docs/ai/errors-quickref.md): 错误码分组、高频问题与排查路径
 
 ## 规范与契约

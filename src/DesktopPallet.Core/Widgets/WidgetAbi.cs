@@ -18,9 +18,9 @@ public static class WidgetAbi
     /// <summary>
     /// 当前 ABI 版本。core 接受 [MinSupportedVersion, Version] 区间内的 widget：
     /// v2 新增可选导出 dpw_canvas_draw（内容区自绘）；v1 组件（仅 display-list）继续按原路径运行。
-    /// v3 新增帧字段 Target/Action/TitleCommandId/EmptyText 与 File/Shell/FileOps 能力位（脚本组件）。
-    /// v4 新增 Media 能力位（系统媒体会话 GSMTC）、规范 v1 声明式 UI（manifest.ui/settings/zones）、
-    ///    插件开放区槽位 top/bottomRight/left（8 区模型 2/5/8）与 Liquid Glass 自绘材质。
+    /// v3 新增帧字段 Target/Action/TitleCommandId/EmptyText（能力位字段已随契约 v3 删除）。
+    /// v4 新增规范 v1 声明式 UI、插件开放区槽位 top/bottomRight/left（8 区模型 2/5/8）与 Liquid Glass 自绘材质；
+    ///    契约 v3 起 manifest.ui 与 WidgetFrame 同型（原语词汇与 zones 已删除）。
     /// </summary>
     public const int Version = 4;
 

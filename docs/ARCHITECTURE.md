@@ -8,11 +8,11 @@
 
 | 层 | 项目 | 职责 | 规模 |
 | -- | ---- | ---- | ---- |
-| 契约/几何 | `src/DesktopPallet.Core` | 配置模型、布局几何、插件契约 DTO（ABI）、能力口径、`WidgetSpecLinter` 与错误码目录 | 14 个 `.cs` |
-| 框架 SDK | `src/DesktopPallet.ProviderSdk` | `ProviderRunner`、`Shared/DeclarativeFrameEngine`、管道协议（长度前缀 JSON） | 3 个 `.cs`（+ `Shared/` 共享源码） |
-| 舞台 | `src/DesktopPallet.Host` | 声明式 UI 引擎、Direct2D/DComp 渲染、窗口/托盘元素化、Shell 交互、设置与对话框 | 56 个 `.cs` |
-| 模块宿主 | `src/DesktopPallet.ProviderHost` | 共享底座 `provider-host.exe`：`ModuleRegistry` 静态注册官方模块，按 `--module <id>` 分发 | 3 个 `.cs` |
-| 插件 provider | `src/DesktopPallet.Providers.*` | 进程外 `provider.exe`，每个插件一个，经 `Providers/ProviderProtocol.cs`（`ProviderPipe`）被宿主 `ExternalProvider` 拉起 | 4–11 个 `.cs`/项 |
+| 契约/几何 | `src/DesktopPallet.Core` | 配置模型、布局几何、插件契约 DTO（ABI 与单一画面模型 `WidgetFrame`）、`WidgetSpecLinter` 与错误码目录 | 13 个 `.cs` |
+| 框架 SDK | `src/DesktopPallet.ProviderSdk` | `ProviderRunner`（4 op 管道循环）、`Shared/DeclarativeFrameEngine`（声明式引擎唯一实现，宿主不再编入副本） | 3 个 `.cs`（+ 共享源码链接） |
+| 舞台 | `src/DesktopPallet.Host` | 组件框架、Direct2D/DComp 渲染、窗口/托盘元素化、Shell 交互、设置与对话框 | 55 个 `.cs` |
+| 模块宿主 | `src/DesktopPallet.ProviderHost` | 共享底座 `provider-host.exe`：`ModuleRegistry` 静态注册官方模块与 `@declarative` 通用声明式模块，按 `--module <id>` 分发 | 3 个 `.cs` |
+| 插件 provider | `src/DesktopPallet.Providers.*` | 进程外 `provider.exe` 业务源码（随 `provider-host.exe` 编入镜像，亦可独立构建），经 `Providers/ProviderProtocol.cs`（`ProviderPipe`）与宿主 `ExternalProvider` 通信 | 3–8 个 `.cs`/项 |
 | 命令行 | `src/DesktopPallet.Cli` | 独立 `dp`（`lint` / `pack`，JSON 信封与稳定退出码），只引 `Core`，不引 `Host` | 3 个 `.cs` |
 | 插件声明 | `publish/widget-v3/<name>/manifest.json` | 纯声明式 UI/设置/对话框/文本；无脚本 | — |
 
@@ -35,8 +35,9 @@
 
 ### Provider SDK（`src/DesktopPallet.ProviderSdk`）
 
-- `ProviderRunner.cs`：provider 进程通用入口（管道循环、帧请求分发）。
-- `Shared/DeclarativeFrameEngine.cs`：**声明式引擎不只在宿主内部**，provider 也直接引用它从 `manifest.json` 构建场景；`Shared/MarkdownParser.cs` 供便签解析 Markdown。
+- `ProviderRunner.cs`：provider 进程通用入口（管道循环，仅 `init` / `frame` / `invoke` / `shutdown` 四个 op）。
+- `Shared/DeclarativeFrameEngine.cs`：声明式引擎的唯一物理副本（宿主不再通过 `Compile Include` 编入）；manifest 未声明 provider 的插件由宿主指派 `provider-host.exe --module @declarative` 调它出帧。插件 provider 覆写 `BuildFrame` / `BuildSettingsFrame` / `ResolveOptionSource` / `Invoke` 等扩展点。
+- `Shared/MarkdownParser.cs` 供便签解析 Markdown。
 - 插件 provider 入口：`src/DesktopPallet.Providers.<Name>/Program.cs` + `<Name>Provider.cs`（如 `FolderTrayProvider.cs`、`NotesProvider.cs`）。
 
 ### Core（`src/DesktopPallet.Core`）
@@ -47,9 +48,9 @@
 
 | 插件 | 版本 | 类型 |
 | ---- | ---- | ---- |
-| `dp.folder-tray` | 1.3.0 | 文件夹托盘（fs；需 File/Shell/FileOps） |
-| `dp.media-control` | 2.1.0 | GSMTC 媒体控制（media；需 Media） |
-| `sample.system-resource` | 1.5.0 | 系统指标（perf） |
+| `dp.folder-tray` | 1.3.0 | 文件夹托盘（`fs` 数据源） |
+| `dp.media-control` | 2.1.0 | GSMTC 媒体控制（`media` 数据源） |
+| `sample.system-resource` | 1.5.0 | 系统指标（`perf` 数据源） |
 | `dp.clipboard` | 1.0.0 | 剪贴板列表 |
 | `dp.focus-timer` | 1.0.0 | 番茄钟（效率） |
 | `dp.notes` | 1.2.0 | Markdown 便签（效率；4×4 默认、单一 `Editable` + `EditableStyles`） |
@@ -59,11 +60,11 @@
 
 ## 4. 关键不变量（改动前先读）
 
-1. **纯声明式 UI**：QuickJS 已移除；插件只有 `manifest.json`，`entry` 必须为空；`--lint` 校验、`--pack` 打包（先 lint）。
+1. **纯声明式 UI，单一承载点**：QuickJS 已移除；插件 = `manifest.json`（含可选静态基础帧 `ui`）± provider 实现，无脚本层、无能力位/`entry` 字段；`--lint` 校验、`--pack` 打包（先 lint）。声明式引擎只在 `ProviderSdk`，宿主不编入副本——声明式插件与 module/native 一样经进程外管道出帧。
 2. **局部窗口 + 静态区域 + DWM 原子平移**：每个托盘窗口矩形 = `_curX/_curY/_curW/_curH` + 四周 `TrayPad`，DComp 视觉偏移恒为 0、交换链铺满窗口客户区；窗口区域是紧贴托盘面板完整圆角轮廓的静态区域（仅 1px 抗锯齿余量，不含 `TrayPad` 多余区），首次初始化或尺寸变化（缩放/DPI）时重建，平移拖动只发一次 `SetWindowPos(SWP_NOSIZE)`（零重绘、零 Present、零 `SetWindowRgn`），区域随窗口由 DWM 原子携带，既无遮挡桌面/其他托盘也无两通道相位差；`TrayPad` 留白内命中由 `HTTRANSPARENT` 穿透，命中/绘制/DisplayList 同源；`GetOtherTargetRects` 必须读 `_cur*`。（详见 `docs/DRAG_COMPOSITING_ROUTE.md` §6）
 3. **对话框纯自绘**：`DialogWindow` / `MediaSourceDialog` 用 `WS_EX_NOREDIRECTIONBITMAP` + DComp，禁止 GDI 子窗口（会透出壁纸）。
 4. **DisplayList 同源**：命中、绘制、坐标走同一帧命令表；hover 高亮与命中同源 `_elRects`。
-5. **只增不改**：规范与 provider 契约均为「只增不改」演进；UI 语义扩展（如 `ListRowHeight`、`ValueSuffix`、`FontScale`、`WidgetFrameElement.Control` 的 `radio`/`input`/`dropdown`、`WidgetFrame.ExtensionButtons`、`WidgetFrame.SettingsButtonIcon`/`SettingsButtonCommandId`）必须给默认值，保证其余插件零回归。
+5. **契约 v3**：全量允许破坏性变更——S1–S3 已删除能力位/`entry`/`isolation`、`manifest.ui` 原语词汇与 `zones`、`tick`/`config`/`updateConfig` 三个 op 与响应 `frame` 文本字段。此后新增契约字段与 UI 语义扩展（如 `ListRowHeight`、`ValueSuffix`、`FontScale`、`WidgetFrameElement.Control` 的 `radio`/`input`/`dropdown`、`WidgetFrame.ExtensionButtons`、`WidgetFrame.SettingsButtonIcon`/`SettingsButtonCommandId`）仍须带默认值，保证旧 manifest 零回归。
 6. **范围**：只做提高桌面体验与工作效率的插件；系统监控与控制类不再新增。
 
 ## 5. 按任务找入口
@@ -76,7 +77,7 @@
 | 插件业务逻辑 | `src/DesktopPallet.Providers.<Name>/<Name>Provider.cs`（进程外 provider） |
 | 宿主渲染/元素样式 | `Rendering/WidgetRenderer.cs`、`WidgetScene.cs`、`Core/Widgets/WidgetGrid.cs` |
 | 声明式场景构建 | `ProviderSdk/Shared/DeclarativeFrameEngine.cs`、`Rendering/WidgetSceneBuilder.cs` |
-| provider 通信 | `Host/Providers/ProviderProtocol.cs`、`ExternalProvider.cs`、`ProviderSdk/ProviderRunner.cs` |
+| provider 通信 | `Host/Providers/ProviderProtocol.cs`、`ExternalProvider.cs`、`ProviderSdk/ProviderRunner.cs`（4 op：`init`/`frame`/`invoke`/`shutdown`；帧只写 `frameData`） |
 | 命令行工具 | `Probe/`（宿主内 `--lint` / `--pack` / `--list-widgets`）、`src/DesktopPallet.Cli`（独立 `dp`：`lint` / `pack`，JSON 信封） |
 | 部署目录 | `E:/系统工具/DesktopPallet`（`widget/packages/*.zip`、`widget/providers/provider-host.exe` 与 `<id>/provider.exe`、`config/` 持久化设置与数据；路径真相源 `Core/ConfigStore.cs`） |
 

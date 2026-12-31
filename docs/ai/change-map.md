@@ -10,7 +10,7 @@
 | ---- | ---- | ---- | ---- |
 | 新建/修改纯声明插件 | `publish/widget-v3/<name>/manifest.json` 或新目录 `<dir>/manifest.json` | 无（`minCoreAbi: 4`、`entry: ""`） | `dp lint <dir>`；`dp pack` |
 | 改官方插件行为（`module` 载体） | `src/DesktopPallet.Providers.<Name>/<Name>Provider.cs`（声明改动仍在 `publish/widget-v3/<name>/manifest.json`）；返回帧/交互字段见 [provider-contract.md](provider-contract.md) §6 | 新增模块要在 `src/DesktopPallet.ProviderHost/ModuleRegistry.cs` 加一行注册（模块 id = manifest `id`） | `build.sh`；`provider-host --version` 看模块数 |
-| 写/改 `native` provider（自带 `provider.exe`） | 先读 [provider-contract.md](provider-contract.md)：启动参数、帧格式、7 个 op 与字段、`frameData` 帧模型、Python 骨架、排障；样例 `src/DesktopPallet.Providers.SampleNative/Program.cs` | manifest `"provider": {"kind":"native","file":"provider.exe"}`；`DP603` 校验包内相对路径 | `dp lint <dir>`；`build.sh`（若在解决方案内）；部署后用户目视 |
+| 写/改 `native` provider（自带 `provider.exe`） | 先读 [provider-contract.md](provider-contract.md)：启动参数、帧格式、4 个 op 与字段、`frameData` 帧模型、Python 骨架、排障；样例 `src/DesktopPallet.Providers.SampleNative/Program.cs` | manifest `"provider": {"kind":"native","file":"provider.exe"}`；`DP603` 校验包内相对路径 | `dp lint <dir>`；`build.sh`（若在解决方案内）；部署后用户目视 |
 | 新增/修改帧字段（画面能力） | 模型 `Core/Widgets/WidgetModels.cs`（`WidgetFrame`/`WidgetFrameItem`/`WidgetFrameElement`）→ 校验 `Core/Widgets/WidgetSpecLinter.cs`（DP2xx）→ 引擎默认克隆 `ProviderSdk/Shared/DeclarativeFrameEngine.cs` | `docs/schema/widget-manifest.schema.json` 对应 `$defs`；`docs/plugin-spec-v1.md` §4；`SpecCheck --write` | `SpecCheck`；`dp lint publish/widget-v3/*`；`build.sh` |
 | 帧字段需要新绘制语义 | 先确认能否用既有 `WidgetFrameElement`（`Core/Widgets/WidgetModels.cs`）表达；不能才改 `Host/Rendering/WidgetSceneBuilder.cs` + `WidgetRenderer.cs`/`WidgetRenderer.Controls.cs` | DisplayList 命中/绘制/坐标同源（`Rendering/DisplayList.cs`） | `build.sh` + 用户目视 |
 | 新增设置字段类型 | `Core/Widgets/WidgetSettingsSpec.cs`（模型）→ `LintIssue.cs`（`SettingTypes`）→ `WidgetSpecLinter.cs`（DP3xx）→ `DeclarativeFrameEngine.BuildSettingsFrame()`（表单出帧） | schema enum、spec、`SpecCheck --write`；注意 `settings.fields[].default` 一律字符串 | `SpecCheck`；`build.sh` |
@@ -19,14 +19,14 @@
 | 改窗口/拖动/透明命中 | 先读 `docs/ARCHITECTURE.md` §4 与 `docs/DRAG_COMPOSITING_ROUTE.md` §6；改 `Host/Widgets/WidgetWindow.cs`（`_curX/_curY/_curW/_curH`、`SetWindowRgn`、`HTTRANSPARENT`、`GetOtherTargetRects`）、`ResidentHost.cs` | 不变量：全屏透明画布永不整体 `SetWindowPos`；命中/绘制/DisplayList 同源 | `build.sh` + 用户目视 |
 | 改实例管理（增删/挂起恢复） | `Host/Widgets/WidgetManager*.cs`、`Host/Framework/InstanceStore.cs`、`WidgetRegistry.cs` | `Core/WidgetInstanceConfig.cs` 持久化结构；旧配置需可读入 | `build.sh` + 用户目视 |
 | 改对话框（声明式 `dialogs[]` 或宿主自绘） | 校验 `WidgetSpecLinter.cs`（DP4xx）；声明式出帧 `DeclarativeFrameEngine`；宿主 `Host/Widgets/DialogWindow*.cs`、`DialogSpec.cs`、`Rendering/DialogRenderer*.cs` | schema/spec 对话框章节；`DialogWindow` 纯自绘不得引入 GDI 子窗口 | `dp lint`；`build.sh`；用户目视 |
-| 改 provider 管道 / 拉起协议 | `Host/Providers/ProviderProtocol.cs`、`ExternalProvider.cs`、`ProviderSdk/ProviderRunner.cs` 三处同步；契约说明 [provider-contract.md](provider-contract.md) | op 与字段**只增不改**，新字段带默认；参考 `publish/widget-v4-templates/_sample-native/` | `build.sh`；宿主 `--list-widgets` 全插件出帧 |
+| 改 provider 管道 / 拉起协议 | `Host/Providers/ProviderProtocol.cs`、`ExternalProvider.cs`、`ProviderSdk/ProviderRunner.cs` 三处同步；契约说明 [provider-contract.md](provider-contract.md) | 固定 4 个 op（`init`/`frame`/`invoke`/`shutdown`），响应只写 `frameData`；字段新增须带默认；参考 `publish/widget-v4-templates/_sample-native/` | `build.sh`；宿主 `--list-widgets` 全插件出帧 |
 | 新增/修改校验规则或错误码 | `Core/Widgets/LintIssue.cs`（`LintIssueCatalog` + `WidgetSpecVocabulary`）→ 触发点 `Core/Widgets/WidgetSpecLinter.cs` | `SpecCheck --write` 重生成 `docs/errors.md`；`docs/plugin-spec-v1.md` 对应章节；`docs/ai/errors-quickref.md` 分组数字 | `SpecCheck`；`dp lint` 抽查 |
 | 新增 schema 字段 | 模型 `WidgetModels.cs`/`WidgetPackages.cs`/`WidgetSettingsSpec.cs` → 校验 `WidgetSpecLinter.cs` → 同步 `docs/schema/widget-manifest.schema.json` 与消费方（引擎/渲染/provider） | `docs/plugin-spec-v1.md` 语义 + §附录 A；`SpecCheck --write` 重生成 `docs/spec-fields.md` | `SpecCheck`；`dp lint publish/widget-v3/*` 全过 |
 | 改 `dp` 子命令 / JSON 信封 | `src/DesktopPallet.Cli/Program.cs`、`Commands.cs`、`CliOutput.cs`（只引 `Core`，不引 `Host`） | 信封 `{schemaVersion, ok, command, subject, issues[], data{}}` 与退出码 `0/1/2/4` 保持稳定；`docs/errors.md` CLI 码、`widgets/README.md` | `build.sh`；`dp lint --json` |
 | 改打包 / 配置路径 / 部署目录 | `Core/Widgets/WidgetPackages.cs`、`Core/ConfigStore.cs`（`ConfigPaths.RootDirectory`、`DESKTOPPALLET_HOME`） | 同输入 zip 字节一致；`--purge-widget` 清理路径一致；`docs/CONFIGURATION.md`、`widgets/README.md` | `dp pack` 两次哈希一致 |
 | 改宿主旧命令行（`--lint/--pack/--list-widgets/--purge-widget`） | `Host/Probe/` 与 `Host/Program.cs` | 与 `dp` 共用 `Core` 的 `WidgetSpecLinter` / `WidgetPackages`，不要复制判断 | `build.sh` |
 
-## 2. 契约变更检查清单（只增不改）
+## 2. 契约变更检查清单（契约 v3：允许破坏性变更，新增字段带默认）
 
 改 schema 字段、枚举值、错误码、provider op 时，按顺序走完：
 
