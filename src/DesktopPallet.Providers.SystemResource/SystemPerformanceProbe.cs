@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
 using DesktopPallet.Host.Framework;
+using DesktopPallet.ProviderSdk;
 
 namespace DesktopPallet.Providers.SystemResource;
 
@@ -36,6 +37,8 @@ internal sealed class SystemPerformanceProbe
     /// <summary>返回节流后的系统性能快照 JSON。minIntervalMs 内复用缓存。</summary>
     public string TryGetSnapshot(int minIntervalMs = 500)
     {
+        // 无头预览夹具模式（D1-04）：不读取真实性能计数，使用夹具 perf 段（缺失视为空快照）。
+        if (PreviewFixture.Active) return PreviewFixture.SectionRaw("perf", "{}");
         lock (_gate)
         {
             long now = Environment.TickCount64;

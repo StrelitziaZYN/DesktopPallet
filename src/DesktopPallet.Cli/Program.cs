@@ -45,6 +45,8 @@ internal static class Program
                     return LintCommand.Run(rest, stdout, stderr);
                 case "pack":
                     return PackCommand.Run(rest, stdout, stderr);
+                case "render":
+                    return RenderCommand.Run(rest, stdout, stderr);
                 case "version":
                 case "--version":
                     stdout.WriteLine("dp 0.6.0 (DesktopPallet CLI, manifest spec v2.5, ABI v" + WidgetAbi.Version + ")");
@@ -71,7 +73,15 @@ internal static class Program
         w.WriteLine("用法：");
         w.WriteLine("  dp lint <manifest.json | 组件目录 | .zip> [--json]");
         w.WriteLine("  dp pack --dir <组件目录> --out <x.zip> [--json]");
+        w.WriteLine("  dp render <manifest.json | 组件目录 | .zip> [--size CxR] [--theme light|dark] [--scale S]");
+        w.WriteLine("            [--fixture <file> | --live] [--instance-config <json|file>] [--provider-host <exe>]");
+        w.WriteLine("            [--home <dir>] [--out <file.json>] [--json] [--verbose]");
         w.WriteLine("  dp version");
+        w.WriteLine();
+        w.WriteLine("dp render：无头取帧（不创建宿主窗口）。manifest → provider/引擎出帧 → DisplayList 渲染文档；");
+        w.WriteLine("  默认将渲染文档 JSON 写到 stdout，--out 写入文件，--json 走统一信封（data = 文档主体）。");
+        w.WriteLine("  默认 offline 模式使用空夹具（不读真实桌面/媒体/性能/剪贴板）；--fixture 指定夹具，--live 读真实数据。");
+        w.WriteLine("  module 载体会自动探测 provider-host.exe（或用 --provider-host 指定）；每次运行使用临时隔离 home。");
         w.WriteLine();
         w.WriteLine("输出约定：--json 时 stdout 输出统一信封 { schemaVersion, ok, command, subject, issues[], data{}}；");
         w.WriteLine("人类可读信息写 stderr。退出码：0 成功｜1 校验/测试失败｜2 用法错误｜4 环境错误。");

@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
+using DesktopPallet.ProviderSdk;
 
 
 namespace DesktopPallet.Providers.MediaControl;
@@ -135,6 +137,8 @@ internal static class MediaProbe
     /// <summary>启动后台刷新计时器（幂等）。</summary>
     public static void EnsureStarted()
     {
+        // 无头预览夹具模式（D1-04）：不启动 GSMTC 后台探测，会话只来自夹具 media.sessions。
+        if (PreviewFixture.Active) return;
         if (Interlocked.Exchange(ref _started, 1) != 0) return;
         // 仅启动后台计时器，不在调用线程（通常是 UI 线程）同步执行 GSMTC：
         // 系统媒体服务（GSMTC）异常无响应时，同步 RequestAsync 会永久卡死调用方。
@@ -173,6 +177,7 @@ internal static class MediaProbe
     /// <summary>返回当前缓存的会话快照（不阻塞：首次调用只启动后台刷新，立即返回现有缓存）。</summary>
     public static IReadOnlyList<Session> GetSessions()
     {
+        if (PreviewFixture.Active) return FixtureSessions();
         EnsureStarted();
         lock (Gate)
         {
@@ -186,6 +191,49 @@ internal static class MediaProbe
                 result[i] = pos == s.PositionSec ? s : CloneWithPosition(s, pos);
             }
             return result;
+        }
+    }
+
+    private static Session[]? _fixtureSessions;
+    private static readonly object FixtureGate = new();
+
+    /// <summary>夹具会话（D1-04）：解析夹具 media.sessions；缺失/非法即空集合（不回落真实探测）。</summary>
+    private static Session[] FixtureSessions()
+    {
+        lock (FixtureGate)
+        {
+            if (_fixtureSessions != null) return _fixtureSessions;
+            var list = new List<Session>();
+            if (PreviewFixture.TryGetSection("media", out var media) && media.ValueKind == JsonValueKind.Object
+                && media.TryGetProperty("sessions", out var arr) && arr.ValueKind == JsonValueKind.Array)
+            {
+                foreach (var s in arr.EnumerateArray())
+                {
+                    if (s.ValueKind != JsonValueKind.Object) continue;
+                    string Str(string name) => s.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.String ? el.GetString() ?? "" : "";
+                    double Num(string name) => s.TryGetProperty(name, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var v) ? v : 0;
+                    bool Bool(string name) => s.TryGetProperty(name, out var el)
+                        && (el.ValueKind == JsonValueKind.True || (el.ValueKind == JsonValueKind.String && string.Equals(el.GetString(), "true", StringComparison.OrdinalIgnoreCase)));
+                    double pos = Num("positionSec");
+                    list.Add(new Session
+                    {
+                        AppId = Str("appId"),
+                        AppName = Str("appName"),
+                        Title = Str("title"),
+                        Artist = Str("artist"),
+                        Playing = Bool("playing"),
+                        CanToggle = Bool("canToggle"),
+                        CanNext = Bool("canNext"),
+                        CanPrev = Bool("canPrev"),
+                        PositionSec = pos,
+                        BasePositionSec = pos,
+                        DurationSec = Num("durationSec"),
+                        PositionUpdatedUtc = DateTimeOffset.MinValue,
+                    });
+                }
+            }
+            _fixtureSessions = list.ToArray();
+            return _fixtureSessions;
         }
     }
 

@@ -62,8 +62,16 @@ internal sealed class ClipboardProvider : DeclarativeFrameEngine, IWidgetProvide
         : base(ParseManifest(init), ParseInstance(init), null)
     {
         Load();
-        // 启动时把当前剪贴板文本纳入历史（去重会挡住重启后的重复插入）。
-        PollClipboard();
+        if (PreviewFixture.Active)
+        {
+            // 无头预览夹具模式（D1-04）：不读取系统剪贴板，历史只来自夹具 clipboard 段。
+            LoadFixtureHistory();
+        }
+        else
+        {
+            // 启动时把当前剪贴板文本纳入历史（去重会挡住重启后的重复插入）。
+            PollClipboard();
+        }
         EmitLog($"provider started: {Descriptor.Id} instance={InstanceId} history={_history.Count}");
     }
 
@@ -82,6 +90,7 @@ internal sealed class ClipboardProvider : DeclarativeFrameEngine, IWidgetProvide
 
     private void PollClipboard()
     {
+        if (PreviewFixture.Active) return;
         try
         {
             uint seq = GetClipboardSequenceNumber();
@@ -104,6 +113,18 @@ internal sealed class ClipboardProvider : DeclarativeFrameEngine, IWidgetProvide
         catch (Exception ex)
         {
             EmitLog($"clipboard-poll-fail: {ex.Message}");
+        }
+    }
+
+    /// <summary>夹具历史（D1-04）：按数组顺序作为显示顺序（第一条在最上），不写回实例存储。</summary>
+    private void LoadFixtureHistory()
+    {
+        _history.Clear();
+        foreach (string text in PreviewFixture.StringArray("clipboard"))
+        {
+            if (string.IsNullOrEmpty(text)) continue;
+            _history.Add(text.Length > MaxTextLength ? text[..MaxTextLength] : text);
+            if (_history.Count >= MaxEntries) break;
         }
     }
 

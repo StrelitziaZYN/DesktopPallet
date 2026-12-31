@@ -12,9 +12,10 @@
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
-  <!-- 独立 CLI：只依赖契约层（Core），不引用 Host（GUI 宿主）。ProviderSdk 随 D1-04/M2 无头渲染接入。 -->
+  <!-- 独立 CLI：不引用 Host（GUI 宿主）；经 Render 复用 ProviderSdk 的声明式引擎 / provider 管道客户端。 -->
   <ItemGroup>
     <ProjectReference Include="..\DesktopPallet.Core\DesktopPallet.Core.csproj" />
+    <ProjectReference Include="..\DesktopPallet.Render\DesktopPallet.Render.csproj" />
   </ItemGroup>
 
 </Project>
