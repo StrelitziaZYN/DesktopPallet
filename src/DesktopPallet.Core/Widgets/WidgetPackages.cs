@@ -197,6 +197,8 @@ public static class WidgetPackageReader
     private static void AddEntry(ZipArchive zip, string name, byte[] bytes)
     {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        // 固定条目时间戳：同输入产出字节级一致的 zip（可复现构建与快照/哈希比对）。
+        entry.LastWriteTime = new DateTimeOffset(1980, 1, 1, 0, 0, 0, TimeSpan.Zero);
         using var s = entry.Open();
         s.Write(bytes, 0, bytes.Length);
     }
