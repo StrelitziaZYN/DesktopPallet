@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://desktoppallet.local/schema/widget-manifest-v2.1.json",
-  "title": "DesktopPallet widget manifest (official plugin spec v2.1)",
-  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v2.1（core ABI v4 / DesktopPallet V0.3.0+）。v2.0 仅支持声明式插件（entry 必须为空、ui 必填）；v2.1 只增不改：dialogs[]（格 + 元素双层声明）与 showDialogSpec，控件 text/list/button/input/toggle/progress/image。跨字段能力位与格越界联动由 DesktopPallet.exe --lint 校验。",
+  "$id": "https://desktoppallet.local/schema/widget-manifest-v2.5.json",
+  "title": "DesktopPallet widget manifest (official plugin spec v2.5)",
+  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v2.5（core ABI v4 / DesktopPallet V0.6+）。v2.0 仅支持声明式插件（entry 必须为空、ui 必填）；v2.1 只增不改：dialogs[] 与 showDialogSpec；v2.5 增量：provider 载体（declarative/native/module/script）与 minRuntimeVersion，capabilities 仅作能力预览不做门控。本文件是结构唯一真相源；跨字段与取值联动由 dp lint / --lint 校验，语义说明见 docs/plugin-spec-v1.md，错误码见 docs/errors.md。",
   "type": "object",
   "required": [
     "id",
@@ -299,6 +299,7 @@
         "source": {
           "enum": [
             "fs",
+            "sourced",
             "perf",
             "media",
             "static"
@@ -543,6 +544,7 @@
             "number",
             "text",
             "folder",
+            "sourcedItems",
             "perfItems"
           ]
         },
@@ -563,9 +565,9 @@
           }
         },
         "optionsSource": {
-          "enum": [
-            "media.apps"
-          ]
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z0-9]+)*$",
+          "description": "选项源标识（点分标识符，如 media.apps）；由插件 provider 提供候选项，未知源运行时返回空列表"
         },
         "valueSuffix": {
           "type": "string",
@@ -857,6 +859,7 @@
           "enum": [
             "",
             "media.sessions",
+            "selectedApp",
             "folderPath",
             "showHidden",
             "perf.items"

@@ -169,12 +169,12 @@ media-control.zip
   "fields": [
     {
       "key": "visibleApps",          // 实例存储键（同一 manifest 内唯一），必填
-      "type": "multiSelect",         // toggle | select | multiSelect | number | text | folder | perfItems，必填
+      "type": "multiSelect",         // toggle | select | multiSelect | number | text | folder | sourcedItems | perfItems，必填
       "label": "显示的应用",          // 必填
       "help": "说明文案",
       "default": "",
       "options": [],                 // select 必填；multiSelect 可与 optionsSource 二选一
-      "optionsSource": "media.apps"  // 动态选项源：v1 仅支持 media.apps（由 media 插件 provider 提供）
+      "optionsSource": "media.apps"  // 动态选项源：点分标识符（如 media.apps），由插件 provider 提供候选，未知源运行时返回空列表
     }
   ]
 }
@@ -183,7 +183,9 @@ media-control.zip
 - 表单由宿主统一渲染（`BuildSettingsFrame`），插件不写 UI 代码。
 - `type: "folder"`（v1.3）：显示实例 `folderPath`（空则显示实例显示名或「未设置」），点击由宿主弹出更改路径对话框，选中后写回实例配置并重载；不读写实例存储键。
 - `type: "perfItems"`（v2.0，由系统资源 provider 提供）：必须同时声明 `orderField` 与 `enabledField`（语义及存储格式见 §4.4）。设置页为每个系统指标生成一行（`setting:perf-toggle:<id>` 切换显隐、`reorder:<from>:<to>` 拖拽排序），行副文本显示「已显示 / 已隐藏」，tooltip「单击隐藏/显示 · 拖动排序」。
-- `optionsSource: "media.apps"` 取当前存在媒体会话的全部应用（第三方音乐软件、浏览器网页媒体等），设置页多选；未选择时默认显示全部。
+- `type: "sourcedItems"`（v2.5，中性名，与 `perfItems` 等价，只增不改）：同样必须声明 `orderField` 与 `enabledField`，供非系统指标类数据源复用同一套排序/显隐设置界面。
+- `valueSuffix`（v2.1，可选）：值的常驻单位后缀（如「分钟」），宿主拼接在数值字段后显示，存储值仍保持纯数值。
+- `optionsSource`（点分标识符，如 `media.apps`）取该源提供的候选项（由插件 provider 注入），设置页按类型渲染为单选/多选；未选择时默认显示全部。
 - 选择结果保存在实例私有存储（`config/widgets/<widgetId>/<instanceId>.json`），键即 `key`。
 
 ### 5.2 `zones` —— 8 区模型中的插件开放区

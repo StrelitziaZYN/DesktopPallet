@@ -72,7 +72,7 @@
 | 宿主渲染/元素样式 | `Rendering/WidgetRenderer.cs`、`WidgetScene.cs`、`Core/Widgets/WidgetGrid.cs` |
 | 声明式场景构建 | `ProviderSdk/Shared/DeclarativeFrameEngine.cs`、`Rendering/WidgetSceneBuilder.cs` |
 | provider 通信 | `Host/Providers/ProviderProtocol.cs`、`ExternalProvider.cs`、`ProviderSdk/ProviderRunner.cs` |
-| 命令行工具 | `Probe/`（`--lint` / `--pack` / `--list-widgets`） |
+| 命令行工具 | `Probe/`（宿主内 `--lint` / `--pack` / `--list-widgets`）、`src/DesktopPallet.Cli`（独立 `dp`：`lint` / `pack`，JSON 信封） |
 | 部署目录 | `E:/系统工具/DesktopPallet`（`widget/packages/*.zip`、`widget/providers/provider-host.exe` 与 `<id>/provider.exe`、`config/` 持久化设置与数据；路径真相源 `Core/ConfigStore.cs`） |
 
 ## 6. 阅读顺序建议（省 token）
