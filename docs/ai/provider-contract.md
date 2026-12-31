@@ -52,8 +52,7 @@
 | ---- | ---- | ---- |
 | `ok` | bool | 本次 op 是否成功；`false` 时看 `error` |
 | `error` | string | 错误文本（`ok:false` 时） |
-| `frameData` | object \| null | `frame` 响应：**优先**读取的 `WidgetFrame` 对象（直嵌，省一次序列化） |
-| `frame` | string | `frame` 响应：旧字段，`WidgetFrame` 再序列化成字符串；`frameData` 为空/缺失时宿主回退解析它 |
+| `frameData` | object \| null | `frame` 响应：直嵌的 `WidgetFrame` 对象（一次序列化） |
 | `result` | string | `invoke` 响应：`WidgetResult` 的 JSON 字符串 `{"handled":true,"message":""}` |
 | `effects` | array | 舞台级效果 `[{type, ref}]`；宿主处理的 type：`pickFolder`、`shell.open`（`ref` 为路径/URL），其余记日志 `widget-effect-unhandled` |
 | `logs` | string[] | 日志行，宿主写入 `host.log` |
@@ -162,7 +161,7 @@ with open("\\\\.\\pipe\\" + name, "r+b", buffering=0) as pipe:
 | ---- | ---- |
 | `init` 超时或 connect 失败 | 未解析 `--pipe`；10 s 内未打开管道；用了 stdout 而非命名管道；JSON 非 camelCase 字段名且大小写不匹配 |
 | 所有调用 15 s 超时 | `frame` 内做了同步网络/磁盘重活；`provider-roundtrip-fail: op=frame 15000ms` 见 `host.log` |
-| 帧空白 / `provider-frame-error` | 响应既无 `frameData` 也无 `frame`；`ok:false` 看 `error`；JSON 序列化异常（如 NaN/Infinity） |
+| 帧空白 / `provider-frame-error` | 响应缺少 `frameData` 或对象为空；`ok:false` 看 `error`；JSON 序列化异常（如 NaN/Infinity） |
 | 点击无反应 | `invoke` 的 `result` 必须是 `{"handled":bool,"message":""}` 的 **JSON 字符串**；命令 id 与 manifest 声明一致 |
 | 封面/图片不显示 | `attachments` 的 `key` 与条目 `coverPath`（`mem:<key>`）不一致，或 `bytes` 不是 Base64 |
 | 残留进程 | 自实现循环时需自己实现 `--host-pid` 看门狗；用 `ProviderRunner` 自动具备 |

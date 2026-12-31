@@ -123,9 +123,8 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
                     WidgetBlobStore.Set(InstanceId, a.Key, a.Bytes);
             }
         }
-        // 方案 A §4 项 6：优先读取紧凑帧（直嵌对象，省一次反序列化）；旧 Frame 文本字段作回退（向后兼容）。
-        if (r.FrameData != null) return r.FrameData;
-        return JsonSerializer.Deserialize(r.Frame, WidgetJsonContext.Default.WidgetFrame) ?? new WidgetFrame();
+        // 帧为直嵌对象（一次反序列化）；缺失按空帧处理。
+        return r.FrameData ?? new WidgetFrame();
     }
 
     public WidgetResult Invoke(string command) => Invoke(new WidgetCommand { Id = command ?? "" });
