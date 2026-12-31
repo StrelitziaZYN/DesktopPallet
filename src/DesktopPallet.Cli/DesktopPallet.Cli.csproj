@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <AssemblyName>dp</AssemblyName>
+    <RootNamespace>DesktopPallet.Cli</RootNamespace>
+    <Version>0.6.0</Version>
+    <InformationalVersion>V0.6.0</InformationalVersion>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <!-- 独立 CLI：只依赖契约层（Core），不引用 Host（GUI 宿主）。ProviderSdk 随 D1-04/M2 无头渲染接入。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\DesktopPallet.Core\DesktopPallet.Core.csproj" />
+  </ItemGroup>
+
+</Project>
