@@ -2,17 +2,16 @@ using System.Drawing;
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Rendering;
-using DesktopPallet.ProviderSdk;
 
 namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
-/// 组件管理内置声明式组件（宿主内建、不落盘、随启动默认加载）：
-/// 与插件同构——以代码构造的声明式 manifest 描述自身，通过 <see cref="DeclarativeFrameEngine"/>
-/// 的帧契约产出组件管理内容：左栏 3 列×3 行 = 组件行，右栏 4 列×3 行 = 当前选中组件的实例行。
+/// 组件管理内置组件（宿主内建、不落盘、随启动默认加载）：
+/// 产出组件管理内容帧（与插件帧同型的 <see cref="WidgetFrame"/>）：
+/// 左栏 3 列×3 行 = 组件行，右栏 4 列×3 行 = 当前选中组件的实例行。
 /// 行内用通用控件元素（toggle / button / status）表达；框架只负责渲染，本组件只提供数据与命令。
 /// </summary>
-internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
+internal sealed class WidgetManagerComponent
 {
     private readonly WidgetManagerContext? _manager;
     private long _seq;
@@ -43,8 +42,7 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
     private readonly float _scale;
     private readonly DesktopMetrics _metrics;
 
-    public WidgetManagerComponent(WidgetManagerContext? manager, string theme, double dpiScale, Action<string>? log = null)
-        : base(BuildManifest(), null, log)
+    public WidgetManagerComponent(WidgetManagerContext? manager, double dpiScale)
     {
         _manager = manager;
         _metrics = CatalogMetrics();
@@ -52,27 +50,6 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         _cellH = Math.Max(1, _metrics.CellHeight);
         _scale = (float)Math.Max(0.5, _metrics.ChromeScale(dpiScale));
     }
-
-    /// <summary>内置声明式清单（代码构造，不读磁盘、不参与 --lint 的包扫描）。</summary>
-    private static WidgetPackageManifest BuildManifest() => new()
-    {
-        Id = "host.widget-manager",
-        Name = "组件管理",
-        Description = "宿主内置组件管理窗口（声明式组件，随启动默认加载）",
-        Author = "DesktopPallet",
-        Version = "1.0.0",
-        Kind = "widget-manager",
-        Icon = "settings",
-        MinCoreAbi = WidgetAbi.Version,
-        Columns = 8,
-        Rows = 3,
-        IntervalMs = 500,
-        Ui = new WidgetFrame
-        {
-            Title = "组件管理",
-            ShowSettingsButton = false,
-        },
-    };
 
     private static DesktopMetrics CatalogMetrics()
     {
@@ -96,7 +73,7 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
     /// <summary>外延带内滚动条轨道的水平位置：左中 / 右中与 8 区外延按钮同一竖线（外延带居中）。</summary>
     public float BandCenterX(bool left) => left ? OuterX / 2f - BarW / 2f : TotalW - OuterX / 2f - BarW / 2f;
 
-    public override WidgetFrame GetFrame()
+    public WidgetFrame GetFrame()
     {
         var frame = new WidgetFrame
         {
@@ -290,6 +267,7 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
     {
         "inproc" => "内置",
         "declarative-host" => "声明式",
+        "declarative-provider" => "声明式",
         "native-provider" => "插件 provider",
         _ => tier,
     };

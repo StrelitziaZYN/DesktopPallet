@@ -93,7 +93,7 @@ internal sealed class ResidentHost : IDisposable
         {
             if (_registry == null) return;
             var folderWidget = _registry.FindByKind(WidgetFolderScope.Kind);
-            if (folderWidget == null || !_registry.TryGet(folderWidget.Id, out var comp)) return;
+            if (folderWidget == null || !_registry.HasPackage(folderWidget.Id)) return;
             var cfg = _store.Load();
             int migrated = 0;
             foreach (var w in cfg.Widgets)

@@ -290,7 +290,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         {
             _managerRenderer = new WidgetRenderer(_hwnd, clientW, clientH);
             if (mode == DialogMode.WidgetManager)
-                _managerComponent = new WidgetManagerComponent(manager, themeMode, _dpi / 96.0, null);
+                _managerComponent = new WidgetManagerComponent(manager, _dpi / 96.0);
         }
         else
         {

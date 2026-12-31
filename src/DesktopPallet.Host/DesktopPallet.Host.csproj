@@ -35,11 +35,7 @@
     <ProjectReference Include="..\DesktopPallet.Core\DesktopPallet.Core.csproj" />
   </ItemGroup>
 
-  <!-- 通用声明式引擎：宿主与插件 provider 共用 ProviderSdk 内的唯一实现 -->
-  <ItemGroup>
-    <Compile Include="..\DesktopPallet.ProviderSdk\Shared\DeclarativeFrameEngine.cs" Link="Framework\DeclarativeFrameEngine.cs" />
-  </ItemGroup>
-
+  <!-- 声明式引擎只在 ProviderSdk（供各 provider 与 provider-host 使用），宿主不再编入引擎副本 -->
   <ItemGroup>
     <AdditionalFiles Include="NativeMethods.txt" />
     <None Include="NativeMethods.json" />

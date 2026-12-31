@@ -1,5 +1,8 @@
+using System.Text.Json;
+using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
 using DesktopPallet.ProviderProtocol;
+using DesktopPallet.ProviderSdk;
 using DesktopPallet.Providers.Clipboard;
 using DesktopPallet.Providers.FocusTimer;
 using DesktopPallet.Providers.FolderTray;
@@ -26,6 +29,14 @@ internal static class ModuleRegistry
         new("dp.focus-timer", static init => new FocusTimerProvider(init)),
         new("dp.notes", static init => new NotesProvider(init)),
         new("dp.shiji", static init => new ShijiProvider(init)),
+        // 通用声明式承载：manifest 未声明 provider（或 kind=declarative）的插件由引擎按清单直接出帧，
+        // 与带业务模块的插件走同一条进程外管道；宿主不再保留引擎副本。
+        new(ProviderHostContract.DeclarativeModuleId, static init => new DeclarativeFrameEngine(
+            JsonSerializer.Deserialize(init.Manifest, PackageJsonContext.Default.WidgetPackageManifest)
+                ?? throw new InvalidOperationException("invalid manifest"),
+            string.IsNullOrWhiteSpace(init.Instance)
+                ? null
+                : JsonSerializer.Deserialize(init.Instance, SdkJsonContext.Default.WidgetInstanceConfig))),
     };
 
     public static IReadOnlyList<ModuleDescriptor> All => Modules;

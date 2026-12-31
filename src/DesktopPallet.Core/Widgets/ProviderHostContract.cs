@@ -8,4 +8,10 @@ public static class ProviderHostContract
 {
     /// <summary>provider-host 运行时版本（三段式），与 manifest.provider.minRuntimeVersion 比对。</summary>
     public const string RuntimeVersion = "1.0.0";
+
+    /// <summary>
+    /// 声明式插件的通用承载模块 id：manifest 未声明 provider（或 kind=declarative）时，
+    /// 宿主以 --module @declarative 拉起 provider-host，由通用 DeclarativeFrameEngine 按清单出帧。
+    /// </summary>
+    public const string DeclarativeModuleId = "@declarative";
 }
