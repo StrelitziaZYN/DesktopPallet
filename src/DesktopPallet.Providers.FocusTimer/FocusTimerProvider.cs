@@ -80,7 +80,7 @@ internal sealed class FocusTimerProvider : DeclarativeFrameEngine, IWidgetProvid
         if (Running)
         {
             long endAt = ReadLong(KeyEndAt, 0);
-            if (endAt > 0) return Math.Max(0, endAt - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if (endAt > 0) return Math.Max(0, endAt - PreviewClock.UtcNow.ToUnixTimeMilliseconds());
             return TotalMs;
         }
         long rem = ReadLong(KeyRemaining, -1);
@@ -176,7 +176,7 @@ internal sealed class FocusTimerProvider : DeclarativeFrameEngine, IWidgetProvid
                 long left = RemainingMs();
                 if (left <= 0) left = TotalMs;
                 SaveRemaining(left);
-                SaveEndAt(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + left);
+                SaveEndAt(PreviewClock.UtcNow.ToUnixTimeMilliseconds() + left);
                 _store.SetBool(KeyRunning, true);
             }
             EmitLog($"timer-toggle: mode={Mode} running={Running} remaining={RemainingMs()}ms");

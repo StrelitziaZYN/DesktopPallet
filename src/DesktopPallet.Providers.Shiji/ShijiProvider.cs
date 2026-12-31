@@ -92,7 +92,7 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
         {
             if (!DateOnly.TryParseExact(it.StartDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out _))
-                it.StartDate = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                it.StartDate = PreviewClock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
             it.Days = Math.Clamp(it.Days, 1, 36500);
             it.Every = Math.Clamp(it.Every, 1, 1000);
             if (it.Mode != 0 && it.Mode != 1) it.Mode = 0;
@@ -160,7 +160,7 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
             if (name.Length == 0) continue;
             if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
                     DateTimeStyles.None, out var parsed))
-                parsed = DateOnly.FromDateTime(DateTime.Today);
+                parsed = DateOnly.FromDateTime(PreviewClock.Today);
             var item = new ShijiItem
             {
                 Id = Guid.NewGuid().ToString("N")[..8],
@@ -301,7 +301,7 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
 
     private WidgetFrame BuildMainFrame(int cols, int rows)
     {
-        var today = DateOnly.FromDateTime(DateTime.Today);
+        var today = DateOnly.FromDateTime(PreviewClock.Today);
         var sorted = new List<(ShijiItem Item, int Days)>();
         foreach (var it in _items)
             sorted.Add((it, RemainingDays(it, today)));
@@ -478,7 +478,7 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
 
     private List<ShijiItem> SortedDraft()
     {
-        var today = DateOnly.FromDateTime(DateTime.Today);
+        var today = DateOnly.FromDateTime(PreviewClock.Today);
         var list = new List<(ShijiItem Item, int Days)>();
         foreach (var it in _draft)
             list.Add((it, RemainingDays(it, today)));
@@ -536,7 +536,7 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
                 {
                     Id = Guid.NewGuid().ToString("N")[..8],
                     Name = "新倒计时",
-                    StartDate = DateTime.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    StartDate = PreviewClock.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
                     Mode = 0,
                     Days = 30,
                     Every = 1,

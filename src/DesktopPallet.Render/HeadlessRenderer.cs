@@ -28,6 +28,8 @@ public sealed class RenderRequest
     public string? InstanceConfigJson { get; set; }
     /// <summary>显式指定 provider-host.exe（缺省按部署目录 / 仓库构建产物自动探测）。</summary>
     public string? ProviderHostPath { get; set; }
+    /// <summary>固定时钟（ISO 8601）：空 = offline 模式下取 DefaultNowIso，live 模式下用真实时间。</summary>
+    public string? Now { get; set; }
     /// <summary>指定配置 home（缺省使用临时隔离 home 并在结束后清理）。</summary>
     public string? HomeDirectory { get; set; }
     /// <summary>诊断日志回调（provider 日志、解析信息）。</summary>
@@ -73,6 +75,8 @@ public sealed class HeadlessRenderException : Exception
 public static class HeadlessRenderer
 {
     public const string DefaultInstanceId = "preview";
+    /// <summary>无头渲染的默认固定时钟（周五 12:00 +08:00；仅影响接入 PreviewClock 的 provider 的日期/时间文案）。</summary>
+    public const string DefaultNowIso = "2026-01-02T12:00:00+08:00";
     public const double MinScale = 0.5;
     public const double MaxScale = 4.0;
 
@@ -141,9 +145,17 @@ public static class HeadlessRenderer
         string home = ownHome
             ? Path.Combine(Path.GetTempPath(), "dp-render-" + Guid.NewGuid().ToString("N"))
             : Path.GetFullPath(request.HomeDirectory!);
+        // 固定时钟（D1-05）：offline / fixture 缺省取 DefaultNowIso；--live 未显式 --now 时用真实时间。
+        string? clockEnv = !string.IsNullOrWhiteSpace(request.Now)
+            ? NormalizeNow(request.Now)
+            : request.Live ? null : DefaultNowIso;
+        string? previousClock = null;
         string? previousOverride = null;
         try
         {
+            previousClock = Environment.GetEnvironmentVariable(PreviewClock.EnvVar);
+            Environment.SetEnvironmentVariable(PreviewClock.EnvVar, clockEnv ?? "");
+            PreviewClock.Reset();
             Directory.CreateDirectory(Path.Combine(home, "widget", "providers"));
             Directory.CreateDirectory(Path.Combine(home, "config", "widgets"));
             Directory.CreateDirectory(Path.Combine(home, "config", "widget-data"));
@@ -167,14 +179,14 @@ public static class HeadlessRenderer
 
             ConfigPaths.OverrideRootDirectory(home);
             previousOverride = "";
-            request.Log?.Invoke($"render source={manifest.Id} carrier={carrier} grid={columns}x{rows} theme={theme} scale={viewport.Scale} mode={fixtureMode}");
+            request.Log?.Invoke($"render source={manifest.Id} carrier={carrier} grid={columns}x{rows} theme={theme} scale={viewport.Scale} mode={fixtureMode} now={(clockEnv ?? "live")}");
 
             // 5) 取帧
             WidgetFrame frame = carrier switch
             {
                 "declarative" => RenderDeclarative(manifest, instance, columns, rows, theme, viewport, request.Log),
-                "module" => RenderExternal(manifest, instance, columns, rows, theme, viewport, packageDir, request, home, fixtureEnv, request.Log),
-                _ => RenderExternal(manifest, instance, columns, rows, theme, viewport, packageDir, request, home, fixtureEnv, request.Log),
+                "module" => RenderExternal(manifest, instance, columns, rows, theme, viewport, packageDir, request, home, fixtureEnv, clockEnv, request.Log),
+                _ => RenderExternal(manifest, instance, columns, rows, theme, viewport, packageDir, request, home, fixtureEnv, clockEnv, request.Log),
             };
 
             // 6) 布局投影 + 文档装配
@@ -202,6 +214,11 @@ public static class HeadlessRenderer
         finally
         {
             ConfigPaths.OverrideRootDirectory(previousOverride);
+            if (previousClock != null || clockEnv != null)
+            {
+                Environment.SetEnvironmentVariable(PreviewClock.EnvVar, previousClock);
+                PreviewClock.Reset();
+            }
             if (ownHome)
             {
                 try { if (Directory.Exists(home)) Directory.Delete(home, recursive: true); }
@@ -303,6 +320,17 @@ public static class HeadlessRenderer
         if (t.Length == 0) return "light";
         if (t == "light" || t == "dark") return t;
         throw new RenderArgumentException($"未知主题 '{theme}'（允许：light / dark）");
+    }
+
+    /// <summary>解析 --now（ISO 8601，如 2026-01-02T12:00:00+08:00 或 2026-01-02）为规范化的环境变量值。</summary>
+    public static string NormalizeNow(string now)
+    {
+        if (string.IsNullOrWhiteSpace(now))
+            throw new RenderArgumentException("--now 不能为空");
+        if (!DateTimeOffset.TryParse(now.Trim(), System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeLocal, out var value))
+            throw new RenderArgumentException($"--now 不是合法的 ISO 8601 时间：{now}");
+        return value.ToString("yyyy-MM-dd'T'HH:mm:sszzz", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     private static string NormalizeProviderKind(WidgetProviderSpec? spec)
@@ -411,7 +439,7 @@ public static class HeadlessRenderer
 
     private static WidgetFrame RenderExternal(WidgetPackageManifest manifest, WidgetInstanceConfig instance,
         int columns, int rows, string theme, RenderViewport viewport, string? packageDir,
-        RenderRequest request, string home, string fixtureEnv, Action<string>? log)
+        RenderRequest request, string home, string fixtureEnv, string? clockEnv, Action<string>? log)
     {
         string providerKind = NormalizeProviderKind(manifest.Provider);
         string exePath;
@@ -454,6 +482,7 @@ public static class HeadlessRenderer
             {
                 [ConfigPaths.HomeEnvVar] = home,
                 [PreviewFixture.EnvVar] = fixtureEnv,
+                [PreviewClock.EnvVar] = clockEnv ?? "",
                 // 源码构建的 provider-host 为框架依赖产物（net8.0-windows），在更高版本运行时上需前滚。
                 ["DOTNET_ROLL_FORWARD"] = "Major",
             },

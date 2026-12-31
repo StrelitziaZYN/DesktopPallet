@@ -74,13 +74,14 @@ internal static class Program
         w.WriteLine("  dp lint <manifest.json | 组件目录 | .zip> [--json]");
         w.WriteLine("  dp pack --dir <组件目录> --out <x.zip> [--json]");
         w.WriteLine("  dp render <manifest.json | 组件目录 | .zip> [--size CxR] [--theme light|dark] [--scale S]");
-        w.WriteLine("            [--fixture <file> | --live] [--instance-config <json|file>] [--provider-host <exe>]");
-        w.WriteLine("            [--home <dir>] [--out <file.json>] [--json] [--verbose]");
+        w.WriteLine("            [--fixture <file> | --live] [--now <ISO8601>] [--instance-config <json|file>]");
+        w.WriteLine("            [--provider-host <exe>] [--home <dir>] [--out <file.json|file.png>] [--json] [--verbose]");
         w.WriteLine("  dp version");
         w.WriteLine();
         w.WriteLine("dp render：无头取帧（不创建宿主窗口）。manifest → provider/引擎出帧 → DisplayList 渲染文档；");
-        w.WriteLine("  默认将渲染文档 JSON 写到 stdout，--out 写入文件，--json 走统一信封（data = 文档主体）。");
+        w.WriteLine("  默认将渲染文档 JSON 写到 stdout，--out 写入文件（--out *.png 输出离屏光栅 PNG），--json 走统一信封。");
         w.WriteLine("  默认 offline 模式使用空夹具（不读真实桌面/媒体/性能/剪贴板）；--fixture 指定夹具，--live 读真实数据。");
+        w.WriteLine("  默认固定时钟 2026-01-02T12:00:00+08:00（--now 覆盖；--live 未指定 --now 用真实时间）。");
         w.WriteLine("  module 载体会自动探测 provider-host.exe（或用 --provider-host 指定）；每次运行使用临时隔离 home。");
         w.WriteLine();
         w.WriteLine("输出约定：--json 时 stdout 输出统一信封 { schemaVersion, ok, command, subject, issues[], data{}}；");

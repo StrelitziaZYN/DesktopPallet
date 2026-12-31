@@ -15,7 +15,7 @@ internal static class RenderCommand
     public static int Run(string[] args, TextWriter stdout, TextWriter stderr)
     {
         bool json = false, live = false, verbose = false;
-        string? source = null, outPath = null, fixture = null, instanceJson = null, providerHost = null, home = null;
+        string? source = null, outPath = null, fixture = null, instanceJson = null, providerHost = null, home = null, now = null;
         string theme = "light";
         int? columns = null, rows = null;
         double scale = 1.0;
@@ -50,6 +50,14 @@ internal static class RenderCommand
                     if (i + 1 >= args.Length) return Usage(stderr, json, "缺少参数值：--home <dir>");
                     home = args[++i];
                     continue;
+                case "--now":
+                {
+                    if (i + 1 >= args.Length) return Usage(stderr, json, "缺少参数值：--now <ISO8601>");
+                    string v = args[++i].Trim();
+                    try { now = HeadlessRenderer.NormalizeNow(v); }
+                    catch (RenderArgumentException ex) { return Usage(stderr, json, ex.Message); }
+                    continue;
+                }
                 case "--theme":
                 {
                     if (i + 1 >= args.Length) return Usage(stderr, json, "缺少参数值：--theme light|dark");
@@ -113,6 +121,9 @@ internal static class RenderCommand
             return Usage(stderr, json, "用法：dp render <manifest.json | 组件目录 | .zip> [选项]");
         if (live && fixture != null)
             return Usage(stderr, json, "--live 与 --fixture 不能同时使用");
+        bool pngOut = outPath != null && string.Equals(Path.GetExtension(outPath), ".png", StringComparison.OrdinalIgnoreCase);
+        if (pngOut && json)
+            return Usage(stderr, json, "--json 不能与 .png 输出同时使用（PNG 无信封结构）");
 
         var request = new RenderRequest
         {
@@ -126,6 +137,7 @@ internal static class RenderCommand
             InstanceConfigJson = instanceJson,
             ProviderHostPath = providerHost,
             HomeDirectory = home,
+            Now = now,
             Log = verbose ? msg => stderr.WriteLine("[render] " + msg) : null,
         };
 
@@ -158,6 +170,27 @@ internal static class RenderCommand
                 ex.Code == "CLI004" ? Cli.ExitEnv : Cli.ExitLintFailed);
         }
 
+        int items = doc.Frame.Items?.Count ?? 0;
+
+        // D1-05：--out *.png → 离屏光栅 PNG（DisplayList → D2D/DWrite → BGRA → PNG）
+        if (pngOut)
+        {
+            byte[] png;
+            try { png = RenderRasterizer.ToPng(doc); }
+            catch (HeadlessRenderException ex)
+            {
+                return Fail(stderr, json, source, ex.Code, ex.Message,
+                    ex.Code == "CLI004" ? Cli.ExitEnv : Cli.ExitLintFailed);
+            }
+            string fullPng = Path.GetFullPath(outPath!);
+            string? pngDir = Path.GetDirectoryName(fullPng);
+            if (!string.IsNullOrWhiteSpace(pngDir)) Directory.CreateDirectory(pngDir);
+            File.WriteAllBytes(fullPng, png);
+            stdout.WriteLine($"rendered {doc.Manifest.Id} {doc.Manifest.Version} ({doc.Manifest.Carrier}, {doc.FixtureMode}) : " +
+                             $"{doc.DisplayList.Entries.Count} entries, {items} items, {doc.Viewport.Width}x{doc.Viewport.Height} px -> {fullPng} ({png.Length} bytes)");
+            return Cli.ExitOk;
+        }
+
         byte[] bytes = RenderDocumentJson.ToUtf8Bytes(doc);
         string? written = null;
         if (!string.IsNullOrWhiteSpace(outPath))
@@ -169,7 +202,6 @@ internal static class RenderCommand
             written = fullOut;
         }
 
-        int items = doc.Frame.Items?.Count ?? 0;
         string summary = $"rendered {doc.Manifest.Id} {doc.Manifest.Version} ({doc.Manifest.Carrier}, {doc.FixtureMode}) : " +
                          $"{doc.DisplayList.Entries.Count} entries, {items} items, {doc.DisplayList.Columns}x{doc.DisplayList.Rows} -> {written ?? "stdout"}";
 
@@ -194,7 +226,7 @@ internal static class RenderCommand
     }
 
     private static int Usage(TextWriter stderr, bool json, string message)
-        => Cli.Usage(stderr, json, "render", message + "（用法：dp render <manifest.json | 组件目录 | .zip> [--size CxR] [--theme light|dark] [--scale S] [--fixture <file> | --live] [--instance-config <json|file>] [--provider-host <exe>] [--home <dir>] [--out <file>] [--json] [--verbose]）");
+        => Cli.Usage(stderr, json, "render", message + "（用法：dp render <manifest.json | 组件目录 | .zip> [--size CxR] [--theme light|dark] [--scale S] [--fixture <file> | --live] [--now <ISO8601>] [--instance-config <json|file>] [--provider-host <exe>] [--home <dir>] [--out <file.json|file.png>] [--json] [--verbose]）");
 
     private static int Fail(TextWriter stderr, bool json, string subject, string code, string message, int exitCode)
     {

@@ -1,12 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFramework>net8.0</TargetFramework>
+    <TargetFramework>net8.0-windows</TargetFramework>
     <RootNamespace>DesktopPallet.Render</RootNamespace>
     <AssemblyName>DesktopPallet.Render</AssemblyName>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
+
+  <!-- 离屏光栅（D1-05）：D2D（DC RenderTarget）+ DWrite，仅 Vortice.Direct2D1 包；不引用 Host（GUI 宿主） -->
+  <ItemGroup>
+    <PackageReference Include="Vortice.Direct2D1" Version="3.9.0" />
+  </ItemGroup>
 
   <!-- 无头取帧核心（D1-04）：只依赖契约层与 ProviderSdk，不引用 Host（GUI 宿主） -->
   <ItemGroup>
