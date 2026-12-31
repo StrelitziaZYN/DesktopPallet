@@ -1,5 +1,6 @@
 # 组件包目录与开发入口（规范 v2.5）
 
+> 开发入口：[AGENTS.md](../AGENTS.md)（最小组件与命令）、[组件编写手册](../docs/ai/authoring.md)、[概念速览](../docs/ai/concepts.md)。
 > 现行规范：[官方插件规范](../docs/plugin-spec-v1.md)（语义）、[JSON Schema](../docs/schema/widget-manifest.schema.json)（结构唯一真相源）、[字段速查](../docs/spec-fields.md)（生成）、[错误码目录](../docs/errors.md)（生成）。
 > 规范「只增不改」；`capabilities` 仅作组件管理的能力预览，不做运行时门控；不做签名/审计/consent，组件目录即授权。
 

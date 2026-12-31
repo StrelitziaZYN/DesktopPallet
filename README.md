@@ -38,9 +38,13 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 
 | 文档 | 用途 | 何时读 |
 | ---- | ---- | ---- |
+| [AGENTS.md](AGENTS.md) | 模型/开发入口：约束、命令、最小可 lint 组件、工作流（≤4 KB） | **最先读**（AI 助手/首次贡献） |
+| [llms.txt](llms.txt) | 机器可读文档索引（llms.txt 约定） | 工具索引/按需跳转 |
 | [架构入口](docs/ARCHITECTURE.md) | 分层、代码导览、关键不变量、按任务找入口 | **先读**（约 6 KB） |
 | [widget-evo 任务表](docs/WIDGET_EVO_PLAN.md) | 当前路线、范围收敛、EV 任务状态 | 判断需求是否在路线内；只读 §0.0–0.2、§0、§2 |
+| [组件编写手册](docs/ai/authoring.md) | 声明式组件步骤、字段要点、设置/区/对话框、校验与快照；配套 [概念](docs/ai/concepts.md)、[错误码速查](docs/ai/errors-quickref.md) | 写/改组件时先看 |
 | [官方插件规范 v2.1](docs/plugin-spec-v1.md) | manifest 字段、`ui`/`settings`/`dialogs[]`、lint 规则 | 写/改插件时按章节查 |
+| [无头渲染](docs/HEADLESS_RENDER.md) · [快照回归](docs/SNAPSHOT_TESTING.md) | `dp render`（JSON/PNG）与 `dp test`（结构/像素基线） | 预览与回归 |
 | [JSON Schema](docs/schema/widget-manifest.schema.json) | 结构约束（`$id` = `widget-manifest-v2.1.json`） | 校验字段 |
 | [配置与运行](docs/CONFIGURATION.md) | 目录、`config.json`、命令行、Win+D | 部署/排障 |
 | [构建指南](docs/BUILDING.md) | 构建、AOT 链接、打包 | 构建发布 |

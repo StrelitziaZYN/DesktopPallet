@@ -1,6 +1,7 @@
 # DesktopPallet 架构入口
 
 > 本页是**阅读代码的导航图**：项目分层、关键契约所在位置、改动常落点。  
+> 首次接手 / AI 助手先读根目录 [AGENTS.md](../AGENTS.md)（4 KB 内）与 [llms.txt](../llms.txt)；概念与编写手册见 [docs/ai/](ai/concepts.md)。  
 > 产品/路线决策见 [WIDGET_EVO_PLAN.md](WIDGET_EVO_PLAN.md)，插件格式见 [plugin-spec-v1.md](plugin-spec-v1.md)，历史重构见 [MIGRATION_ROADMAP.md](MIGRATION_ROADMAP.md)（归档）。
 
 ## 1. 分层一览
@@ -78,6 +79,7 @@
 
 ## 6. 阅读顺序建议（省 token）
 
+0. 新人/模型入口：根目录 [AGENTS.md](../AGENTS.md)（约束、命令、最小 manifest）→ [docs/ai/](../docs/ai/concepts.md) 按需展开；机器索引 [llms.txt](../llms.txt)。
 1. 本页 → 明确层次与不变量。
 2. `docs/WIDGET_EVO_PLAN.md` §0.0–0.2（完成态/架构/范围收敛）、§2（结论与排序）→ 判断是否在当前路线内。
 3. 按上表只读 1–2 个目标文件；不要整读 `MIGRATION_ROADMAP.md` 与 `WIDGET_EVO_PLAN.md` 全文（各约 38–47 KB）。
