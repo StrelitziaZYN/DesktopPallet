@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
 using DesktopPallet.ProviderProtocol;
@@ -65,6 +66,9 @@ internal sealed class ExternalProvider : IWidgetProvider, IWidgetCommandProvider
             CreateNoWindow = true,
             WindowStyle = ProcessWindowStyle.Hidden,
         };
+        // provider 位于 widget\providers\ 下，其进程目录不再是部署根；
+        // 显式注入与宿主一致的根目录，保证 provider 侧 ConfigPaths 读写同一份 config\。
+        psi.Environment[ConfigPaths.HomeEnvVar] = ConfigPaths.RootDirectory;
         string metaJson = JsonSerializer.Serialize(new ProviderMeta
         {
             Version = version, IsolationTier = isolationTier, DpiScale = dpiScale, Theme = theme,

@@ -26,6 +26,9 @@ internal sealed class ResidentHost : IDisposable
     private TrayIcon? _tray;
     private FileSystemWatcher? _configWatcher;
     private System.Threading.Timer? _metricsPoll;
+    private System.Threading.Timer? _shellRestartTimer;
+    private const int ShellRestartMaxAttempts = 3;
+    private int _shellRestartAttempts;
     private readonly object _iconSigGate = new();
     private string _iconSig = "";
     private int _pollTicks;
@@ -65,7 +68,9 @@ internal sealed class ResidentHost : IDisposable
             _tray.ExitRequested += () => Win32.PostQuitMessage(0);
             _tray.ConfigChanged += OnTrayConfigChanged;
             _tray.ShellNotify += OnShellNotify;
+            _tray.ShellRestarted += OnShellRestarted;
             _tray.DebugLogToggleRequested += OnDebugLogToggleRequested;
+            _tray.AboutRequested += ShowAbout;
         }
         catch (Exception ex)
         {
@@ -156,6 +161,56 @@ internal sealed class ResidentHost : IDisposable
         ScheduleIconSignatureCheck();
     }
 
+    /// <summary>
+    /// explorer.exe 重启（TaskbarCreated）：旧 Progman/WorkerW 销毁会连带销毁所有托盘子窗口，
+    /// 且 SHChangeNotifyRegister 注册随旧 Shell 失效。重新登记通知，并以 0.5s/1.2s/2.4s 退避重试
+    /// 等待新桌面层就绪后由 ReloadCore 重建窗口（全部恢复后自动停止重试）。
+    /// </summary>
+    private void OnShellRestarted()
+    {
+        if (_disposed) return;
+        WriteLog("shell-restart: begin");
+        if (_shellNotifyReg != 0)
+        {
+            try { Win32.SHChangeNotifyDeregister(_shellNotifyReg); } catch { }
+            _shellNotifyReg = 0;
+        }
+        RegisterShellNotify();
+        Interlocked.Exchange(ref _shellRestartAttempts, 0);
+        _shellRestartTimer?.Dispose();
+        _shellRestartTimer = new System.Threading.Timer(OnShellRestartTick, null, 500, System.Threading.Timeout.Infinite);
+    }
+
+    private void OnShellRestartTick(object? _)
+    {
+        if (_disposed) return;
+        var timer = _shellRestartTimer;
+        if (timer == null) return;
+        int attempt = Interlocked.Increment(ref _shellRestartAttempts);
+        WriteLog($"shell-restart: recover attempt {attempt}/{ShellRestartMaxAttempts}");
+        // 经托盘窗口定时器回 UI 线程去抖重载；补加图标与补登记通知均在 UI 线程执行
+        _tray?.PostReloadDebounce();
+        if (attempt < ShellRestartMaxAttempts)
+        {
+            int delay = attempt == 1 ? 1200 : 2400;
+            try { timer.Change(delay, System.Threading.Timeout.Infinite); } catch { }
+        }
+        else
+        {
+            WriteLog("shell-restart: attempts exhausted");
+        }
+    }
+
+    /// <summary>恢复成功后停止退避重试（在 UI 线程调用）。</summary>
+    private void StopShellRestartRecovery(string reason)
+    {
+        var timer = _shellRestartTimer;
+        if (timer == null) return;
+        _shellRestartTimer = null;
+        try { timer.Dispose(); } catch { }
+        WriteLog("shell-restart: " + reason);
+    }
+
     private void OnMetricsPoll(object? _) => ScheduleIconSignatureCheck();
 
     /// <summary>统一后台签名校验：含跨进程 Shell COM 查询，绝不在托盘 UI 线程同步执行（待机唤醒时 Explorer 可能无响应）；
@@ -198,10 +253,16 @@ internal sealed class ResidentHost : IDisposable
         _tray?.PostReloadDebounce();
     }
 
-    /// <summary>托盘配置变更/去抖重载统一入口（配置 watcher 与图标度量去抖共用）。</summary>
+    /// <summary>托盘配置变更/去抖重载统一入口（配置 watcher、图标度量去抖与 Shell 重启恢复共用）。</summary>
     private void OnTrayConfigChanged()
     {
         if (_disposed) return;
+        // 新 explorer 可能尚未就绪导致首次 NIM_ADD / 通知登记失败，恢复期内每轮补做（UI 线程）
+        if (_shellRestartTimer != null)
+        {
+            _tray?.EnsureIconAdded();
+            if (_shellNotifyReg == 0) RegisterShellNotify();
+        }
         Reload();
     }
 
@@ -339,7 +400,7 @@ internal sealed class ResidentHost : IDisposable
 
     /// <summary>
     /// 清除缓存：删除该实例记录（config 条目 + 窗口）并清除实例本地设置——
-    /// config/widgets/&lt;widgetId&gt;/&lt;instanceId&gt;.json、widget-data/&lt;instanceId&gt;/、widget-cache/&lt;instanceId&gt;*。
+    /// config/widgets/&lt;widgetId&gt;/&lt;instanceId&gt;.json、config/widget-data/&lt;instanceId&gt;/、config/widget-cache/&lt;instanceId&gt;*。
     /// </summary>
     private bool ClearManagerInstance(string instanceId)
     {
@@ -364,13 +425,13 @@ internal sealed class ResidentHost : IDisposable
             catch (Exception ex) { WriteLog("instance-clear-config-fail: " + ex.Message); }
             try
             {
-                string dataDir = Path.Combine(ConfigPaths.RootDirectory, "widget-data", ConfigPaths.SafeDirName(instanceId));
+                string dataDir = Path.Combine(ConfigPaths.WidgetDataDirectory, ConfigPaths.SafeDirName(instanceId));
                 if (Directory.Exists(dataDir)) Directory.Delete(dataDir, recursive: true);
             }
             catch (Exception ex) { WriteLog("instance-clear-data-fail: " + ex.Message); }
             try
             {
-                string cacheRoot = Path.Combine(ConfigPaths.RootDirectory, "widget-cache");
+                string cacheRoot = ConfigPaths.WidgetCacheDirectory;
                 if (Directory.Exists(cacheRoot))
                 {
                     foreach (var d in Directory.EnumerateDirectories(cacheRoot)
@@ -705,25 +766,43 @@ internal sealed class ResidentHost : IDisposable
             {
                 if (_windows.TryGetValue(w.Id, out var existing))
                 {
-                    var em = existing.Metrics;
-                    bool structural = w.IsFolder
-                        ? !existing.Matches(w.FolderPath, w.Columns, w.Rows)
-                        : !existing.MatchesExternal(w.Kind, w.WidgetId, w.FolderPath, w.Columns, w.Rows);
-                    bool metricsChanged = em.SnapToGrid != metrics.SnapToGrid
-                        || em.IconSize != metrics.IconSize
-                        || em.CellWidth != metrics.CellWidth
-                        || em.CellHeight != metrics.CellHeight
-                        || em.GridOriginX != metrics.GridOriginX
-                        || em.GridOriginY != metrics.GridOriginY;
-                    if (!structural && !metricsChanged)
+                    // explorer 重启销毁桌面层父窗口时，子窗口被连带销毁；失效窗口必须走完整重建（含 provider），
+                    // 不能落到 MoveTo 对无效句柄调用 SetWindowPos/ScreenToClient。
+                    if (!existing.IsEmbedAlive)
                     {
-                        existing.SetThemePreference(config.ThemeMode);
-                        existing.MoveTo(w.X, w.Y);
-                        continue;
+                        WriteLog($"embed-lost {w.Id}: rebuilding");
+                        RemoveWindow(w.Id);
                     }
-                    RemoveWindow(w.Id);
+                    else
+                    {
+                        var em = existing.Metrics;
+                        bool structural = w.IsFolder
+                            ? !existing.Matches(w.FolderPath, w.Columns, w.Rows)
+                            : !existing.MatchesExternal(w.Kind, w.WidgetId, w.FolderPath, w.Columns, w.Rows);
+                        bool metricsChanged = em.SnapToGrid != metrics.SnapToGrid
+                            || em.IconSize != metrics.IconSize
+                            || em.CellWidth != metrics.CellWidth
+                            || em.CellHeight != metrics.CellHeight
+                            || em.GridOriginX != metrics.GridOriginX
+                            || em.GridOriginY != metrics.GridOriginY;
+                        if (!structural && !metricsChanged)
+                        {
+                            existing.SetThemePreference(config.ThemeMode);
+                            existing.MoveTo(w.X, w.Y);
+                            continue;
+                        }
+                        RemoveWindow(w.Id);
+                    }
                 }
                 TryCreateWindow(w, config.ThemeMode, metrics, snap, dpi);
+            }
+
+            // Shell 重启恢复判定：所有期望窗口均已重新挂回桌面层才停止退避重试
+            if (_shellRestartTimer != null
+                && _windows.Count == wanted.Count
+                && _windows.Values.All(win => win.IsDesktopEmbedded))
+            {
+                StopShellRestartRecovery("recovered");
             }
         }
         catch (Exception ex)
@@ -875,6 +954,9 @@ internal sealed class ResidentHost : IDisposable
     /// <summary>托盘设置入口「更改路径」：与 pickFolder 效果共用 HostActions.OpenDialog。</summary>
     private void OnChangePathRequested(string id) => _actions.OpenDialog(DialogMode.ChangePath, id);
 
+    /// <summary>任务栏右键菜单「关于」：打开内置声明式关于对话框（与组件管理同源渲染）。</summary>
+    private void ShowAbout() => DialogWindow.Open(DialogMode.About, null, quitOnDestroy: false, onSaved: null);
+
     /// <summary>任务栏右键菜单「调试日志」：即时切换运行状态并持久化标记，重启后沿用。</summary>
     private void OnDebugLogToggleRequested()
     {
@@ -942,6 +1024,7 @@ internal sealed class ResidentHost : IDisposable
         if (_disposed) return;
         _disposed = true;
         try { _metricsPoll?.Dispose(); } catch { }
+        try { _shellRestartTimer?.Dispose(); _shellRestartTimer = null; } catch { }
         try { if (_shellNotifyReg != 0) Win32.SHChangeNotifyDeregister(_shellNotifyReg); _shellNotifyReg = 0; } catch { }
         try
         {

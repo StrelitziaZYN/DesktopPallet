@@ -211,7 +211,7 @@ public static class WidgetFolderScope
     public const string Kind = "folder-tray";
 
     private static readonly Lazy<WidgetPackageManifest?> Cached = new(
-        () => FindIn(ConfigPaths.AppDirectory) ?? FindIn(ConfigPaths.RootDirectory),
+        () => FindIn(ConfigPaths.WidgetPackagesDirectory),
         LazyThreadSafetyMode.PublicationOnly);
 
     /// <summary>已安装的文件夹作用域插件清单（进程内缓存一次，与插件加载时机一致）。</summary>
@@ -220,11 +220,10 @@ public static class WidgetFolderScope
     public static bool Supports(WidgetPackageManifest? m) => m != null
         && string.Equals(m.Kind, Kind, StringComparison.OrdinalIgnoreCase);
 
-    private static WidgetPackageManifest? FindIn(string rootDirectory)
+    private static WidgetPackageManifest? FindIn(string widgetsRoot)
     {
         try
         {
-            string widgetsRoot = Path.Combine(rootDirectory, WidgetAbi.WidgetsDirectory);
             if (!Directory.Exists(widgetsRoot)) return null;
             foreach (var pkg in Directory.EnumerateFiles(widgetsRoot, "*" + WidgetPackageReader.Extension)
                          .OrderBy(p => p, StringComparer.OrdinalIgnoreCase))

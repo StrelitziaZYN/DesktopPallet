@@ -90,6 +90,12 @@ public sealed class WidgetFrame
     public string SettingsButtonCommandId { get; set; } = "";
 
     /// <summary>
+    /// 区 7 左下角入口是否参与命中与命令回传（只增不改，默认 true）；
+    /// 声明 false 时图标照常绘制但为静态装饰（如设置页左下显示设置图标、不响应点击）。
+    /// </summary>
+    public bool SettingsButtonInteractive { get; set; } = true;
+
+    /// <summary>
     /// 功能区预览字号调节声明（框架中立，可选）：非空时宿主在右下外延区（区 5）提供入口与浮动拖拉条，
     /// 拖动实时作用于预览区通用样式排版；值由组件自行持久化（每实例隔离），宿主在值稳定后回传 CommandId。
     /// 宿主只解释「字号倍率」这一通用显示参数，不认识任何组件业务语义。

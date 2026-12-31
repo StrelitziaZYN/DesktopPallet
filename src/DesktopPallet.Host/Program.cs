@@ -49,8 +49,8 @@ internal static class Program
                 // v3：删除组件实例配置与缓存目录（兼容清理旧 widget-data）
                 string rawId = Path.GetFileName(args[1]);
                 string cfgDir = ConfigPaths.WidgetConfigDirectory(rawId);
-                string dataDir = Path.Combine(ConfigPaths.RootDirectory, "widget-data", ConfigPaths.SafeDirName(rawId));
-                string cacheRoot = Path.Combine(ConfigPaths.RootDirectory, "widget-cache");
+                string dataDir = Path.Combine(ConfigPaths.WidgetDataDirectory, ConfigPaths.SafeDirName(rawId));
+                string cacheRoot = ConfigPaths.WidgetCacheDirectory;
                 int removed = 0;
                 try { if (Directory.Exists(cfgDir)) { Directory.Delete(cfgDir, true); removed++; } } catch { }
                 try { if (Directory.Exists(dataDir)) { Directory.Delete(dataDir, true); removed++; } } catch { }

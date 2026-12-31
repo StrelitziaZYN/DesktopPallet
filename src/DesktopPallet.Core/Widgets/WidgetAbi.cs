@@ -27,7 +27,7 @@ public static class WidgetAbi
     /// <summary>core 仍兼容的最低 ABI 版本。</summary>
     public const int MinSupportedVersion = 1;
 
-    /// <summary>约定目录：widgets/ 位于 core 可执行文件同目录。</summary>
+    /// <summary>历史目录常量（保留兼容）；实际目录布局以 ConfigPaths.WidgetPackagesDirectory 为准。</summary>
     public const string WidgetsDirectory = "widgets";
 
     /// <summary>每个 widget 一个子目录，内含一个原生动态库与可选的 widget.json。</summary>

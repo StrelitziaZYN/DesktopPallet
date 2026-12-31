@@ -43,7 +43,7 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
         string scope = InstanceId.Length > 0
             ? ConfigPaths.SafeDirName(InstanceId)
             : ConfigPaths.SafeDirName(Descriptor.Id);
-        _notesDir = Path.Combine(ConfigPaths.RootDirectory, "widget-data", scope, "notes");
+        _notesDir = Path.Combine(ConfigPaths.WidgetDataDirectory, scope, "notes");
         _fontScale = ReadFontScale();
         EmitLog($"provider started: {Descriptor.Id} instance={InstanceId} dir={_notesDir}");
         EnsureLoaded();

@@ -8,10 +8,10 @@ using DesktopPallet.Host.Providers;
 namespace DesktopPallet.Host.Framework;
 
 /// <summary>
-/// 组件注册中心（规范 v2.0）：仅扫描 widgets/ 下的声明式 .zip 包与 &lt;id&gt;/manifest.json 开发目录并登记。
+/// 组件注册中心（规范 v2.0）：仅扫描 widget/packages/ 下的声明式 .zip 包与 &lt;id&gt;/manifest.json 开发目录并登记。
 /// v2 起不再支持脚本插件（无 --host 子进程、无 QuickJS）：所有组件均由宿主声明式引擎直接渲染。
 ///
-/// 安全口径：widgets/ 目录内即视为操作者自行安装的本地内容，不做签名/信任校验；
+/// 安全口径：widget/packages/ 目录内即视为操作者自行安装的本地内容，不做签名/信任校验；
 /// 约束由 manifest 能力声明、WidgetSpecLinter 静态校验与宿主作用域/效果分发约束。
 /// 加载只做必要的形式检查：
 ///   1. manifest.Id 非空
@@ -41,7 +41,7 @@ internal sealed class WidgetRegistry : IDisposable
     private bool _disposed;
 
     /// <summary>
-    /// 方案 A：共享底座 provider-host.exe 的路径（宿主同目录）。存在时官方 module 承运插件优先走共享底座；
+    /// 方案 A：共享底座 provider-host.exe 的路径（widget\providers\ 下）。存在时官方 module 承运插件优先走共享底座；
     /// 缺失时不静默降级到 native，对应插件明确报「provider-host 不可用」（只增不改的显式版本协商）。
     /// </summary>
     public string? ProviderHostPath { get; }
@@ -54,12 +54,12 @@ internal sealed class WidgetRegistry : IDisposable
     {
         _hostContext = hostContext;
         _log = log ?? (_ => { });
-        _widgetsRoot = Path.Combine(appDirectory, WidgetAbi.WidgetsDirectory);
-        string hostExe = Path.Combine(appDirectory, "provider-host.exe");
+        _widgetsRoot = ConfigPaths.WidgetPackagesDirectory;
+        string hostExe = ConfigPaths.ProviderHostFile;
         ProviderHostPath = File.Exists(hostExe) ? hostExe : null;
     }
 
-    /// <summary>扫描 widgets/ 下的 .zip 包与声明式开发目录并登记（不执行任何脚本）。</summary>
+    /// <summary>扫描 widget\packages\ 下的 .zip 包与声明式开发目录并登记（不执行任何脚本）。</summary>
     public int DiscoverAndLoad()
     {
         _errors.Clear();
@@ -75,7 +75,7 @@ internal sealed class WidgetRegistry : IDisposable
             LoadPackage(pkg);
         }
 
-        // 开发目录形态：widgets/<id>/manifest.json（跳过 config 配置目录），始终加载。
+        // 开发目录形态：widget/packages/<id>/manifest.json（跳过 config 配置目录），始终加载。
         // v2 起仅支持声明式目录；残留 widget.js 的目录按「不支持脚本入口」拒绝并记录错误。
         foreach (var dir in Directory.EnumerateDirectories(_widgetsRoot).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
         {
@@ -269,7 +269,7 @@ internal sealed class WidgetRegistry : IDisposable
         {
             if (ProviderHostPath == null)
             {
-                _errors.Add($"{name}: provider 'module' 需要共享底座 provider-host.exe（宿主同目录未找到）");
+                _errors.Add($"{name}: provider 'module' 需要共享底座 provider-host.exe（widget\\providers 下未找到）");
                 _log($"widget {name} rejected: provider-host.exe missing for module carrier");
                 return new ProviderResolution(Rejected: true, null, null);
             }
@@ -309,7 +309,7 @@ internal sealed class WidgetRegistry : IDisposable
         if (rel.Length == 0) return null;
         byte[]? bytes = readFile(rel);
         if (bytes == null) return null;
-        string dir = Path.Combine(ConfigPaths.RootDirectory, "providers", ConfigPaths.SafeDirName(manifest.Id));
+        string dir = Path.Combine(ConfigPaths.WidgetProvidersDirectory, ConfigPaths.SafeDirName(manifest.Id));
         Directory.CreateDirectory(dir);
         string path = Path.Combine(dir, Path.GetFileName(rel));
         try { File.WriteAllBytes(path, bytes); }

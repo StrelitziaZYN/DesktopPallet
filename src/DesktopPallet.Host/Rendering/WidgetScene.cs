@@ -173,6 +173,8 @@ internal sealed class WidgetScene
     /// <summary>区 7 左下入口图标与命令覆盖（frame.SettingsButtonIcon/CommandId）。</summary>
     public string SettingsIcon { get; set; } = "";
     public string SettingsCommandId { get; set; } = "";
+    /// <summary>区 7 左下入口是否可交互；false 时仅绘制静态图标（与命中过滤同源）。</summary>
+    public bool SettingsButtonInteractive { get; set; } = true;
     /// <summary>左上角槽位（widget 通过 frame.Slots 声明）：图标别名、回传命令；空图标表示不显示。</summary>
     public string TopLeftIcon { get; set; } = "";
     public string TopLeftCmd { get; set; } = "";

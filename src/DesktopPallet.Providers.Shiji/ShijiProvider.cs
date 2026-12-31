@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using DesktopPallet.Core;
@@ -29,7 +30,9 @@ internal partial class ShijiJsonContext : JsonSerializerContext { }
 /// <summary>
 /// 时记 provider：主界面每项占一整行合并单元格，按剩余天数升序显示「还有 N 天」；
 /// 左下进入设置页，设置页上中新增、左中按行两击删除、名称右对齐「开始日期」可点击修改，
-/// 每项上下两类提醒单选，左下/右下保存后回主界面重算。
+/// 每项上下两类提醒单选，右下保存后回主界面重算。
+/// 数据以 Markdown 表格持久化：每个实例一份 config/widget-data/&lt;instanceId&gt;/shiji.md，
+/// 保存该托盘的全部倒计时项；首次启动自动迁移旧 shiji.items JSON 数据。
 /// </summary>
 internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProvider
 {
@@ -38,6 +41,7 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
     private const int MaxNameChars = 24;
 
     private readonly object _lock = new();
+    private readonly string _mdPath;
     private List<ShijiItem> _items = new();
     private List<ShijiItem> _draft = new();
     private bool _settings;
@@ -49,8 +53,11 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
     public ShijiProvider(ProviderRequest init)
         : base(ParseManifest(init), ParseInstance(init))
     {
+        string scope = InstanceId.Length > 0
+            ? ConfigPaths.SafeDirName(InstanceId) : ConfigPaths.SafeDirName(Descriptor.Id);
+        _mdPath = Path.Combine(ConfigPaths.WidgetDataDirectory, scope, "shiji.md");
         Load();
-        EmitLog($"shiji provider started: items={_items.Count}");
+        EmitLog($"shiji provider started: items={_items.Count} md={_mdPath}");
     }
 
     private static WidgetPackageManifest ParseManifest(ProviderRequest init)
@@ -63,15 +70,24 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
 
     private void Load()
     {
-        string raw = _store.GetString(KeyItems, "[]");
-        try
+        string? existing = null;
+        var list = new List<ShijiItem>();
+        if (File.Exists(_mdPath))
         {
-            _items = JsonSerializer.Deserialize(raw, ShijiJsonContext.Default.ListShijiItem) ?? new List<ShijiItem>();
+            try { existing = File.ReadAllText(_mdPath); list = ParseMarkdown(existing); }
+            catch (Exception ex) { EmitLog($"shiji md read failed: {ex.Message}"); }
         }
-        catch
+        else
         {
-            _items = new List<ShijiItem>();
+            // 一次性迁移旧版实例级 JSON（shiji.items）；迁移后 md 为唯一真源。
+            string raw = _store.GetString(KeyItems, "");
+            if (!string.IsNullOrWhiteSpace(raw))
+            {
+                try { list = JsonSerializer.Deserialize(raw, ShijiJsonContext.Default.ListShijiItem) ?? new(); }
+                catch { }
+            }
         }
+        _items = list;
         foreach (var it in _items)
         {
             if (!DateOnly.TryParseExact(it.StartDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
@@ -81,13 +97,134 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
             it.Every = Math.Clamp(it.Every, 1, 1000);
             if (it.Mode != 0 && it.Mode != 1) it.Mode = 0;
             if (it.Unit is not ("年" or "月" or "日")) it.Unit = "月";
+            if (string.IsNullOrEmpty(it.Id)) it.Id = Guid.NewGuid().ToString("N")[..8];
+        }
+        string md = BuildMarkdown(_items);
+        if (existing == null || !string.Equals(existing, md, StringComparison.Ordinal)) Persist(md);
+    }
+
+    private void Persist(string? markdown = null)
+    {
+        try
+        {
+            ConfigStore.WriteAtomic(_mdPath, markdown ?? BuildMarkdown(_items));
+        }
+        catch (Exception ex)
+        {
+            EmitLog($"shiji md persist failed: {ex.Message}");
         }
     }
 
-    private void Persist()
+    // ---------------- Markdown 持久化（每实例一份，全部倒计时项） ----------------
+
+    private static string BuildMarkdown(List<ShijiItem> items)
     {
-        string json = JsonSerializer.Serialize(_items, ShijiJsonContext.Default.ListShijiItem);
-        _store.SetString(KeyItems, json);
+        var sb = new StringBuilder();
+        sb.Append("# 时记\n\n");
+        sb.Append("| 名称 | 开始日期 | 提醒周期 |\n");
+        sb.Append("| --- | --- | --- |\n");
+        foreach (var it in items)
+        {
+            string name = (it.Name ?? "").Replace("\\", "\\\\", StringComparison.Ordinal)
+                .Replace("|", "\\|", StringComparison.Ordinal)
+                .Replace("\r", " ", StringComparison.Ordinal)
+                .Replace("\n", " ", StringComparison.Ordinal);
+            string cycle = it.Mode == 0
+                ? $"每 {it.Days} 天提醒"
+                : $"每 {it.Every} {it.Unit}提醒";
+            sb.Append("| ").Append(name).Append(" | ").Append(it.StartDate)
+              .Append(" | ").Append(cycle).Append(" |\n");
+        }
+        return sb.ToString();
+    }
+
+    private static List<ShijiItem> ParseMarkdown(string text)
+    {
+        var result = new List<ShijiItem>();
+        bool inTable = false;
+        foreach (var rawLine in text.Split('\n'))
+        {
+            string line = rawLine.Trim().TrimEnd('\r');
+            if (!inTable)
+            {
+                if (line.StartsWith("| 名称", StringComparison.Ordinal)) inTable = true;
+                continue;
+            }
+            if (!line.StartsWith("|", StringComparison.Ordinal)) break;
+            if (line.Contains("---", StringComparison.Ordinal)) continue;
+            var cells = SplitRow(line);
+            if (cells.Count < 3) continue;
+            string name = UnescapeCell(cells[0]).Trim();
+            string date = cells[1].Trim();
+            string cycle = cells[2].Trim();
+            if (name.Length == 0) continue;
+            if (!DateOnly.TryParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var parsed))
+                parsed = DateOnly.FromDateTime(DateTime.Today);
+            var item = new ShijiItem
+            {
+                Id = Guid.NewGuid().ToString("N")[..8],
+                Name = name.Length > MaxNameChars ? name[..MaxNameChars] : name,
+                StartDate = parsed.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                Mode = 0, Days = 30, Every = 1, Unit = "月",
+            };
+            if (TryParseCycle(cycle, out int n, out string unit))
+            {
+                if (unit == "天") { item.Mode = 0; item.Days = Math.Clamp(n, 1, 36500); }
+                else { item.Mode = 1; item.Every = Math.Clamp(n, 1, 1000); item.Unit = unit; }
+            }
+            result.Add(item);
+        }
+        return result;
+    }
+
+    private static List<string> SplitRow(string line)
+    {
+        var cells = new List<string>();
+        var cur = new StringBuilder();
+        for (int i = 0; i < line.Length; i++)
+        {
+            char c = line[i];
+            if (c == '\\' && i + 1 < line.Length)
+            {
+                cur.Append(c).Append(line[i + 1]);
+                i++;
+            }
+            else if (c == '|') { cells.Add(cur.ToString()); cur.Clear(); }
+            else cur.Append(c);
+        }
+        cells.Add(cur.ToString());
+        if (cells.Count > 0 && cells[0].Trim().Length == 0) cells.RemoveAt(0);
+        if (cells.Count > 0 && cells[^1].Trim().Length == 0) cells.RemoveAt(cells.Count - 1);
+        return cells;
+    }
+
+    private static string UnescapeCell(string s)
+    {
+        var sb = new StringBuilder(s.Length);
+        for (int i = 0; i < s.Length; i++)
+        {
+            if (s[i] == '\\' && i + 1 < s.Length) { sb.Append(s[i + 1]); i++; }
+            else sb.Append(s[i]);
+        }
+        return sb.ToString();
+    }
+
+    private static bool TryParseCycle(string text, out int number, out string unit)
+    {
+        number = 0;
+        unit = "月";
+        string s = text.Trim().Replace(" ", "", StringComparison.Ordinal)
+            .Replace("\t", "", StringComparison.Ordinal);
+        if (!s.StartsWith("每", StringComparison.Ordinal) || !s.EndsWith("提醒", StringComparison.Ordinal))
+            return false;
+        string body = s[1..^2];
+        int idx = 0;
+        while (idx < body.Length && char.IsAsciiDigit(body[idx])) idx++;
+        if (idx == 0 || !int.TryParse(body[..idx], NumberStyles.Integer, CultureInfo.InvariantCulture, out number))
+            return false;
+        unit = body[idx..];
+        return unit is "天" or "年" or "月" or "日";
     }
 
     private static List<ShijiItem> Clone(IEnumerable<ShijiItem> src)
@@ -227,11 +364,12 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
             Icon = "calendar",
             Status = Manifest.Text("shiji.settingsStatus", "开始日期与周期 · 保存生效"),
             ShowSettingsButton = true,
-            SettingsButtonIcon = "glyph:E74E",
-            SettingsButtonCommandId = "save",
+            SettingsButtonIcon = "glyph:E713",
+            SettingsButtonCommandId = "",
+            SettingsButtonInteractive = false,
             Sequence = ++_seq,
         };
-        // 区 1 左上返回 / 区 2 上中新增 / 区 5 右下保存
+        // 区 1 左上返回 / 区 2 上中新增 / 区 5 右下保存 / 区 7 左下静态设置图标（不参与命中与交互）
         frame.Slots.Add(new WidgetFrameSlot { Slot = "topLeft", Icon = "back", CommandId = "back",
             Tooltip = Manifest.Text("shiji.back", "返回（放弃未保存修改）") });
         frame.Slots.Add(new WidgetFrameSlot { Slot = "top", Icon = "glyph:E710", CommandId = "shiji.add",

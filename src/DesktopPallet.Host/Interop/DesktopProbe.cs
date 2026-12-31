@@ -125,7 +125,8 @@ internal static class DesktopProbe
             var progman = Win32.FindWindowW("Progman", null);
             if (progman != IntPtr.Zero)
             {
-                Win32.SendMessageTimeoutW(progman, Win32.SHOW_DESKTOP_MSG_052C, IntPtr.Zero, IntPtr.Zero, 0x0002 /*SMTO_ABORTIFHUNG*/, 1000, out _);
+                // explorer 重启/僵死期间缩短同步等待，超时后按当前快照回退，由 Shell 重启退避重试补恢复
+                Win32.SendMessageTimeoutW(progman, Win32.SHOW_DESKTOP_MSG_052C, IntPtr.Zero, IntPtr.Zero, 0x0002 /*SMTO_ABORTIFHUNG*/, 250, out _);
             }
             tree = CaptureTree();
         }

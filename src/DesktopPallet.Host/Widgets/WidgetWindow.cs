@@ -291,8 +291,21 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     private string _mode = "";
     private IntPtr _embedParent;
     private bool _disposed;
+    private bool _embedHostLost;
 
     public IntPtr Handle => _hwnd;
+    /// <summary>
+    /// 窗口句柄仍有效且仍挂在原桌面层父窗口下。
+    /// explorer 重启销毁 Progman/WorkerW 时，子窗口被连带销毁；_embedHostLost 标记被动销毁，
+    /// Win32.IsWindow 与 GetParent 兜底覆盖 WM_DESTROY 因 UI 线程阻塞而延迟到达的情况。
+    /// </summary>
+    public bool IsEmbedAlive =>
+        !_disposed
+        && !_embedHostLost
+        && Win32.IsWindow(_hwnd)
+        && (_mode != "workerw-desktop" || _embedParent == IntPtr.Zero || Win32.GetParent(_hwnd) == _embedParent);
+    /// <summary>窗口确实嵌入当前桌面层（bottom-most 回退不计入 Shell 重启恢复成功）。</summary>
+    public bool IsDesktopEmbedded => _mode == "workerw-desktop" && IsEmbedAlive;
     public string Id => _args.Id;
     public DesktopMetrics Metrics => _metrics;
     public string FolderPath => _folderPath;
@@ -627,6 +640,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             _scene.SettingsButtonVisible = _externalFrame?.ShowSettingsButton ?? true;
             _scene.SettingsIcon = _externalFrame?.SettingsButtonIcon ?? "";
             _scene.SettingsCommandId = _externalFrame?.SettingsButtonCommandId ?? "";
+            _scene.SettingsButtonInteractive = _externalFrame?.SettingsButtonInteractive ?? true;
             _scene.IconBadges = _externalFrame?.IconBadges ?? new Dictionary<string, WidgetIconBadgeSpec>(StringComparer.OrdinalIgnoreCase);
             // 框架中立字号规格：组件通过 frame.FontScale 声明，宿主只把它映射为「右下入口 + 浮动条」的通用能力。
             // Value 是组件持久值；仅在首次出现或组件值变化时同步到宿主实时倍率，
@@ -710,6 +724,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             _scene.TitleIcon = "";
             _scene.TitleCommandId = "";
             _scene.SettingsButtonVisible = true;
+            _scene.SettingsButtonInteractive = true;
             _scene.TopLeftIcon = "";
             _scene.TopLeftCmd = "";
             _scene.TopLeftTooltip = "";
@@ -1124,6 +1139,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
           .Append('|').Append(_scene.Title).Append('|').Append(_scene.Status).Append('|').Append(_scene.TitleIcon)
           .Append('|').Append(_scene.TitleCommandId)
           .Append('|').Append(_scene.SettingsButtonVisible ? 1 : 0)
+          .Append('|').Append(_scene.SettingsButtonInteractive ? 1 : 0)
           .Append('|').Append(_scene.TopLeftVisible ? 1 : 0).Append('|').Append(_scene.TopLeftIcon).Append('|').Append(_scene.TopLeftCmd)
           .Append('|').Append(_scene.Items.Count)
           // 交互状态必须纳入签名：否则鼠标移动/悬停变化时签名不变，空闲降载会把这一帧
@@ -1939,12 +1955,14 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 Win32.DestroyWindow(_hwnd);
                 return IntPtr.Zero;
             case Win32.WM_DESTROY:
+                // Dispose() 先置 _disposed 再 DestroyWindow；此处为 false 说明是父窗口销毁等被动销毁
+                if (!_disposed) _embedHostLost = true;
                 StopWatcher();
                 SyncHoverTimer(false);
                 try { _renderer?.Dispose(); } catch { }
                 _renderer = null;
                 Instances.Remove(_hwnd);
-                Log("destroy");
+                Log(_embedHostLost ? "destroy: host-lost" : "destroy");
                 return IntPtr.Zero;
             default:
                 return Win32.DefWindowProcW(hWnd, msg, wParam, lParam);
@@ -2065,6 +2083,9 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 return TrayButton.None;
         }
         if (btn == TrayButton.Title && _external != null && string.IsNullOrWhiteSpace(_externalFrame?.TitleCommandId))
+            return TrayButton.None;
+        // 区 7 左下入口：插件可声明为纯静态图标（与渲染端 ChromeButtonEnabled 同源）。
+        if (btn == TrayButton.Path && _external != null && !_scene.SettingsButtonInteractive)
             return TrayButton.None;
         // 宿主通用字号入口：仅在组件声明 frame.FontScale 时参与命中（与渲染端 ChromeButtonEnabled 同源）。
         if (btn == TrayButton.FontScale && _scene.FontScaleSpec == null)
@@ -2501,13 +2522,16 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 }
                 break;
             case TrayButton.Path:
-                if (_external != null && _scene.SettingsButtonVisible)
+                if (_external != null)
                 {
-                    // 外部组件：区 7 入口 → 组件可覆盖命令（如设置页的 "save"），默认 "settings"
-                    string zone7Cmd = !string.IsNullOrWhiteSpace(_scene.SettingsCommandId)
-                        ? _scene.SettingsCommandId : "settings";
-                    Log($"widget-settings-requested: {zone7Cmd}");
-                    InvokeWidgetCommand(zone7Cmd);
+                    if (_scene.SettingsButtonVisible && _scene.SettingsButtonInteractive)
+                    {
+                        // 外部组件：区 7 入口 → 组件可覆盖命令（如设置页的 "save"），默认 "settings"
+                        string zone7Cmd = !string.IsNullOrWhiteSpace(_scene.SettingsCommandId)
+                            ? _scene.SettingsCommandId : "settings";
+                        Log($"widget-settings-requested: {zone7Cmd}");
+                        InvokeWidgetCommand(zone7Cmd);
+                    }
                     break;
                 }
                 Log("change-path-requested");

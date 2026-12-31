@@ -22,6 +22,8 @@ internal enum DialogMode
     ProviderInput,
     /// <summary>通用日历选择：沿用八区外延布局，仅保留右上关闭，选择日期自动关闭。</summary>
     Calendar,
+    /// <summary>关于：内置声明式内容帧，沿用八区外延布局，仅右上关闭。</summary>
+    About,
 }
 
 /// <summary>插件通用文本输入对话框参数（框架中立，不含插件语义）。</summary>
@@ -197,12 +199,14 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         {
             DialogMode.WidgetManager => ExtWindowLayout.FrameWidth(_metrics, ExtWindowLayout.ManagerCells.Cols),
             DialogMode.Calendar => ExtWindowLayout.FrameWidth(_metrics, 4),
+            DialogMode.About => ExtWindowLayout.FrameWidth(_metrics, 5),
             _ => DialogLayoutCalculator.LogicalWidth(_metrics),
         };
         int clientH = mode switch
         {
             DialogMode.WidgetManager => ExtWindowLayout.FrameHeight(_metrics, ExtWindowLayout.ManagerCells.Rows),
             DialogMode.Calendar => ExtWindowLayout.FrameHeight(_metrics, 2),
+            DialogMode.About => ExtWindowLayout.FrameHeight(_metrics, 3),
             _ => DialogLayoutCalculator.LogicalHeight(_metrics),
         };
         // 顶部外延带兼作拖动区（无独立标题栏）；外延为物理像素，不再二次缩放。
@@ -229,7 +233,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             }
         }
 
-        string title = mode == DialogMode.Calendar
+        string title = mode is DialogMode.Calendar or DialogMode.About
             ? ""
             : mode == DialogMode.ProviderInput && inputOptions != null
             ? inputOptions.Title
@@ -245,8 +249,8 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             ? inputOptions.Label : FolderText("folder.label", "Folder");
         _scene.Placeholder = mode == DialogMode.ProviderInput && inputOptions != null
             ? inputOptions.Placeholder : FolderText("folder.placeholder", "Enter folder path");
-        if (mode is DialogMode.ProviderInput or DialogMode.Calendar) _scene.ShowBrowse = false;
-        if (mode == DialogMode.Calendar) _scene.ShowChromeActions = false;
+        if (mode is DialogMode.ProviderInput or DialogMode.Calendar or DialogMode.About) _scene.ShowBrowse = false;
+        if (mode is DialogMode.Calendar or DialogMode.About) _scene.ShowChromeActions = false;
         if (mode != DialogMode.WidgetManager)
         {
             _scene.PrimaryText = mode == DialogMode.CreateTray
@@ -280,12 +284,13 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         // 输入框文本、选区、光标与 IME 提交结果由 DialogRenderer 绘制、本窗口处理键盘/剪贴板。
         UpdateSceneLayout(clientW, clientH);
         // 一个窗口只有一个 DComp 绘制表面（GlassSurface）：同一 hwnd 上第二个 CreateTargetForHwnd
-        // 会让第二个表面构造失败（NRE）。组件管理因此不持有 DialogRenderer，统一由 WidgetRenderer 绘制；
+        // 会让第二个表面构造失败（NRE）。组件管理/关于因此不持有 DialogRenderer，统一由 WidgetRenderer 绘制；
         // 其它对话窗（创建托盘 / 更改路径）仍只持有 DialogRenderer。
-        if (mode == DialogMode.WidgetManager)
+        if (mode is DialogMode.WidgetManager or DialogMode.About)
         {
             _managerRenderer = new WidgetRenderer(_hwnd, clientW, clientH);
-            _managerComponent = new WidgetManagerComponent(manager, themeMode, _dpi / 96.0, null);
+            if (mode == DialogMode.WidgetManager)
+                _managerComponent = new WidgetManagerComponent(manager, themeMode, _dpi / 96.0, null);
         }
         else
         {
@@ -735,7 +740,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
 
     private int HitButton(int x, int y)
     {
-        if (_mode == DialogMode.WidgetManager) return DialogButton.None;
+        if (_mode is DialogMode.WidgetManager or DialogMode.About) return DialogButton.None;
         var l = _scene.Layout;
         if (_scene.ShowBrowse && l.Browse.Contains(x, y)) return DialogButton.Browse;
         if (l.Cancel.Contains(x, y)) return DialogButton.Cancel;
@@ -762,6 +767,10 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     {
                         DrawManagerUnified();
                     }
+                    else if (_mode == DialogMode.About)
+                    {
+                        DrawAboutUnified();
+                    }
                     else if (_mode == DialogMode.Calendar)
                     {
                         _renderer?.DrawCalendar(_scene, _calendarLayout, _calYear, _calMonth,
@@ -773,7 +782,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                         _renderer?.Draw(_scene);
                     }
                     _hoverLastPaintMs = Environment.TickCount64;
-                    SyncHoverTimer((_mode == DialogMode.WidgetManager)
+                    SyncHoverTimer((_mode is DialogMode.WidgetManager or DialogMode.About)
                         ? _managerRenderer?.HoverAnimating ?? false : _renderer?.HoverAnimating ?? false);
                 }
                 catch (Exception ex)
@@ -1031,7 +1040,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     OnManagerKeyDown(vk);
                     return IntPtr.Zero;
                 }
-                if (_mode == DialogMode.Calendar)
+                if (_mode is DialogMode.Calendar or DialogMode.About)
                 {
                     if (vk == Win32.VK_ESCAPE)
                         Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
@@ -1043,14 +1052,14 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             case Win32.WM_CHAR:
             case Win32.WM_IME_CHAR:
             {
-                if (_mode is DialogMode.WidgetManager or DialogMode.Calendar) break;
+                if (_mode is DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About) break;
                 int code = (int)wParam.ToInt64();
                 if (code >= 32 && code != 127) InsertEditText(((char)code).ToString());
                 return IntPtr.Zero;
             }
             case Win32.WM_SETFOCUS:
             {
-                if (_mode is not (DialogMode.WidgetManager or DialogMode.Calendar))
+                if (_mode is not (DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About))
                 {
                     _editFocused = true;
                     _caretVisible = true;
@@ -1061,7 +1070,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             }
             case Win32.WM_KILLFOCUS:
             {
-                if (_mode is not (DialogMode.WidgetManager or DialogMode.Calendar))
+                if (_mode is not (DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About))
                 {
                     _editFocused = false;
                     _caretVisible = false;

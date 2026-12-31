@@ -48,7 +48,7 @@ GitHub Release 提供单文件组件分发与整合包两种形式：
 
 - `DesktopPallet.exe`：主程序
 - `folder-tray.zip` / `media-control.zip` / `system-resource.zip`：三个官方插件
-- `DesktopPallet-V<version>-win-x64.zip`：整合包，结构为 `DesktopPallet/DesktopPallet.exe` + `DesktopPallet/widgets/*.zip`，解压即可运行
+- `DesktopPallet-V<version>-win-x64.zip`：整合包，结构为 `DesktopPallet/DesktopPallet.exe` + `DesktopPallet/widget/packages/*.zip` + `DesktopPallet/widget/providers/provider-host.exe`，解压即可运行（旧布局在首次启动时自动归位到 `widget/` 与 `config/`）
 
 ## 项目结构
 

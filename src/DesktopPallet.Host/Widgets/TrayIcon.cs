@@ -6,7 +6,7 @@ namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
 /// 应用级单托盘（任务栏通知区域）图标：
-/// 左键单击 / 右键打开菜单；菜单项：组件管理（含新增托盘实例）、开机启动（勾选）、主题（深色/浅色/跟随系统）、调试日志（勾选）、退出。
+/// 左键单击 / 右键打开菜单；菜单项：组件管理（含新增托盘实例）、开机启动（勾选）、主题（深色/浅色/跟随系统）、调试日志（勾选）、关于、退出。
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
@@ -24,6 +24,7 @@ internal sealed class TrayIcon : IDisposable
     private const int CmdThemeLight = 105;
     private const int CmdThemeSystem = 106;
     private const int CmdToggleDebug = 107;
+    private const int CmdAbout = 108;
     private const uint MF_DISABLED = 0x00000002;
     private const uint MF_GRAYED = 0x00000001;
 
@@ -47,8 +48,12 @@ internal sealed class TrayIcon : IDisposable
     public event Action? ConfigChanged;
     /// <summary>Shell 登记变更通知（桌面图标尺寸/视图等可能已变化）。</summary>
     public event Action? ShellNotify;
+    /// <summary>explorer.exe 重启后任务栏重建（TaskbarCreated）：宿主需恢复桌面层托盘窗口。</summary>
+    public event Action? ShellRestarted;
     /// <summary>调试日志开关切换请求（勾选态由 ConfigPaths.HostLogEnabled 决定）。</summary>
     public event Action? DebugLogToggleRequested;
+    /// <summary>右键菜单「关于」请求（宿主展示版本与项目信息）。</summary>
+    public event Action? AboutRequested;
 
     /// <summary>当前“开机启动”勾选状态（由宿主在显示菜单前同步）。</summary>
     public bool BootEnabled { get; set; }
@@ -100,6 +105,12 @@ internal sealed class TrayIcon : IDisposable
         _added = Win32.Shell_NotifyIconW(Win32.NIM_ADD, ref data);
     }
 
+    /// <summary>Shell 重启恢复重试：新 explorer 尚未就绪导致首次 NIM_ADD 失败时补加图标。</summary>
+    public void EnsureIconAdded()
+    {
+        if (!_added) AddIcon();
+    }
+
     private static IntPtr StaticWndProc(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam)
     {
         if (Instances.TryGetValue(hWnd, out var self))
@@ -135,6 +146,8 @@ internal sealed class TrayIcon : IDisposable
             _added = false;
             AddIcon();
             Program.AppendHostLog($"taskbar-created: AddIcon end ok={_added}");
+            // 桌面层父窗口（Progman/WorkerW）随 explorer 重建，托盘子窗口已被销毁，需由宿主重建
+            ShellRestarted?.Invoke();
             return IntPtr.Zero;
         }
 
@@ -220,6 +233,8 @@ internal sealed class TrayIcon : IDisposable
         Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
         Win32.AppendMenuW(menu, Win32.MF_STRING | (ConfigPaths.HostLogEnabled ? checkedFlag : 0),
             (UIntPtr)CmdToggleDebug, "调试日志");
+        Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
+        Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdAbout, "关于");
         Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdExit, "退出");
 
         Win32.GetCursorPos(out var pt);
@@ -238,6 +253,7 @@ internal sealed class TrayIcon : IDisposable
             case CmdThemeLight: ThemeRequested?.Invoke(ThemeModes.Light); break;
             case CmdThemeSystem: ThemeRequested?.Invoke(ThemeModes.System); break;
             case CmdToggleDebug: DebugLogToggleRequested?.Invoke(); break;
+            case CmdAbout: AboutRequested?.Invoke(); break;
             case CmdExit: ExitRequested?.Invoke(); break;
         }
     }

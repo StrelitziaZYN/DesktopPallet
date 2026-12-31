@@ -1305,7 +1305,7 @@ internal sealed partial class WidgetRenderer : IDisposable
             }
             if (id == TrayButton.Title && s.IsExternal && string.IsNullOrWhiteSpace(s.TitleCommandId))
                 return false;
-            if (id == TrayButton.Path && !s.SettingsButtonVisible)
+            if (id == TrayButton.Path && (!s.SettingsButtonVisible || !s.SettingsButtonInteractive))
                 return false;
             if (id == TrayButton.FontScale)
                 return s.FontScaleSpec != null;
