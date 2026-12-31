@@ -118,7 +118,7 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
 
     private string CreateNote(string initialText, bool save = true)
     {
-        string id = "n" + PreviewClock.UtcNow.ToUnixTimeMilliseconds().ToString("x", System.Globalization.CultureInfo.InvariantCulture);
+        string id = "n" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds().ToString("x", System.Globalization.CultureInfo.InvariantCulture);
         try
         {
             Directory.CreateDirectory(_notesDir);
