@@ -22,65 +22,8 @@
 | `intervalMs` | integer | 否 | min 0 |  |
 | `ui` | ui | 是 |  |  |
 | `settings` | settings | 否 |  |  |
-| `zones` | zones | 否 |  |  |
 | `dialogs` | array<dialog> | 否 |  | 声明式对话框（规范 v2.1）：cells + elements 双层语义 |
 | `showDialogSpec` | string | 否 |  | 默认对话框 id，须指向 dialogs[].id（由 --lint 校验） |
-
-## `ui`
-
-| 字段 | 类型 | 必填 | 约束 | 说明 |
-| ---- | ---- | ---- | ---- | ---- |
-| `title` | string |  |  | 默认标题；为空时取 manifest.name（有实例时宿主优先实例显示名） |
-| `icon` | iconAlias |  |  |  |
-| `emptyText` | string |  |  |  |
-| `emptyTextHidden` | string |  |  | v1.3：全部条目被隐藏过滤跳过时的占位文案；为空回退 emptyText |
-| `titleCommand` | string |  |  | 点击标题栏回传给插件 provider 的通用命令 id（框架中立）；以 shell.open: 开头时目标须为已存在的本地绝对路径或受支持的 URI |
-| `showSettingsButton` | boolean |  |  | v2.5：区 7 左下角设置入口是否显示（默认 true）；无设置项时声明 false 隐藏 |
-| `primitives` | array<primitive> |  |  |  |
-| `status` | string |  |  | v2.0：常态帧默认状态栏文案（可选）；单击指标条目时会短暂显示该项详情 |
-| `iconBadges` | object |  |  | v2.2：图标内嵌角标声明（键为图标别名），宿主按表渲染，不内置插件专属图标逻辑 |
-| `animations` | object |  |  | v2.3：动画声明容器（保留字段）。具体动画由原语/条目上的 anim 声明（type + speed + running），宿主只做通用几何变换。 |
-
-## `primitive`
-
-| 字段 | 类型 | 必填 | 约束 | 说明 |
-| ---- | ---- | ---- | ---- | ---- |
-| `type` | enum |  | 取值：items / media / media-control / button / value / progress / text |  |
-| `source` | enum |  | 取值：fs / sourced / perf / media / static |  |
-| `text` | string |  |  |  |
-| `icon` | iconAlias |  |  |  |
-| `tooltip` | string |  |  |  |
-| `command` | string |  |  |  |
-| `field` | string |  |  |  |
-| `unit` | string |  |  |  |
-| `action` | enum |  | 取值：open |  |
-| `hiddenField` | string |  | minLength 1 | v1.3：items.source=fs 的隐藏过滤开关键，引用 settings.fields[] 中 type=toggle 的 key |
-| `value` | number |  |  |  |
-| `spanCols` | spanCols |  |  |  |
-| `spanRows` | spanRows |  |  |  |
-| `cellAnchor` | cellAnchor |  |  |  |
-| `items` | array<declarativeItem> |  |  |  |
-| `orderField` | string |  | minLength 1 | v2.0：items.source=perf 的排序存储键（实例存储中保存指标 id JSON 数组） |
-| `enabledField` | string |  | minLength 1 | v2.0：items.source=perf 的显隐存储键（实例存储中保存 {指标id:bool} 对象，false 隐藏） |
-| `anim` | anim |  |  |  |
-| `elements` | array<frameElement> |  |  |  |
-| `overlay` | array<primitiveOverlay> |  |  | v2.5：叠加在原语产出条目之上的通用浮层元素（相对合并矩形定位） |
-
-## `declarativeItem`
-
-| 字段 | 类型 | 必填 | 约束 | 说明 |
-| ---- | ---- | ---- | ---- | ---- |
-| `text` | string |  |  |  |
-| `subText` | string |  |  |  |
-| `icon` | iconAlias |  |  |  |
-| `value` | number |  |  |  |
-| `commandId` | string |  |  |  |
-| `tooltip` | string |  |  |  |
-| `spanCols` | spanCols |  |  |  |
-| `spanRows` | spanRows |  |  |  |
-| `cellAnchor` | cellAnchor |  |  |  |
-| `anim` | anim |  |  |  |
-| `elements` | array<frameElement> |  |  |  |
 
 ## `settings`
 
@@ -103,32 +46,6 @@
 | `valueSuffix` | string |  |  | v2.1：值的常驻单位后缀（如「分钟」），宿主拼接在数值字段之后显示，选项值保持纯数值 |
 | `orderField` | string |  | minLength 1 | v2.0：perfItems 对应的排序存储键 |
 | `enabledField` | string |  | minLength 1 | v2.0：perfItems 对应的显隐存储键 |
-
-## `zones`
-
-| 字段 | 类型 | 必填 | 约束 | 说明 |
-| ---- | ---- | ---- | ---- | ---- |
-| `top` | zoneSlot |  |  |  |
-| `bottomRight` | zoneSlot |  |  |  |
-| `left` | zoneSlot |  |  |  |
-| `right` | zoneSlot |  |  |  |
-
-## `zoneSlot`
-
-| 字段 | 类型 | 必填 | 约束 | 说明 |
-| ---- | ---- | ---- | ---- | ---- |
-| `icon` | iconAlias |  |  |  |
-| `commandId` | string |  | minLength 1 |  |
-| `tooltip` | string |  |  |  |
-| `buttons` | array<zoneButton> |  |  | 外延区按钮组（v1.2 泛化到 top / bottomRight / left）：按列表顺序水平居中固定在上外延带顶部中央；宿主当前仅渲染 top 区按钮组，非 top 区按兼容约束退化为单槽位 |
-
-## `zoneButton`
-
-| 字段 | 类型 | 必填 | 约束 | 说明 |
-| ---- | ---- | ---- | ---- | ---- |
-| `icon` | iconAlias |  |  |  |
-| `commandId` | string |  | minLength 1 |  |
-| `tooltip` | string |  |  |  |
 
 ## `dialog`
 
@@ -161,53 +78,175 @@
 | `w` | number |  |  |  |
 | `h` | number |  |  |  |
 
-## `anim`
+## `ui`
 
-v2.3：元素级动画声明。宿主只按 type 套用通用几何变换（rotate 绕中心旋转、marquee 横向循环、pulse 呼吸），不含插件专属语义。
+静态基础帧（v3.0）：与运行期 WidgetFrame 同型。宿主原样克隆为首帧；自带 provider 的插件在 BuildFrame 中改写。字段与 WidgetFrame 一一对应。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `title` | string |  |  | 默认标题；为空取 manifest.name；实例有显示名时优先实例显示名 |
+| `icon` | iconAlias / const "" |  |  |  |
+| `status` | string |  |  | 状态栏文案（可选） |
+| `emptyText` | string |  |  | 空列表占位文案（可选） |
+| `titleCommandId` | string |  |  | 点击标题栏回传的命令 id（框架中立）；shell.open: 目标须合法 |
+| `showSettingsButton` | boolean |  |  | 区 7 左下角设置入口是否显示（默认 true） |
+| `settingsButtonIcon` | string |  |  | 左下角入口的图标覆盖 |
+| `settingsButtonCommandId` | string |  |  | 左下角入口的命令覆盖 |
+| `settingsButtonInteractive` | boolean |  |  | 左下角入口是否参与命中（默认 true） |
+| `scrollMode` | string |  |  | 滚动模式：空 / content / none |
+| `contentHeight` | number |  |  | 可滚动内容总高（物理像素，0 由宿主自然排布） |
+| `fontScale` | fontScale |  |  |  |
+| `scrollbars` | array<scrollbar> |  |  |  |
+| `extensionButtons` | array<extensionButton> |  |  |  |
+| `items` | array<frameItem> |  |  |  |
+| `slots` | array<frameSlot> |  |  |  |
+| `topButtons` | array<frameSlot> |  |  |  |
+| `iconBadges` | object |  |  | 图标内嵌角标（键为图标别名） |
+| `sequence` | integer |  |  | 帧序号：运行期由宿主分配，清单中忽略 |
+
+## `frameItem`
+
+内容区条目（WidgetFrameItem）：图标 + 主文本 + 副文本 + 可选数值/元素层。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `text` | string |  |  |  |
+| `subText` | string |  |  |  |
+| `valueSuffix` | string |  |  | 数值常驻单位后缀（与 SubText 同行显示） |
+| `icon` | iconAlias / const "" |  |  |  |
+| `value` | number |  |  | 0..1 进度；-1 不显示进度条 |
+| `commandId` | string |  |  | 点击回传的命令 id |
+| `tooltip` | string |  |  |  |
+| `target` | string |  |  | 作用域内条目引用（真实路径映射，用于图标/Shell 菜单/拖放） |
+| `action` | string |  |  | 声明式双击动作（open） |
+| `spanCols` | spanCols |  |  |  |
+| `spanRows` | spanRows |  |  |  |
+| `gridCol` | integer |  | min -1 | 显式格位列（0 基）；-1 由宿主行优先装箱 |
+| `gridRow` | integer |  | min -1 | 显式格位行（0 基）；-1 由宿主行优先装箱 |
+| `coverPath` | string |  |  | 封面缓存文件路径（统一图标管线加载） |
+| `anim` | animDef |  |  |  |
+| `cellAnchor` | cellAnchor / const "" |  |  |  |
+| `elements` | array<frameElement> |  |  |  |
+
+## `frameElement`
+
+条目内元素层（WidgetFrameElement）：相对合并矩形的坐标/单元格偏移；w/h <= 0 表示占满剩余。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `text` | string |  |  |  |
+| `subText` | string |  |  |  |
+| `icon` | iconAlias / const "" |  |  |  |
+| `value` | number |  |  | 0..1 进度；-1 不显示 |
+| `anim` | animDef |  |  |  |
+| `col` | integer |  | min 0 | 相对条目合并矩形的列偏移 |
+| `row` | integer |  | min 0 | 相对条目合并矩形的行偏移 |
+| `spanCols` | integer |  | min 1；max 12 |  |
+| `spanRows` | integer |  | min 1；max 16 |  |
+| `commandId` | string |  |  | 非空表示可交互：命中回传该命令并绘制悬停高光 |
+| `units` | enum |  | 取值： / px / cell | 坐标单位：空/px 逻辑像素；cell 为合并矩形分数 0..1 |
+| `x` | number |  |  |  |
+| `y` | number |  |  |  |
+| `w` | number |  |  |  |
+| `h` | number |  |  |  |
+| `iconOnly` | boolean |  |  | 仅绘制图标，不继承条目文本/副文本/数值 |
+| `cellAnchor` | cellAnchor / const "" |  |  |  |
+| `contentWidthRatio` | number |  |  | 内容框占自身矩形宽度比例（0..1，默认 1） |
+| `fontScale` | number |  |  | 元素文本字号比例（默认 1） |
+| `listRowHeight` | number |  |  | 清单行固定高度（字号倍数，0 不启用） |
+| `textOverflow` | string |  |  | 清单行溢出策略：空/grow 撑高；ellipsis 固定行高省略 |
+| `textStyles` | array<textStyle> |  |  |  |
+| `block` | string |  |  | 通用块级语义（paragraph/heading/list/quote/code/rule/task） |
+| `level` | integer |  | min 0 | 块级层级（0 基） |
+| `control` | string |  |  | 通用控件语义：toggle/button/status/radio/input/date/label/dropdown |
+| `options` | array<string> |  |  | dropdown 候选项 |
+| `valueSuffix` | string |  |  | 值字段常驻后缀 |
+
+## `frameSlot`
+
+外延槽位/顶中按钮（WidgetFrameSlot）：宿主统一绘制、命中与提示。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `slot` | enum |  | 取值：topLeft / top / bottomRight / left / right | 槽位名（8 区模型开放位） |
+| `icon` | iconAlias / const "" |  |  |  |
+| `commandId` | string |  |  | 点击回传的命令 id |
+| `tooltip` | string |  |  |  |
+
+## `fontScale`
+
+功能区预览字号调节声明（WidgetFontScaleSpec）。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `value` | number |  |  |  |
+| `default` | number |  |  |  |
+| `min` | number |  |  |  |
+| `max` | number |  |  |  |
+| `commandId` | string |  |  |  |
+| `icon` | string |  |  |  |
+| `tooltip` | string |  |  |  |
+| `label` | string |  |  |  |
+
+## `scrollbar`
+
+纵向滚动条声明（WidgetFrameScrollbar）：几何由声明者给出，外观与命中由宿主统一处理。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `id` | string |  |  |  |
+| `x` | number |  |  |  |
+| `y` | number |  |  |  |
+| `width` | number |  |  |  |
+| `height` | number |  |  |  |
+| `thumbLength` | number |  |  |  |
+| `value` | number |  |  |  |
+
+## `extensionButton`
+
+左外延区按行按钮声明（WidgetFrameExtensionButton）。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `slot` | string |  |  | 外延区键（当前 left） |
+| `row` | integer |  |  | 0 基行号（含滚动行对齐）；-1 用 anchorY |
+| `anchorY` | number |  |  | 行中心 Y（物理像素） |
+| `icon` | iconAlias / const "" |  |  |  |
+| `commandId` | string |  |  |  |
+| `tooltip` | string |  |  |  |
+| `tone` | string |  |  | 外观色调：空中性 / danger |
+
+## `animDef`
+
+元素/条目动画声明（WidgetAnimDef）：宿主只按 type 套通用变换（rotate/marquee/pulse）。
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | ---- | ---- | ---- | ---- | ---- |
 | `type` | enum |  | 取值：rotate / marquee / pulse |  |
-| `speed` | number |  |  | 每拍推进量：rotate 为度（默认 0.6），marquee/pulse 为相位 0..1（默认 1/240） |
-| `running` | boolean |  |  | 是否运行；false 时相位冻结（组件按自身状态给出） |
+| `speed` | number |  |  | 每拍推进量（rotate 度，其余相位） |
+| `running` | boolean |  |  | 是否运行；false 相位冻结 |
 
-## `frameElement`
+## `textStyle`
 
-v2.3：元素层声明（相对条目所占合并矩形）。units=cell 时为 0..1 分数；否则为逻辑像素随 scale 缩放。w/h <= 0 表示占满剩余。
-
-| 字段 | 类型 | 必填 | 约束 | 说明 |
-| ---- | ---- | ---- | ---- | ---- |
-| `units` | enum |  | 取值：px / cell | 坐标单位：px（默认，逻辑像素）或 cell（合并矩形分数 0..1） |
-| `col` | integer |  | min 0 | v2.4：元素相对条目合并矩形的列偏移（单元格） |
-| `row` | integer |  | min 0 | v2.4：元素相对条目合并矩形的行偏移（单元格） |
-| `spanCols` | integer |  | min 1；max 12 | v2.4：元素占据的列数（单元格） |
-| `spanRows` | integer |  | min 1；max 16 | v2.4：元素占据的行数（单元格） |
-| `commandId` | string |  |  | v2.4：元素级交互声明；非空表示该元素可交互（命中回传此命令 id，悬停高光只落在声明交互的元素上） |
-| `x` | number |  |  |  |
-| `y` | number |  |  |  |
-| `w` | number |  |  |  |
-| `h` | number |  |  |  |
-| `text` | string |  |  |  |
-| `subText` | string |  |  |  |
-| `icon` | iconAlias |  |  |  |
-| `value` | number |  |  |  |
-| `anim` | anim |  |  |  |
-| `iconOnly` | boolean |  |  | v2.5：仅绘制图标、不继承条目文本/副文本/数值 |
-| `cellAnchor` | cellAnchor |  |  |  |
-
-## `primitiveOverlay`
-
-v2.5：原语浮层元素（units=cell 时 x/y/w/h 为 0..1 分数，否则为逻辑像素）
+行内样式段（WidgetTextStyle）：按字符区间应用通用字号/字形。
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | ---- | ---- | ---- | ---- | ---- |
-| `icon` | iconAlias |  |  |  |
-| `text` | string |  |  |  |
-| `commandId` | string |  |  | 非空表示该浮层元素可交互，命中回传此命令 id |
-| `cellAnchor` | cellAnchor |  |  |  |
-| `units` | enum |  | 取值：cell / px |  |
-| `x` | number |  |  |  |
-| `y` | number |  |  |  |
-| `w` | number |  |  |  |
-| `h` | number |  |  |  |
+| `start` | integer |  | min 0 |  |
+| `length` | integer |  | min 0 |  |
+| `fontScale` | number |  |  |  |
+| `bold` | boolean |  |  |  |
+| `italic` | boolean |  |  |  |
+| `code` | boolean |  |  |  |
+| `strike` | boolean |  |  |  |
+
+## `iconBadge`
+
+图标内嵌角标（WidgetIconBadgeSpec）。
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `glyph` | string |  |  | Segoe MDL2 十六进制码点（如 E950 或 glyph:E950） |
+| `textKey` | string |  |  | 角标文字在 texts 中的键 |
+| `text` | string |  |  | 直接文本 |
 

@@ -1,6 +1,6 @@
 # 错误码速查（docs/ai/errors-quickref.md）
 
-> 全表（86 个 lint 码 + 3 个 CLI 码）见 [../errors.md](../errors.md)，由 `src/DesktopPallet.Core/Widgets/LintIssue.cs` 生成；`tools/SpecCheck` 保证两者一致。本页只列分组、高频码与排查路径。
+> 全表（72 个 lint 码 + 3 个 CLI 码）见 [../errors.md](../errors.md)，由 `src/DesktopPallet.Core/Widgets/LintIssue.cs` 生成；`tools/SpecCheck` 保证两者一致。本页只列分组、高频码与排查路径。
 
 ## 1. 输出模型
 
@@ -18,24 +18,22 @@
 
 | 分组 | 数量 | 范围 | 典型码 |
 | ---- | ---- | ---- | ---- |
-| `DP1xx` manifest 顶层 | 13 | id/name/version/ABI/columns/rows/intervalMs/entry/ui/showDialogSpec | `DP101` id 缺失、`DP104` version 缺失、`DP110` entry 非空、`DP111` ui 缺失 |
-| `DP2xx` ui 与原语 | 26 | 原语 type/必需字段/图标/`items.source`/布局/命令/hiddenField | `DP203` primitives 为空、`DP205` type 未知、`DP213` commandId 非法、`DP217` source 未知、`DP218` static 缺 items、`DP221` hiddenField 数据源不符 |
+| `DP1xx` manifest 顶层 | 13 | id/name/version/ABI/columns/rows/intervalMs/ui/showDialogSpec/已移除字段 | `DP101` id 缺失、`DP104` version 缺失、`DP111` ui 缺失、`DP113` 旧字段（zones/primitives 等） |
+| `DP2xx` ui 静态帧 | 23 | 帧图标/命令、条目与元素布局/命令、槽位与顶中按钮组 | `DP201` ui.icon 未知、`DP205` 条目 commandId 非法、`DP208` cellAnchor 未知、`DP215` 槽位未知、`DP219` topButtons 超过 5 个 |
 | `DP3xx` settings | 9 | 设置项 key/type/label/options | `DP302` key 重复、`DP303` type 未知、`DP307` select 缺 options |
 | `DP4xx` dialogs | 18 | 对话框与元素定位/类型/绑定 | `DP404` id 重复、`DP409` 元素 type 未知、`DP413` 元素越出功能格、`DP414` bind 未知 |
-| `DP5xx` zones | 11 | 开放区键/槽位/按钮组 | `DP501` 未知开放区、`DP503` buttons 仅 top、`DP504` 超过 5 个、`DP510` commandId 缺失 |
 | `DP6xx` provider | 4 | kind/file/minRuntimeVersion | `DP601` kind 未知、`DP603` file 必须为包内相对路径 |
 | `DP7xx` 文件与解析 | 5 | 目录/路径/JSON 解析 | `DP701` 缺 manifest.json、`DP702` 路径不存在、`DP704` JSON 语法错 |
 
 ## 3. 高频问题与修复
 
-1. **`DP110` entry 非空**：删除 `entry` 或置 `""`；声明式组件没有脚本入口。
-2. **`DP203` / `DP111`**：`ui.primitives` 至少声明一项，且 `ui` 必填。
-3. **`DP218`**：`items.source=static` 必须在原语上提供非空 `items[]`。
-4. **`DP213` / `DP207`**：`commandId`/`command` 不能为空；`shell.open:` 目标仅限 `https?://`、`ms-settings:`、`explorer.exe` 或已存在的绝对路径。
-5. **`DP222` / `DP223`**：`hiddenField` 只能用于 `items.fs`，且必须引用 `settings.fields[]` 中 `type=toggle` 的 `key`。
+1. **`DP111` ui 缺失**：`manifest.ui` 必填（与 `WidgetFrame` 同型的静态基础帧；空对象 `{}` 合法）。
+2. **`DP113` 已移除字段**：`zones` / `capabilities` / `entry` / `isolation` / `ui.primitives` / `ui.titleCommand` / `ui.emptyTextHidden` 均为 v2.x 旧词汇；改 `ui.items`、`ui.slots`、`ui.topButtons`、`ui.titleCommandId`，隐藏态文案移到 provider `BuildFrame` 写 `frame.EmptyText`。
+3. **`DP201` / `DP204` / `DP216` / `DP221`**：图标须为规范别名或 `glyph:XXXX`。
+4. **`DP206` / `DP207` / `DP208`**：条目 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值。
+5. **`DP215` / `DP217`**：`slots[].slot` 须为开放槽位（`topLeft/top/bottomRight/left/right`），且 `commandId` 必填并满足 `shell.open:` 目标形式。
 6. **`DP413`**：对话框元素满足 `col + spanCols <= columns` 且 `row + spanRows <= rows`，`col/row >= 0`。
-7. **`DP501` / `DP503`**：`zones` 仅允许 `top` / `bottomRight` / `left` / `right`；`buttons` 仅 `top` 且最多 5 项。
-8. **`DP704` 但 JSON 肉眼合法**：多为类型不符，如 `settings.fields[].default` 写了数字/布尔（必须写 `"30"`/`"true"` 字符串）。
+7. **`DP704` 但 JSON 肉眼合法**：多为类型不符，如 `settings.fields[].default` 写了数字/布尔（必须写 `"30"`/`"true"` 字符串）。
 
 ## 4. 定位顺序
 

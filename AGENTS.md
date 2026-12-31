@@ -35,19 +35,17 @@ dotnet tools/SpecCheck/bin/Debug/net8.0/SpecCheck.dll [--write]  # 一致性校�
   "ui": {
     "title": "我的组件",
     "emptyText": "暂无内容",
-    "primitives": [
-      { "type": "text", "text": "Hello, DesktopPallet" },
-      { "type": "items", "source": "static", "items": [
-        { "text": "文档", "subText": "只读", "icon": "folder", "commandId": "openDocs", "spanCols": 3 }
-      ] }
+    "items": [
+      { "text": "Hello, DesktopPallet", "spanCols": 3 },
+      { "text": "文档", "subText": "只读", "icon": "folder", "commandId": "openDocs", "spanCols": 3 }
     ]
   }
 }
 ```
 
 - 声明式组件无脚本引擎。`settings.fields[].default` 一律写成字符串（如 `"30"`、`"true"`）。
-- 原语 `type`：`items`（`source`：`static`/`fs`/`perf`/`media`）、`text`、`button`、`value`、`progress`、`media`、`media-control`。
-- 布局：`spanCols`(1–12)、`spanRows`(1–16)、`cellAnchor`（九宫格，默认 `topCenter`，如 `center`/`centerLeft`）。
+- `ui` 即静态基础帧（与 `WidgetFrame` 同型）：静态条目放 `items`，外延槽位放 `slots`，顶中按钮放 `topButtons`；动态内容由插件 provider 在 `BuildFrame` 中改写这一张帧（无原语词汇、无 `zones`）。
+- 布局：`spanCols`(1–12)、`spanRows`(1–16)、`cellAnchor`（九宫格，默认 `topCenter`，如 `center`/`centerLeft`）；复合布局用条目 `elements`。
 - 图标别名：`back` `chevron` `cpu` `mem` `gpu` `disk` `net` `time` `volume` `battery` `perf` `settings` `service` `gear` `folder` `prev` `next` `play` `pause` `playpause` `media`（或 `glyph:EXXX`）。
 - 需要逻辑/外部数据再加 `provider`（`module` 或 `native`）；纯声明优先。完整字段见 [docs/spec-fields.md](docs/spec-fields.md)。
 

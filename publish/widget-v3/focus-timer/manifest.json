@@ -16,36 +16,23 @@
     "emptyText": "",
     "showSettingsButton": true,
     "status": "点击顶部播放按钮开始专注",
-    "primitives": [
+    "topButtons": [
       {
-        "type": "text",
-        "text": "番茄钟",
-        "spanCols": 3,
-        "spanRows": 2,
-        "cellAnchor": "center"
+        "icon": "play",
+        "commandId": "timer.toggle",
+        "tooltip": "开始 / 暂停"
+      },
+      {
+        "icon": "glyph:E72C",
+        "commandId": "timer.reset",
+        "tooltip": "重置当前阶段"
+      },
+      {
+        "icon": "time",
+        "commandId": "timer.mode",
+        "tooltip": "切换专注 / 短休 / 长休"
       }
     ]
-  },
-  "zones": {
-    "top": {
-      "buttons": [
-        {
-          "icon": "play",
-          "commandId": "timer.toggle",
-          "tooltip": "开始 / 暂停"
-        },
-        {
-          "icon": "glyph:E72C",
-          "commandId": "timer.reset",
-          "tooltip": "重置当前阶段"
-        },
-        {
-          "icon": "time",
-          "commandId": "timer.mode",
-          "tooltip": "切换专注 / 短休 / 长休"
-        }
-      ]
-    }
   },
   "settings": {
     "fields": [
@@ -53,7 +40,14 @@
         "key": "focusMin",
         "label": "专注时长",
         "type": "select",
-        "options": ["15", "20", "25", "30", "45", "60"],
+        "options": [
+          "15",
+          "20",
+          "25",
+          "30",
+          "45",
+          "60"
+        ],
         "default": "25",
         "valueSuffix": "分钟"
       },
@@ -61,7 +55,11 @@
         "key": "shortMin",
         "label": "短休时长",
         "type": "select",
-        "options": ["3", "5", "10"],
+        "options": [
+          "3",
+          "5",
+          "10"
+        ],
         "default": "5",
         "valueSuffix": "分钟"
       },
@@ -69,7 +67,12 @@
         "key": "longMin",
         "label": "长休时长",
         "type": "select",
-        "options": ["10", "15", "20", "30"],
+        "options": [
+          "10",
+          "15",
+          "20",
+          "30"
+        ],
         "default": "15",
         "valueSuffix": "分钟"
       }

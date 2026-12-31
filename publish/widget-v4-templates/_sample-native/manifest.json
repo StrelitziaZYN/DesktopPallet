@@ -18,9 +18,8 @@
   "ui": {
     "title": "原生 provider 样例",
     "emptyText": "暂无内容",
-    "primitives": [
+    "items": [
       {
-        "type": "text",
         "text": "Hello from native provider",
         "spanCols": 3,
         "spanRows": 1,

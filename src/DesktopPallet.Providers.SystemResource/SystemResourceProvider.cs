@@ -33,35 +33,26 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
 
     public override void OnTick() { }
 
-    // ---------------- 性能数据源（provider 自有能力） ----------------
+    // ---------------- 帧与性能数据源（provider 自有能力） ----------------
 
-    protected override bool TryGetNumericField(WidgetPrimitiveDef p, out double value)
+    /// <summary>主页面：性能快照 → 条目，按设置页保存的顺序排列并应用逐项显隐（order/enabled 键取自 sourcedItems 设置项）。</summary>
+    protected override WidgetFrame BuildFrame()
     {
-        value = 0;
-        if (string.IsNullOrWhiteSpace(p.Field)) return base.TryGetNumericField(p, out value);
-        using var doc = JsonDocument.Parse(SystemPerformanceProbe.Shared.TryGetSnapshot(500));
-        if (!TryGetPerfValue(doc.RootElement, p.Field, out value)) return false;
-        return true;
-    }
-
-    protected override string FormatNumericValue(double value, WidgetPrimitiveDef p) => FormatPerfValue(value, p);
-
-    protected override void AppendSourcedPrimitive(List<WidgetFrameItem> items, WidgetPrimitiveDef p)
-    {
-        using var doc = JsonDocument.Parse(SystemPerformanceProbe.Shared.TryGetSnapshot(500));
-        var raw = new List<WidgetFrameItem>();
-        PerfPresenter.BuildItems(raw, doc.RootElement, Manifest);
+        var frame = base.BuildFrame();
+        var raw = BuildPerfRawItems();
         foreach (var it in raw)
             if (!string.IsNullOrEmpty(it.CommandId)) _perfTooltips[it.CommandId] = it.Tooltip;
-        // 主页面应用设置页的显隐与排序（orderField / enabledField 声明在 items.perf 原语上）。
-        var ordered = OrderPerfItems(raw, p.OrderField ?? "");
-        Dictionary<string, bool>? enabled = string.IsNullOrWhiteSpace(p.EnabledField)
-            ? null : ReadEnabledMap(p.EnabledField!);
+        var field = FindSourcedItemsField();
+        var ordered = OrderPerfItems(raw, field?.OrderField ?? "");
+        Dictionary<string, bool>? enabled = string.IsNullOrWhiteSpace(field?.EnabledField)
+            ? null : ReadEnabledMap(field!.EnabledField);
+        frame.Items.Clear();
         foreach (var it in ordered)
         {
             if (enabled != null && enabled.TryGetValue(it.CommandId, out bool on) && !on) continue;
-            items.Add(it);
+            frame.Items.Add(it);
         }
+        return frame;
     }
 
     protected override void AppendSourcedItemsSettings(WidgetFrame frame, WidgetSettingField f)
@@ -222,25 +213,4 @@ internal sealed class SystemResourceProvider : DeclarativeFrameEngine, IWidgetPr
     }
 
     private void WriteLog(string message) => EmitLog(message);
-
-    private static bool TryGetPerfValue(JsonElement root, string field, out double value)
-    {
-        value = 0;
-        if (root.ValueKind != JsonValueKind.Object || string.IsNullOrWhiteSpace(field)) return false;
-        JsonElement cur = root;
-        foreach (var part in field.Split('.'))
-        {
-            if (cur.ValueKind != JsonValueKind.Object || !cur.TryGetProperty(part, out cur)) return false;
-        }
-        return cur.ValueKind == JsonValueKind.Number && cur.TryGetDouble(out value);
-    }
-
-    private static string FormatPerfValue(double value, WidgetPrimitiveDef p)
-    {
-        string unit = p.Unit ?? "";
-        bool percent = unit == "%" || p.Field.EndsWith("Percent", StringComparison.OrdinalIgnoreCase)
-            || p.Field.Contains("percent", StringComparison.OrdinalIgnoreCase);
-        if (percent) return PerfPresenter.Fmt(value) + "%";
-        return PerfPresenter.Fmt(value) + unit;
-    }
 }

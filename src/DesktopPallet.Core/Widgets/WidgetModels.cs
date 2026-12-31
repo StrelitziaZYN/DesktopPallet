@@ -40,9 +40,8 @@ public sealed class WidgetDescriptor
 }
 
 /// <summary>
-/// 一帧渲染数据（dpw_frame 返回）。设计为通用 display-list：
-/// core 的同目录外壳负责把 Items 绘制成对齐桌面网格的内容区，
-/// widget 只提供数据，不依赖任何渲染实现或窗口句柄。
+/// 画面唯一模型（规范 v3.0）：既是插件在运行期返回的帧（dpw_frame），也是 manifest.ui 的静态基础帧。
+/// 宿主把 Items 绘制成对齐桌面网格的内容区；插件只提供数据，不依赖任何渲染实现或窗口句柄。
 /// </summary>
 public sealed class WidgetFrame
 {
@@ -126,6 +125,48 @@ public sealed class WidgetFrame
 
     /// <summary>帧序号，core 可用于去重/节流。</summary>
     public long Sequence { get; set; }
+
+    /// <summary>深拷贝：manifest.ui 是静态基础帧，每次出帧克隆一份，插件改写不会污染清单。</summary>
+    public WidgetFrame Clone()
+    {
+        var copy = new WidgetFrame
+        {
+            Title = Title,
+            Icon = Icon,
+            Status = Status,
+            EmptyText = EmptyText,
+            TitleCommandId = TitleCommandId,
+            ShowSettingsButton = ShowSettingsButton,
+            SettingsButtonIcon = SettingsButtonIcon,
+            SettingsButtonCommandId = SettingsButtonCommandId,
+            SettingsButtonInteractive = SettingsButtonInteractive,
+            ScrollMode = ScrollMode,
+            ContentHeight = ContentHeight,
+            Sequence = Sequence,
+            FontScale = FontScale?.Clone(),
+        };
+        foreach (var it in Items) copy.Items.Add(it?.Clone() ?? new WidgetFrameItem());
+        foreach (var s in Slots) if (s != null) copy.Slots.Add(s.Clone());
+        foreach (var b in TopButtons) if (b != null) copy.TopButtons.Add(b.Clone());
+        foreach (var sb in Scrollbars) if (sb != null) copy.Scrollbars.Add(sb.Clone());
+        foreach (var eb in ExtensionButtons) if (eb != null) copy.ExtensionButtons.Add(eb.Clone());
+        foreach (var kv in IconBadges)
+            copy.IconBadges[kv.Key] = kv.Value == null
+                ? new WidgetIconBadgeSpec()
+                : new WidgetIconBadgeSpec { Glyph = kv.Value.Glyph, TextKey = kv.Value.TextKey, Text = kv.Value.Text };
+        return copy;
+    }
+}
+
+/// <summary>图标内嵌角标：字形码点 + 文字（或 texts 键）。manifest.ui.iconBadges 与帧同型。</summary>
+public sealed class WidgetIconBadgeSpec
+{
+    /// <summary>Segoe MDL2 十六进制码点（如 "E950" 或 "glyph:E950"）；省略时沿用图标别名解析。</summary>
+    public string Glyph { get; set; } = "";
+    /// <summary>角标文字在 manifest.texts 中的键（优先于 Text）。</summary>
+    public string TextKey { get; set; } = "";
+    /// <summary>角标直接文本（TextKey 为空时使用）。</summary>
+    public string Text { get; set; } = "";
 }
 
 /// <summary>
@@ -145,6 +186,11 @@ public sealed class WidgetFrameScrollbar
     public double ThumbLength { get; set; }
     /// <summary>滑块位置比例 0..1（0 = 顶部，1 = 底部）。</summary>
     public double Value { get; set; }
+
+    public WidgetFrameScrollbar Clone() => new()
+    {
+        Id = Id, X = X, Y = Y, Width = Width, Height = Height, ThumbLength = ThumbLength, Value = Value,
+    };
 }
 
 /// <summary>左外延区按行按钮声明（框架中立）：按锚点 Y 与功能区内容行对齐。</summary>
@@ -164,6 +210,11 @@ public sealed class WidgetFrameExtensionButton
     public string Tooltip { get; set; } = "";
     /// <summary>通用外观色调："danger" 为红底提醒态（如二次确认删除）；空为中性。</summary>
     public string Tone { get; set; } = "";
+
+    public WidgetFrameExtensionButton Clone() => new()
+    {
+        Slot = Slot, Row = Row, AnchorY = AnchorY, Icon = Icon, CommandId = CommandId, Tooltip = Tooltip, Tone = Tone,
+    };
 }
 
 /// <summary>外框槽位声明：由 widget 指定槽位图标与点击回传命令，Core 负责定位与绘制。</summary>
@@ -177,9 +228,14 @@ public sealed class WidgetFrameSlot
     public string CommandId { get; set; } = "";
     /// <summary>可选的悬停提示文本。</summary>
     public string Tooltip { get; set; } = "";
+
+    public WidgetFrameSlot Clone() => new()
+    {
+        Slot = Slot, Icon = Icon, CommandId = CommandId, Tooltip = Tooltip,
+    };
 }
 
-/// <summary>内容区一个条目：图标 + 主文本 + 副文本 + 可选数值。</summary>
+/// <summary>内容区一个条目：图标 + 主文本 + 副文本 + 可选数值（或元素层）。</summary>
 public sealed class WidgetFrameItem
 {
     public string Text { get; set; } = "";
@@ -248,6 +304,35 @@ public sealed class WidgetFrameItem
     /// 使「封面 + 信息」「图标 + 文字分栏」等复合布局由数据自身声明，宿主只做通用落位。
     /// </summary>
     public List<WidgetFrameElement>? Elements { get; set; }
+
+    public WidgetFrameItem Clone()
+    {
+        var copy = new WidgetFrameItem
+        {
+            Text = Text,
+            SubText = SubText,
+            ValueSuffix = ValueSuffix,
+            Icon = Icon,
+            Value = Value,
+            CommandId = CommandId,
+            Tooltip = Tooltip,
+            Target = Target,
+            Action = Action,
+            SpanCols = SpanCols,
+            SpanRows = SpanRows,
+            GridCol = GridCol,
+            GridRow = GridRow,
+            CoverPath = CoverPath,
+            Anim = Anim?.Clone(),
+            CellAnchor = CellAnchor,
+        };
+        if (Elements != null)
+        {
+            copy.Elements = new List<WidgetFrameElement>(Elements.Count);
+            foreach (var e in Elements) if (e != null) copy.Elements.Add(e.Clone());
+        }
+        return copy;
+    }
 }
 
 /// <summary>帧条目内的元素层声明（相对合并矩形的逻辑像素；w/h ≤ 0 表示占满剩余宽/高）。</summary>
@@ -338,6 +423,45 @@ public sealed class WidgetFrameElement
     /// 单位字段（如「分钟」），运行期与插件选项值解耦，插件只维护纯数值。
     /// </summary>
     public string ValueSuffix { get; set; } = "";
+
+    public WidgetFrameElement Clone()
+    {
+        var copy = new WidgetFrameElement
+        {
+            Text = Text,
+            SubText = SubText,
+            Icon = Icon,
+            Value = Value,
+            Anim = Anim?.Clone(),
+            Col = Col,
+            Row = Row,
+            SpanCols = SpanCols,
+            SpanRows = SpanRows,
+            CommandId = CommandId,
+            Units = Units,
+            X = X,
+            Y = Y,
+            W = W,
+            H = H,
+            IconOnly = IconOnly,
+            CellAnchor = CellAnchor,
+            ContentWidthRatio = ContentWidthRatio,
+            FontScale = FontScale,
+            ListRowHeight = ListRowHeight,
+            TextOverflow = TextOverflow,
+            Block = Block,
+            Level = Level,
+            Control = Control,
+            ValueSuffix = ValueSuffix,
+        };
+        if (TextStyles != null)
+        {
+            copy.TextStyles = new List<WidgetTextStyle>(TextStyles.Count);
+            foreach (var t in TextStyles) if (t != null) copy.TextStyles.Add(t.Clone());
+        }
+        if (Options != null) copy.Options = new List<string>(Options);
+        return copy;
+    }
 }
 
 /// <summary>通用行内样式段（框架中立：只描述字号与通用字形，不解释 Markdown 等业务语义）。</summary>
@@ -357,6 +481,11 @@ public sealed class WidgetTextStyle
     public bool Code { get; set; }
     /// <summary>是否删除线。</summary>
     public bool Strike { get; set; }
+
+    public WidgetTextStyle Clone() => new()
+    {
+        Start = Start, Length = Length, FontScale = FontScale, Bold = Bold, Italic = Italic, Code = Code, Strike = Strike,
+    };
 }
 
 /// <summary>
@@ -382,6 +511,11 @@ public sealed class WidgetFontScaleSpec
     public string Tooltip { get; set; } = "";
     /// <summary>浮动条标题文字。</summary>
     public string Label { get; set; } = "";
+
+    public WidgetFontScaleSpec Clone() => new()
+    {
+        Value = Value, Default = Default, Min = Min, Max = Max, CommandId = CommandId, Icon = Icon, Tooltip = Tooltip, Label = Label,
+    };
 }
 
 /// <summary>
@@ -396,6 +530,8 @@ public sealed class WidgetAnimDef
     public double Speed { get; set; }
     /// <summary>当前是否运行（由组件按自身状态给出，如播放中为 true）；false 时相位冻结。</summary>
     public bool Running { get; set; } = true;
+
+    public WidgetAnimDef Clone() => new() { Type = Type, Speed = Speed, Running = Running };
 }
 
 /// <summary>

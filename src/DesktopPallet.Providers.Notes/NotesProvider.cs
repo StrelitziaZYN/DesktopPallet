@@ -154,8 +154,6 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
         return "";
     }
 
-    protected override bool HasMultiOption() => _order.Count > 1;
-
     public override void OnTick()
     {
         lock (_gate)
@@ -177,6 +175,8 @@ internal sealed class NotesProvider : DeclarativeFrameEngine, IWidgetProvider, I
         EnsureLoaded();
         LoadActiveContent(force: false);
         var frame = base.BuildFrame();
+        // 左右切便签槽位仅在多便签时下发（静态槽位声明在 manifest.ui.slots）。
+        if (_order.Count <= 1) frame.Slots.RemoveAll(s => s.Slot is "left" or "right");
         int cols = Math.Max(1, _liveCols > 0 ? _liveCols : (_instance?.Columns ?? Descriptor.Columns));
         int rows = Math.Max(1, _liveRows > 0 ? _liveRows : (_instance?.Rows ?? Descriptor.Rows));
         string title = TitleOf(_content);

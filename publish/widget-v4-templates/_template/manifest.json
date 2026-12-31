@@ -12,14 +12,13 @@
   "rows": 2,
   "intervalMs": 1000,
   "ui": {
-    "_comment": "title/status/emptyText 可选；primitives 至少声明一项，type 见 §4.1。capabilities 55 = Render|Interact|Timer|LocalStorage|Theme（兼容字段，运行时不做门控）。",
+    "_comment": "ui 即静态基础帧（与 WidgetFrame 同型）：title/status/emptyText 可选；items 为静态条目（text/subText/icon/commandId/tooltip/spanCols/spanRows/cellAnchor/elements）；slots/topButtons 声明外延槽位与顶中按钮；需要动态内容时由插件自带 provider 在 BuildFrame 中改写。",
     "title": "插件模板",
     "status": "在这里写状态栏提示",
     "emptyText": "暂无内容",
-    "primitives": [
+    "items": [
       {
-        "_comment": "示例：静态文本行。可替换为 items / media / media-control / button / value / progress；items.static 支持 items[].commandId，shell.open:<https?://|ms-settings:|explorer.exe> 由宿主舞台通用执行。",
-        "type": "text",
+        "_comment": "示例：静态文本条目。可替换为多条目或 elements 复合元素；commandId 或 shell.open:<https?://|ms-settings:|explorer.exe> 由宿主舞台通用执行。",
         "text": "Hello, DesktopPallet",
         "spanCols": 3,
         "spanRows": 1,

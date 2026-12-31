@@ -65,7 +65,7 @@
 ### 3.2 结构化校验
 
 - `WidgetSpecLinter` 内部改为产出 `LintIssue { Code, Severity, Path, Message, Hint }`，保留现有 `List<string>` 包装以兼容调用方。
-- 错误码分段：`DP1xx` manifest 顶层、`DP2xx` ui/primitives、`DP3xx` settings、`DP4xx` zones、`DP5xx` dialogs、`DP6xx` provider、`DP7xx` texts/其他；`Path` 用 RFC 6901 JSON Pointer（如 `/ui/primitives/0/source`）。
+- 错误码分段：`DP1xx` manifest 顶层、`DP2xx` ui 静态帧（items/elements/slots/topButtons）、`DP3xx` settings、`DP4xx` dialogs、`DP6xx` provider、`DP7xx` 文件与解析；`Path` 可读字段路径（如 `ui.items[0].elements[0].units`）。
 - `docs/errors.md` 由错误码目录生成（D2-03），含含义、触发条件、最小修复示例。
 
 ### 3.3 无头渲染与确定性
@@ -122,7 +122,7 @@ schema/widget-manifest.schema.json  ──结构（字段、类型、枚举、�
 | D2-03 | 文档生成：由 schema 生成 `docs/spec-fields.md`，由错误码目录生成 `docs/errors.md`；文件头标注「生成，勿手改」 | `tools/SpecCheck --gen-docs` 或独立生成脚本 | 重新生成后 git 无差异（幂等）；CI 校验文档未漂移 | D2-01, D1-02 |
 | D2-04 | 重写 `widgets/README.md` 至 v2.5：定位为「组件目录与安装」一页说明，删除能力位门控/审计/纯声明式等过时表述，链接 `AGENTS.md`、spec、examples | `widgets/README.md` | 全文无 v2.1 口径残留；每条命令均可在 `dp` 下实际执行 | D2-05 内容口径 |
 | D2-05 | 模型入口文档：根 `AGENTS.md`、`llms.txt`、`docs/ai/{concepts,authoring,errors-quickref}.md` | 仓库根、`docs/ai/` | 新人/模型仅读 `AGENTS.md` 即可完成一个纯声明式组件并 lint 通过（以示例复现验证）；总 token 预算 ≤ 4 KB 文本 | D2-01,02 |
-| D2-06 | 最小示例语料库 `examples/`（12–15 个）：覆盖 text/静态 items/toggle/select/number/folder/九宫格占格/overlay/anim/iconBadge/texts/dialog 基本与输入/zones 按钮/**native-python hello**；每个带一行 README | `examples/<name>/` | `dp lint` 全过；`dp test` 抽样通过；`native-python` 不引用任何 DesktopPallet 源码即可出帧 | D1-02, D1-06（快照） |
+| D2-06 | 最小示例语料库 `examples/`（12–15 个）：覆盖静态 items/元素/elements/toggle/select/number/folder/九宫格占格/anim/iconBadge/texts/dialog 基本与输入/topButtons 按钮组/**native-python hello**；每个带一行 README | `examples/<name>/` | `dp lint` 全过；`dp test` 抽样通过；`native-python` 不引用任何 DesktopPallet 源码即可出帧 | D1-02, D1-06（快照） |
 | D2-07 | 契约变更检查清单：`docs/spec/README.md`（当前版本、变更历史、同 PR 必须更新的文件清单） | `docs/spec/README.md` | 清单被 CI 注释或 PR 模板引用 | D2-02 |
 
 ---

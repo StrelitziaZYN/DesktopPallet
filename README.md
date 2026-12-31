@@ -25,7 +25,7 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 
 - 原生桌面交互：双击/右键打开、拖入拖出移动文件、整格吸附缩放、缓动滚动、系统规范提示。
 - 8 区外延工具区：宿主占 1/3/4/6/7，插件开放 2/5/8。
-- 官方插件 v2.1：`dp.folder-tray`（文件夹托盘）、`dp.media-control`（GSMTC 多应用媒体）、`sample.system-resource`、`dp.clipboard`、`dp.focus-timer`、`dp.notes`（Markdown 便签），支持 `ui`/`settings`/`dialogs[]`/`zones`/`texts` 声明与 `--lint`/`--pack`。
+- 官方插件 v2.1：`dp.folder-tray`（文件夹托盘）、`dp.media-control`（GSMTC 多应用媒体）、`sample.system-resource`、`dp.clipboard`、`dp.focus-timer`、`dp.notes`（Markdown 便签），支持 `ui`（静态基础帧，与 `WidgetFrame` 同型）/`settings`/`dialogs[]`/`texts` 声明与 `--lint`/`--pack`。
 - 主题、开机启动、组件管理与实例监控；配置随程序目录便携迁移。
 
 ## 快速开始

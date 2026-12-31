@@ -13,10 +13,7 @@ public static class WidgetSpecLinter
     private static readonly Regex IdPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.Compiled);
     private static readonly Regex OptionSourcePattern = new(WidgetSpecVocabulary.OptionSourcePattern, RegexOptions.Compiled);
     private static readonly Regex VersionPattern = new(@"^\d+\.\d+(\.\d+)?([-+][0-9A-Za-z.-]+)?$", RegexOptions.Compiled);
-    private static readonly string[] PrimitiveTypes = WidgetSpecVocabulary.PrimitiveTypes;
-    private static readonly string[] ItemSources = WidgetSpecVocabulary.ItemSources;
     private static readonly string[] SettingTypes = WidgetSpecVocabulary.SettingTypes;
-    private static readonly string[] ZoneKeys = WidgetSpecVocabulary.ZoneKeys;
     private static readonly string[] DialogElementTypes = WidgetSpecVocabulary.DialogElementTypes;
     private static readonly string[] DialogBinds = WidgetSpecVocabulary.DialogBinds;
     private static readonly string[] ProviderKinds = WidgetSpecVocabulary.ProviderKinds;
@@ -41,12 +38,11 @@ public static class WidgetSpecLinter
         if (m.Rows < 1 || m.Rows > 16) Add(issues, "DP108", "rows", $"{m.Rows} 超出 [1, 16]");
         if (m.IntervalMs < 0) Add(issues, "DP109", "intervalMs", "不能为负");
         if (m.Ui == null)
-            Add(issues, "DP111", "ui", "声明式插件必须声明 ui.primitives");
+            Add(issues, "DP111", "ui", "manifest 必须声明 ui（静态基础帧）");
         else
-            ValidateUi(m, issues);
+            ValidateUi(m.Ui, issues);
 
         if (m.Settings != null) ValidateSettings(m, issues);
-        if (m.Zones != null && m.Zones.Count > 0) ValidateZones(m, issues);
         if (m.Dialogs != null && m.Dialogs.Count > 0) ValidateDialogs(m, issues);
         ValidateProvider(m.Provider, issues);
         if (!string.IsNullOrWhiteSpace(m.ShowDialogSpec))
@@ -61,125 +57,78 @@ public static class WidgetSpecLinter
         return issues;
     }
 
-    private static void ValidateUi(WidgetPackageManifest m, List<LintIssue> issues)
+    /// <summary>
+    /// 静态基础帧（manifest.ui，与 WidgetFrame 同型）的节点校验：图标、命令、条目/元素布局，
+    /// 以及静态槽位（slots）与顶中按钮组（topButtons）。不再有原语词汇。
+    /// </summary>
+    private static void ValidateUi(WidgetFrame ui, List<LintIssue> issues)
     {
-        var ui = m.Ui!;
         if (!string.IsNullOrWhiteSpace(ui.Icon) && !WidgetLayoutSpec.IsAllowedIcon(ui.Icon))
             Add(issues, "DP201", "ui.icon", $"未知图标别名 '{ui.Icon}'");
-        // 规范：titleCommand 为通用命令 id（框架中立，不再限定 openFolder 单一枚举），
-        // 由插件 provider 在 invoke 中自行处理；shell.open: 前缀目标仍按通用安全规则校验。
-        ValidateCommandId("ui.titleCommand", ui.TitleCommand, issues, "DP202");
-        if (ui.Primitives == null || ui.Primitives.Count == 0)
+        // titleCommandId 为通用命令 id（框架中立），由插件 provider 在 invoke 中自行处理；
+        // shell.open: 前缀目标仍按通用安全规则校验。
+        ValidateCommandId("ui.titleCommandId", ui.TitleCommandId, issues, "DP202");
+
+        if (ui.Items != null)
         {
-            Add(issues, "DP203", "ui.primitives", "至少声明一个内容原语");
-            return;
-        }
-        for (int i = 0; i < ui.Primitives.Count; i++)
-        {
-            var p = ui.Primitives[i];
-            string at = $"ui.primitives[{i}]";
-            if (p == null) { Add(issues, "DP204", at, "不能为空"); continue; }
-            string type = (p.Type ?? "").Trim();
-            if (Array.IndexOf(PrimitiveTypes, type) < 0)
+            for (int i = 0; i < ui.Items.Count; i++)
             {
-                Add(issues, "DP205", $"{at}.type", $"未知类型 '{p.Type}'（允许：{string.Join("/", PrimitiveTypes)}）");
-                continue;
-            }
-            if (!string.IsNullOrWhiteSpace(p.Icon) && !WidgetLayoutSpec.IsAllowedIcon(p.Icon))
-                Add(issues, "DP206", $"{at}.icon", $"未知图标别名 '{p.Icon}'");
-            ValidateCommandId($"{at}.command", p.Command, issues, "DP207");
-            ValidateLayout(at, p.SpanCols, p.SpanRows, p.CellAnchor, issues);
-            if (p.Overlay != null)
-            {
-                for (int k = 0; k < p.Overlay.Count; k++)
+                var it = ui.Items[i];
+                string at = $"ui.items[{i}]";
+                if (it == null) { Add(issues, "DP203", at, "不能为空"); continue; }
+                if (!string.IsNullOrWhiteSpace(it.Icon) && !WidgetLayoutSpec.IsAllowedIcon(it.Icon))
+                    Add(issues, "DP204", $"{at}.icon", $"未知图标别名 '{it.Icon}'");
+                ValidateCommandId($"{at}.commandId", it.CommandId, issues, "DP205");
+                ValidateLayout(at, it.SpanCols, it.SpanRows, it.CellAnchor, issues);
+                if (it.Elements == null) continue;
+                for (int j = 0; j < it.Elements.Count; j++)
                 {
-                    var o = p.Overlay[k];
-                    string oat = $"{at}.overlay[{k}]";
-                    if (o == null) { Add(issues, "DP208", oat, "不能为空"); continue; }
-                    if (!string.IsNullOrWhiteSpace(o.Icon) && !WidgetLayoutSpec.IsAllowedIcon(o.Icon))
-                        Add(issues, "DP209", $"{oat}.icon", $"未知图标别名 '{o.Icon}'");
-                    if (!string.IsNullOrWhiteSpace(o.CellAnchor)
-                        && !WidgetLayoutSpec.IsAllowedCellAnchor(o.CellAnchor))
-                        Add(issues, "DP210", $"{oat}.cellAnchor", $"未知锚点 '{o.CellAnchor}'");
-                    string units = (o.Units ?? "").Trim().ToLowerInvariant();
+                    var el = it.Elements[j];
+                    string eat = $"{at}.elements[{j}]";
+                    if (el == null) { Add(issues, "DP209", eat, "不能为空"); continue; }
+                    if (!string.IsNullOrWhiteSpace(el.Icon) && !WidgetLayoutSpec.IsAllowedIcon(el.Icon))
+                        Add(issues, "DP210", $"{eat}.icon", $"未知图标别名 '{el.Icon}'");
+                    if (!string.IsNullOrWhiteSpace(el.CellAnchor) && !WidgetLayoutSpec.IsAllowedCellAnchor(el.CellAnchor))
+                        Add(issues, "DP211", $"{eat}.cellAnchor", $"未知锚点 '{el.CellAnchor}'（允许：{string.Join("/", WidgetLayoutSpec.AllowedCellAnchors)}）");
+                    string units = (el.Units ?? "").Trim().ToLowerInvariant();
                     if (units.Length > 0 && units != "cell" && units != "px")
-                        Add(issues, "DP211", $"{oat}.units", "仅支持 cell / px");
-                    ValidateCommandId($"{oat}.commandId", o.CommandId, issues, "DP212");
+                        Add(issues, "DP212", $"{eat}.units", "仅支持 cell / px");
+                    ValidateCommandId($"{eat}.commandId", el.CommandId, issues, "DP213");
                 }
             }
-            if (p.Items != null)
+        }
+
+        if (ui.Slots != null)
+        {
+            for (int i = 0; i < ui.Slots.Count; i++)
             {
-                for (int j = 0; j < p.Items.Count; j++)
-                {
-                    var it = p.Items[j];
-                    if (it == null) continue;
-                    ValidateCommandId($"{at}.items[{j}].commandId", it.CommandId, issues, "DP213");
-                    ValidateLayout($"{at}.items[{j}]", it.SpanCols, it.SpanRows, it.CellAnchor, issues);
-                }
+                var sl = ui.Slots[i];
+                string at = $"ui.slots[{i}]";
+                if (sl == null) { Add(issues, "DP214", at, "不能为空"); continue; }
+                if (!WidgetLayoutSpec.IsDeclarableSlot(sl.Slot))
+                    Add(issues, "DP215", $"{at}.slot", $"未知槽位 '{sl.Slot}'（允许：{string.Join("/", WidgetLayoutSpec.DeclarableSlots)}）");
+                if (string.IsNullOrWhiteSpace(sl.Icon) || !WidgetLayoutSpec.IsAllowedIcon(sl.Icon))
+                    Add(issues, "DP216", $"{at}.icon", $"未知图标别名 '{sl.Icon}'");
+                if (string.IsNullOrWhiteSpace(sl.CommandId))
+                    Add(issues, "DP217", $"{at}.commandId", "必填");
+                else ValidateCommandId($"{at}.commandId", sl.CommandId, issues, "DP218");
             }
-            switch (type)
+        }
+
+        if (ui.TopButtons != null)
+        {
+            if (ui.TopButtons.Count > 5)
+                Add(issues, "DP219", "ui.topButtons", "最多 5 个按钮");
+            for (int i = 0; i < ui.TopButtons.Count; i++)
             {
-                case "items":
-                {
-                    string src = (p.Source ?? "").Trim().ToLowerInvariant();
-                    if (Array.IndexOf(ItemSources, src) < 0)
-                    {
-                        Add(issues, "DP217", $"{at}.source", $"未知数据源 '{p.Source}'（允许：{string.Join("/", ItemSources)}）");
-                        break;
-                    }
-                    if (src == "static" && (p.Items == null || p.Items.Count == 0))
-                        Add(issues, "DP218", $"{at}.items", "static 数据源必须提供 items");
-                    if (src == "fs" && !string.IsNullOrWhiteSpace(p.Action)
-                        && !string.Equals(p.Action, "open", StringComparison.OrdinalIgnoreCase))
-                        Add(issues, "DP219", $"{at}.action", "v1 仅支持 open");
-                    if ((!string.IsNullOrWhiteSpace(p.OrderField) || !string.IsNullOrWhiteSpace(p.EnabledField))
-                        && src != "sourced" && src != "perf")
-                        Add(issues, "DP220", at, "orderField / enabledField 仅 items.source=sourced 支持");
-                    if (!string.IsNullOrWhiteSpace(p.HiddenField))
-                    {
-                        if (src != "fs")
-                        {
-                            Add(issues, "DP221", $"{at}.hiddenField", "仅 items.source=fs 支持");
-                        }
-                        else
-                        {
-                            WidgetSettingField? toggle = null;
-                            if (m.Settings?.Fields != null)
-                            {
-                                foreach (var f in m.Settings.Fields)
-                                {
-                                    if (f != null && string.Equals(f.Key, p.HiddenField.Trim(), StringComparison.OrdinalIgnoreCase))
-                                    {
-                                        toggle = f;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (toggle == null)
-                                Add(issues, "DP222", $"{at}.hiddenField", $"settings.fields 中不存在键 '{p.HiddenField}'");
-                            else if (!string.Equals((toggle.Type ?? "").Trim(), "toggle", StringComparison.OrdinalIgnoreCase))
-                                Add(issues, "DP223", $"{at}.hiddenField", $"引用的设置项 '{p.HiddenField}' 必须为 toggle 类型");
-                        }
-                    }
-                    break;
-                }
-                case "media":
-                case "media-control":
-                    break;
-                // 保留：media-control 的布局字段由引擎按实例网格自行决定，不继承原语级 span
-                case "button":
-                    if (string.IsNullOrWhiteSpace(p.Command))
-                        Add(issues, "DP224", $"{at}.command", "button 必须声明命令");
-                    break;
-                case "value":
-                case "progress":
-                    if (string.IsNullOrWhiteSpace(p.Field))
-                        Add(issues, "DP225", $"{at}.field", $"{type} 必须声明 perf 字段路径");
-                    break;
-                case "text":
-                    if (string.IsNullOrWhiteSpace(p.Text))
-                        Add(issues, "DP226", $"{at}.text", "text 原语需要提供 text");
-                    break;
+                var b = ui.TopButtons[i];
+                string at = $"ui.topButtons[{i}]";
+                if (b == null) { Add(issues, "DP220", at, "不能为空"); continue; }
+                if (string.IsNullOrWhiteSpace(b.Icon) || !WidgetLayoutSpec.IsAllowedIcon(b.Icon))
+                    Add(issues, "DP221", $"{at}.icon", $"未知图标别名 '{b.Icon}'");
+                if (string.IsNullOrWhiteSpace(b.CommandId))
+                    Add(issues, "DP222", $"{at}.commandId", "必填");
+                else ValidateCommandId($"{at}.commandId", b.CommandId, issues, "DP223");
             }
         }
     }
@@ -188,11 +137,11 @@ public static class WidgetSpecLinter
     private static void ValidateLayout(string at, int? spanCols, int? spanRows, string? cellAnchor, List<LintIssue> issues)
     {
         if (spanCols.HasValue && (spanCols.Value < 1 || spanCols.Value > WidgetLimits.MaxColumns))
-            Add(issues, "DP214", $"{at}.spanCols", $"{spanCols.Value} 超出 [1, {WidgetLimits.MaxColumns}]");
+            Add(issues, "DP206", $"{at}.spanCols", $"{spanCols.Value} 超出 [1, {WidgetLimits.MaxColumns}]");
         if (spanRows.HasValue && (spanRows.Value < 1 || spanRows.Value > WidgetLimits.MaxRows))
-            Add(issues, "DP215", $"{at}.spanRows", $"{spanRows.Value} 超出 [1, {WidgetLimits.MaxRows}]");
+            Add(issues, "DP207", $"{at}.spanRows", $"{spanRows.Value} 超出 [1, {WidgetLimits.MaxRows}]");
         if (!string.IsNullOrWhiteSpace(cellAnchor) && !WidgetLayoutSpec.IsAllowedCellAnchor(cellAnchor))
-            Add(issues, "DP216", $"{at}.cellAnchor", $"未知锚点 '{cellAnchor}'（允许：{string.Join("/", WidgetLayoutSpec.AllowedCellAnchors)}）");
+            Add(issues, "DP208", $"{at}.cellAnchor", $"未知锚点 '{cellAnchor}'（允许：{string.Join("/", WidgetLayoutSpec.AllowedCellAnchors)}）");
     }
 
     private static void ValidateSettings(WidgetPackageManifest m, List<LintIssue> issues)
@@ -284,46 +233,6 @@ public static class WidgetSpecLinter
                 if (!string.IsNullOrWhiteSpace(e.Icon) && !WidgetLayoutSpec.IsAllowedIcon(e.Icon))
                     Add(issues, "DP418", $"{eat}.icon", $"未知图标别名 '{e.Icon}'");
             }
-        }
-    }
-
-    private static void ValidateZones(WidgetPackageManifest m, List<LintIssue> issues)
-    {
-        foreach (var kv in m.Zones!)
-        {
-            string key = kv.Key;
-            if (Array.IndexOf(ZoneKeys, key) < 0)
-            {
-                Add(issues, "DP501", $"zones.{key}", "未知开放区（允许：top/bottomRight/left/right，对应 2/5/8/9 区）");
-                continue;
-            }
-            var z = kv.Value;
-            if (z == null) { Add(issues, "DP502", $"zones.{key}", "不能为空"); continue; }
-            if (z.Buttons != null && z.Buttons.Count > 0)
-            {
-                // 按钮组仅允许用于上外延区（区 2），按顺序水平居中固定在顶部中央
-                if (key != "top")
-                    Add(issues, "DP503", $"zones.{key}.buttons", "按钮组仅支持 top 区");
-                if (z.Buttons.Count > 5)
-                    Add(issues, "DP504", $"zones.{key}.buttons", "最多 5 个按钮");
-                for (int bi = 0; bi < z.Buttons.Count; bi++)
-                {
-                    var b = z.Buttons[bi];
-                    string bat = $"zones.{key}.buttons[{bi}]";
-                    if (b == null) { Add(issues, "DP505", bat, "不能为空"); continue; }
-                    if (string.IsNullOrWhiteSpace(b.Icon) || !WidgetLayoutSpec.IsAllowedIcon(b.Icon))
-                        Add(issues, "DP506", $"{bat}.icon", $"未知图标别名 '{b.Icon}'");
-                    if (string.IsNullOrWhiteSpace(b.CommandId))
-                        Add(issues, "DP507", $"{bat}.commandId", "必填");
-                    else ValidateCommandId($"{bat}.commandId", b.CommandId, issues, "DP508");
-                }
-                continue;
-            }
-            if (string.IsNullOrWhiteSpace(z.Icon) || !WidgetLayoutSpec.IsAllowedIcon(z.Icon))
-                Add(issues, "DP509", $"zones.{key}.icon", $"未知图标别名 '{z.Icon}'");
-            if (string.IsNullOrWhiteSpace(z.CommandId))
-                Add(issues, "DP510", $"zones.{key}.commandId", "必填");
-            else ValidateCommandId($"zones.{key}.commandId", z.CommandId, issues, "DP511");
         }
     }
 
@@ -436,7 +345,9 @@ public static class WidgetSpecLinter
         {
             var manifest = JsonSerializer.Deserialize(json, PackageJsonContext.Default.WidgetPackageManifest);
             if (manifest == null) return new List<LintIssue> { new() { Code = "DP705", Message = "manifest.json 无法解析", Hint = LintIssueCatalog.HintOf("DP705") } };
-            return ValidateIssues(manifest);
+            var issues = ValidateIssues(manifest);
+            CheckLegacyFields(json, issues);
+            return issues;
         }
         catch (Exception ex)
         {
@@ -445,6 +356,31 @@ public static class WidgetSpecLinter
                 new() { Code = "DP704", Message = "manifest.json 解析失败: " + ex.Message, Hint = LintIssueCatalog.HintOf("DP704") }
             };
         }
+    }
+
+    /// <summary>
+    /// 规范 v3.0 破坏性清理的旧字段显式拒绝：反序列化会忽略未知字段，若静默放过，
+    /// 旧清单会「lint 通过但画面为空」。因此直接扫原始 JSON，命中即报 DP113 并给出迁移提示。
+    /// </summary>
+    private static void CheckLegacyFields(string json, List<LintIssue> issues)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            var root = doc.RootElement;
+            if (root.ValueKind != JsonValueKind.Object) return;
+            if (issues.Exists(i => i.Code == "DP113")) return;
+            foreach (var legacy in new[] { "capabilities", "entry", "isolation", "zones" })
+                if (root.TryGetProperty(legacy, out _))
+                    Add(issues, "DP113", legacy, $"规范 v3.0 已移除字段 '{legacy}'");
+            if (root.TryGetProperty("ui", out var ui) && ui.ValueKind == JsonValueKind.Object)
+            {
+                foreach (var legacy in new[] { "primitives", "titleCommand", "emptyTextHidden" })
+                    if (ui.TryGetProperty(legacy, out _))
+                        Add(issues, "DP113", $"ui.{legacy}", $"规范 v3.0 已移除字段 'ui.{legacy}'");
+            }
+        }
+        catch { /* 解析失败已由 DP704 报告 */ }
     }
 
     // ---- 字符串包装（兼容旧调用方：宿主加载期、旧 --lint） ----

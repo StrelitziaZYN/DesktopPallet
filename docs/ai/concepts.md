@@ -22,18 +22,18 @@
 
 | kind | 含义 | 何时选 |
 | ---- | ---- | ---- |
-| `declarative` | 仅清单，宿主通用原语渲染 | 静态文本、条目、进度、按钮等纯展示/轻交互 |
+| `declarative` | 仅清单，宿主直接渲染静态基础帧 | 静态文本、条目、进度、按钮等纯展示/轻交互 |
 | `module` | 清单 + 模块文件，由 `provider-host.exe --module <id>` 承载（官方模块静态注册在 `ProviderHost/ModuleRegistry.cs`） | 官方/内置能力，可声明 `minRuntimeVersion` |
 | `native` | 清单 + 自带 `provider.exe`（任意语言），走长度前缀 JSON 管道协议 | 第三方需要逻辑/外部数据，零框架锁定 |
 
-## 3. 声明式 UI 的层次
+## 3. 单一画面模型
 
-1. **外框（8+1 区）**：宿主固定提供 1 返回、3 关闭、4 滚动条、6 状态栏、7 设置；插件可声明 `zones` 的 `top`(2)、`bottomRight`(5)、`left`(8)、`right`(9)。
-2. **功能格矩阵**：`columns × rows` 个标准单元格（与桌面图标网格同度量）。每个原语默认占 1×1，可用 `spanCols` / `spanRows` 跨格，`cellAnchor` 指定在所占区域内的九宫格落点（默认 `topCenter`）；宿主按声明顺序行优先寻找首个可用连续区域，避免重叠。
-3. **原语（`ui.primitives[]`）**：`items`、`text`、`button`、`value`、`progress`、`media`、`media-control`。每个原语产出一组格子内容（图标 + 主文本 + 副文本 + 进度值）。
-4. **条目**：`items.source=static` 内联条目；`fs`/`perf`/`media` 由宿主读真实数据。条目字段：`text`、`subText`、`icon`、`value`（0..1 进度，`-1` 不显示）、`commandId`、`tooltip`、布局覆盖。
+1. **一帧只有一种定义**：`WidgetFrame`。`manifest.ui` 就是一张静态基础帧（与运行期帧同型）；宿主克隆它作首帧，插件 provider 在 `BuildFrame` 中改写它（改 `items`/`slots`/`topButtons`/`status`）。不再有 `primitives`/`zones` 等第二套词汇。
+2. **外框（8+1 区）**：宿主固定提供 1 返回、3 关闭、4 滚动条、6 状态栏、7 设置；插件经帧的 `slots` 声明 `top`(2)、`bottomRight`(5)、`left`(8)、`right`(9) 槽位，经 `topButtons` 声明区 2 顶中按钮组（最多 5 个）。
+3. **功能格矩阵**：`columns × rows` 个标准单元格（与桌面图标网格同度量）。每个条目默认占 1×1，可用 `spanCols` / `spanRows` 跨格，`cellAnchor` 指定九宫格落点（默认 `topCenter`）；宿主按声明顺序行优先装箱，避免重叠。
+4. **条目与元素**：条目字段 `text`/`subText`/`icon`/`value`/`commandId`/`tooltip`/`target`/`action`/`anim`；需要复合布局时条目声明 `elements[]`（相对合并矩形的坐标或格偏移 + 文本/图标/控件语义，`commandId` 非空即可交互）。
 
-交互：`button.command`、条目/覆盖层 `commandId`、`zones.*.commandId` 回传给 provider；`shell.open:` 前缀由宿主直接执行（仅 `https?://`、`ms-settings:`、`explorer.exe` 或已存在的绝对路径）。
+交互：条目/元素 `commandId`、`slots`/`topButtons` 的 `commandId` 回传给 provider；`shell.open:` 前缀由宿主直接执行（仅 `https?://`、`ms-settings:`、`explorer.exe` 或已存在的绝对路径）。
 
 ## 4. 校验工具链
 

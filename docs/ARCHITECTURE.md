@@ -41,7 +41,7 @@
 
 ### Core（`src/DesktopPallet.Core`）
 
-- `Widgets/WidgetGrid.cs`（网格几何）、`WidgetModels.cs` / `WidgetSpec.cs` / `WidgetInstanceConfig.cs`（声明模型与配置）、`WidgetAbi.cs` / `ProviderHostContract.cs`（ABI 与共享运行时版本）、`WidgetPackages.cs`（包读取）；另有 `Models.cs`、`Layout.cs`、`ConfigStore.cs`、`ToolPaths.cs`。
+- `Widgets/WidgetGrid.cs`（网格几何）、`WidgetModels.cs` / `WidgetInstanceConfig.cs`（单一画面模型 `WidgetFrame` 与配置）、`WidgetAbi.cs` / `ProviderHostContract.cs`（ABI 与共享运行时版本）、`WidgetPackages.cs`（包读取）；另有 `Models.cs`、`Layout.cs`、`ConfigStore.cs`、`ToolPaths.cs`。
 
 ## 3. 官方插件现状（`publish/widget-v3/`）
 

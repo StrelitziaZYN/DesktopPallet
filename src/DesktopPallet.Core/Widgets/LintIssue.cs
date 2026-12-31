@@ -2,7 +2,7 @@ namespace DesktopPallet.Core.Widgets;
 
 /// <summary>
 /// 一条结构化校验问题（--lint --json、加载期与 SpecCheck 共用）。
-/// Path 使用可读的字段路径（点 + 下标，如 ui.primitives[0].type）；空串表示整体性错误。
+/// Path 使用可读的字段路径（点 + 下标，如 ui.items[0].elements[1].units）；空串表示整体性错误。
 /// </summary>
 public sealed class LintIssue
 {
@@ -19,8 +19,8 @@ public sealed class LintIssue
 public sealed record LintIssueInfo(string Code, string Title, string Hint);
 
 /// <summary>
-/// 校验错误码目录（唯一真相源）。分段：DP1xx manifest 顶层｜DP2xx ui/原语｜DP3xx settings｜
-/// DP4xx dialogs｜DP5xx zones｜DP6xx provider｜DP7xx 文件读取与解析。
+/// 校验错误码目录（唯一真相源）。分段：DP1xx manifest 顶层｜DP2xx ui 静态帧（items/elements/slots/topButtons）｜
+/// DP3xx settings｜DP4xx dialogs｜DP6xx provider｜DP7xx 文件读取与解析。
 /// 新增规则必须同时在此登记，SpecCheck 会校验 linter 中出现的每个 DP 码都在目录内。
 /// </summary>
 public static class LintIssueCatalog
@@ -37,35 +37,33 @@ public static class LintIssueCatalog
         new("DP107", "columns 越界", "columns 取值 [1, 12]"),
         new("DP108", "rows 越界", "rows 取值 [1, 16]"),
         new("DP109", "intervalMs 为负", "intervalMs 须 >= 0，或省略"),
-        new("DP111", "ui 缺失", "声明式组件必须提供 ui 与 ui.primitives"),
+        new("DP111", "ui 缺失", "manifest 必须提供 ui（与 WidgetFrame 同型的静态基础帧）"),
         new("DP112", "showDialogSpec 未指向已声明对话框", "令 showDialogSpec 等于某个 dialogs[].id"),
+        new("DP113", "规范 v3.0 已移除的旧字段", "删除 ui.primitives / ui.titleCommand / ui.emptyTextHidden / zones / capabilities / entry / isolation；ui 改为静态基础帧（items/slots/topButtons）"),
 
         new("DP201", "ui.icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
-        new("DP202", "ui.titleCommand 非法", "shell.open: 仅支持 https?://、ms-settings:、explorer.exe 或已存在的绝对路径"),
-        new("DP203", "ui.primitives 为空", "至少声明一个内容原语"),
-        new("DP204", "原语为空", "删除 null 原语或补全声明"),
-        new("DP205", "原语 type 未知", "使用规范原语类型"),
-        new("DP206", "原语 icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
-        new("DP207", "原语 command 非法", "shell.open: 目标形式不合法"),
-        new("DP208", "overlay 元素为空", "删除 null 元素或补全声明"),
-        new("DP209", "overlay.icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
-        new("DP210", "overlay.cellAnchor 未知", "使用规范九宫格锚点"),
-        new("DP211", "overlay.units 非法", "units 仅支持 cell 或 px"),
-        new("DP212", "overlay.commandId 非法", "shell.open: 目标形式不合法"),
-        new("DP213", "条目 commandId 非法", "shell.open: 目标形式不合法"),
-        new("DP214", "spanCols 越界", "spanCols 取值 [1, 12]"),
-        new("DP215", "spanRows 越界", "spanRows 取值 [1, 16]"),
-        new("DP216", "cellAnchor 未知", "使用规范九宫格锚点（topCenter 等）"),
-        new("DP217", "items.source 未知", "使用规范数据源（fs/sourced/perf/media/static）"),
-        new("DP218", "static 数据源缺少 items", "items.source=static 时必须提供 items 数组"),
-        new("DP219", "action 非法", "v1 仅支持 action=open"),
-        new("DP220", "orderField/enabledField 用于不支持的数据源", "仅 items.source=sourced（或旧值 perf）支持"),
-        new("DP221", "hiddenField 用于不支持的数据源", "hiddenField 仅 items.source=fs 支持"),
-        new("DP222", "hiddenField 引用不存在的设置键", "在 settings.fields 中声明对应 key"),
-        new("DP223", "hiddenField 引用的设置项类型错误", "hiddenField 必须引用 type=toggle 的设置项"),
-        new("DP224", "button 缺少 command", "button 原语必须声明 command"),
-        new("DP225", "value/progress 缺少 field", "value/progress 必须声明 field"),
-        new("DP226", "text 原语缺少 text", "text 原语必须提供非空 text"),
+        new("DP202", "ui.titleCommandId 非法", "shell.open: 仅支持 https?://、ms-settings:、explorer.exe 或已存在的绝对路径"),
+        new("DP203", "ui.items[i] 为空", "删除 null 条目或补全声明"),
+        new("DP204", "ui.items[i].icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP205", "ui.items[i].commandId 非法", "shell.open: 目标形式不合法"),
+        new("DP206", "ui.items[i].spanCols 越界", "spanCols 取值 [1, 12]"),
+        new("DP207", "ui.items[i].spanRows 越界", "spanRows 取值 [1, 16]"),
+        new("DP208", "ui.items[i].cellAnchor 未知", "使用规范九宫格锚点（topCenter 等）"),
+        new("DP209", "ui.items[i].elements[j] 为空", "删除 null 元素或补全声明"),
+        new("DP210", "元素 icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP211", "元素 cellAnchor 未知", "使用规范九宫格锚点"),
+        new("DP212", "元素 units 非法", "units 仅支持 cell 或 px"),
+        new("DP213", "元素 commandId 非法", "shell.open: 目标形式不合法"),
+        new("DP214", "ui.slots[i] 为空", "删除 null 槽位或补全声明"),
+        new("DP215", "ui.slots[i].slot 未知", "允许 topLeft/top/bottomRight/left/right"),
+        new("DP216", "ui.slots[i].icon 非法", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP217", "ui.slots[i].commandId 缺失", "为槽位声明 commandId"),
+        new("DP218", "ui.slots[i].commandId 非法", "shell.open: 目标形式不合法"),
+        new("DP219", "ui.topButtons 超过 5 个", "顶中按钮组最多声明 5 个按钮"),
+        new("DP220", "ui.topButtons[i] 为空", "删除 null 按钮或补全声明"),
+        new("DP221", "ui.topButtons[i].icon 非法", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP222", "ui.topButtons[i].commandId 缺失", "为按钮声明 commandId"),
+        new("DP223", "ui.topButtons[i].commandId 非法", "shell.open: 目标形式不合法"),
 
         new("DP301", "settings.fields[].key 缺失", "每个设置项必须声明唯一 key"),
         new("DP302", "settings.fields[].key 重复", "同一 manifest 内设置键不得重复"),
@@ -96,19 +94,7 @@ public static class LintIssueCatalog
         new("DP417", "toggle/input 控件缺少 key 或 bind", "声明 key 或 bind 其一"),
         new("DP418", "对话框元素 icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
 
-        new("DP501", "zones 声明了未知开放区", "允许 top/bottomRight/left/right（对应 2/5/8/9 区）"),
-        new("DP502", "zones.<key> 为空", "补全槽位声明或删除该键"),
-        new("DP503", "buttons 仅支持 top 区", "把按钮组移到 zones.top 或改用单按钮槽位"),
-        new("DP504", "按钮组超过 5 个", "最多声明 5 个按钮"),
-        new("DP505", "按钮项为空", "删除 null 按钮或补全声明"),
-        new("DP506", "按钮 icon 非法", "使用规范图标别名"),
-        new("DP507", "按钮 commandId 缺失", "为按钮声明 commandId"),
-        new("DP508", "按钮 commandId 非法", "shell.open: 目标形式不合法"),
-        new("DP509", "zone.icon 非法", "使用规范图标别名"),
-        new("DP510", "zone.commandId 缺失", "为槽位声明 commandId"),
-        new("DP511", "zone.commandId 非法", "shell.open: 目标形式不合法"),
-
-        new("DP601", "provider.kind 未知", "允许 declarative / native / module / script"),
+        new("DP601", "provider.kind 未知", "允许 declarative / native / module"),
         new("DP602", "provider.file 缺失", "kind 非 declarative 时必须声明包内实现文件路径"),
         new("DP603", "provider.file 路径非法", "必须是包内相对路径，不得包含 .. 或绝对路径"),
         new("DP604", "provider.minRuntimeVersion 格式非法", "须为形如 1.0.0 的三段式版本号"),
@@ -138,16 +124,8 @@ public static class LintIssueCatalog
 /// </summary>
 public static class WidgetSpecVocabulary
 {
-    public static readonly string[] PrimitiveTypes =
-        { "items", "media", "media-control", "button", "value", "progress", "text" };
-
-    /// <summary>sourced / sourcedItems 为中性别名；perf 旧值保留兼容（只增不改）。</summary>
-    public static readonly string[] ItemSources = { "fs", "sourced", "perf", "media", "static" };
-
     public static readonly string[] SettingTypes =
         { "toggle", "select", "multiSelect", "number", "text", "folder", "sourcedItems", "perfItems" };
-
-    public static readonly string[] ZoneKeys = { "top", "bottomRight", "left", "right" };
 
     public static readonly string[] DialogElementTypes =
         { "text", "list", "button", "input", "toggle", "progress", "image" };

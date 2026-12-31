@@ -28,14 +28,15 @@ public sealed class WidgetPackageManifest
     public int Columns { get; set; } = 3;
     public int Rows { get; set; } = 2;
     public int IntervalMs { get; set; } = 2000;
-    // ---- 官方插件规范 v2（纯声明式）----
-    /// <summary>声明式 UI 布局（内容原语）。规范 v2.0 必填，由宿主直接渲染。</summary>
-    public WidgetUiSpec? Ui { get; set; }
+    // ---- 官方插件规范 v3（单一画面模型）----
+    /// <summary>
+    /// 静态基础帧（规范 v3.0）：与运行期 WidgetFrame 同型，宿主原样作为首帧；
+    /// 自带 provider 的插件在 BuildFrame 中改写它。必填（--lint 与 --pack 均校验）。
+    /// </summary>
+    public WidgetFrame? Ui { get; set; }
     /// <summary>设置表单 schema：字段与校验规则由插件声明，界面由宿主统一渲染。</summary>
     public WidgetSettingsSchema? Settings { get; set; }
-    /// <summary>插件开放区（8 区模型中的 2 上边 / 5 右下 / 8 左边）声明；键：top / bottomRight / left。</summary>
-    public Dictionary<string, WidgetZoneSpec>? Zones { get; set; }
-    /// <summary>声明式对话框（规范 v2.1）：格 + 元素双层语义，与托盘 ui 共用模型。</summary>
+    /// <summary>声明式对话框（规范 v2.1）：格 + 元素双层语义，与托盘帧共用网格模型。</summary>
     public List<WidgetDialogSpec>? Dialogs { get; set; }
     /// <summary>默认使用的对话框 id（规范 v2.1，可选）；非空时须指向 dialogs[] 中已声明的 id。</summary>
     public string ShowDialogSpec { get; set; } = "";
@@ -129,7 +130,7 @@ public static class WidgetPackageReader
         Action<string>? log = null)
     {
         if (manifest.Ui == null)
-            throw new InvalidOperationException("仅支持声明式插件：manifest.ui 必填（不再支持脚本入口）");
+            throw new InvalidOperationException("manifest.ui 必填（静态基础帧，与 WidgetFrame 同型）");
 
         // 方案 A：module 载体（原生能力 DLL，随 provider-host 共享底座运行）与 native 同构打包，
         // 仅打包清单 + 模块文件；kind 允许取值由 WidgetSpecLinter 统一校验，此处只做载体语义校验。

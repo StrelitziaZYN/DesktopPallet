@@ -38,7 +38,7 @@ public sealed class WidgetSettingField
 }
 
 /// <summary>
-/// 声明式对话框（规范 v2.1）：与托盘 <c>ui.primitives</c> 共用「格 + 元素」双层语义。
+/// 声明式对话框（规范 v2.1）：与托盘帧的条目元素共用「格 + 元素」双层语义。
 /// 格（col/row/span）只表达占用与合并，元素（type/bind/action + 格内逻辑像素 x/y/w/h）是视觉/交互单位。
 /// 宿主只提供功能区画布，不决策插件内容；组件管理（宿主编辑器）不声明化。
 /// </summary>

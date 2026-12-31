@@ -16,7 +16,7 @@
 
 ## 规范与契约
 
-- [docs/plugin-spec-v1.md](docs/plugin-spec-v1.md): 规范语义全文（manifest、ui、settings、zones、dialogs、校验规则、provider 契约）
+- [docs/plugin-spec-v1.md](docs/plugin-spec-v1.md): 规范语义全文（manifest、ui 静态帧、settings、dialogs、校验规则、provider 契约）
 - [docs/schema/widget-manifest.schema.json](docs/schema/widget-manifest.schema.json): JSON Schema（结构约束，生成物之源）
 - [docs/spec-fields.md](docs/spec-fields.md): manifest 字段速查（由 schema 生成，勿手改）
 - [docs/errors.md](docs/errors.md): lint 与 CLI 错误码全表（由错误目录生成，勿手改）

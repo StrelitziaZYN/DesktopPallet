@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://desktoppallet.local/schema/widget-manifest-v3.0.json",
   "title": "DesktopPallet widget manifest (official plugin spec v3.0)",
-  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v3.0（core ABI v4 / DesktopPallet V0.6+）。v3.0 破坏性清理：删除 capabilities / entry / isolation 与 script 载体，剩下身份、网格、ui、settings、zones、dialogs、texts、provider 八组。本文件是结构唯一真相源；跨字段与取值联动由 dp lint / --lint 校验，语义说明见 docs/plugin-spec-v1.md，错误码见 docs/errors.md。",
+  "description": "DesktopPallet 组件包 manifest.json 的机器可读规范 v3.0（core ABI v4 / DesktopPallet V0.6+）。v3.0 破坏性清理与收敛：单一画面模型 —— manifest.ui 与运行期 WidgetFrame 同型（静态基础帧），删除能力位/entry/isolation/script 载体与 ui 原语、zones 两套词汇；剩下身份、网格、ui（静态帧）、settings、dialogs、texts、provider 七组。本文件是结构文档；跨字段与取值联动由 dp lint / --lint 校验，语义说明见 docs/plugin-spec-v1.md，错误码见 docs/errors.md。",
   "type": "object",
   "required": [
     "id",
@@ -97,9 +97,6 @@
     "settings": {
       "$ref": "#/$defs/settings"
     },
-    "zones": {
-      "$ref": "#/$defs/zones"
-    },
     "dialogs": {
       "type": "array",
       "description": "声明式对话框（规范 v2.1）：cells + elements 双层语义",
@@ -185,301 +182,6 @@
       "minimum": 1,
       "maximum": 16,
       "description": "占用功能区标准单元格行数（默认 1）"
-    },
-    "ui": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "title": {
-          "type": "string",
-          "description": "默认标题；为空时取 manifest.name（有实例时宿主优先实例显示名）"
-        },
-        "icon": {
-          "$ref": "#/$defs/iconAlias"
-        },
-        "emptyText": {
-          "type": "string"
-        },
-        "emptyTextHidden": {
-          "type": "string",
-          "description": "v1.3：全部条目被隐藏过滤跳过时的占位文案；为空回退 emptyText"
-        },
-        "titleCommand": {
-          "type": "string",
-          "description": "点击标题栏回传给插件 provider 的通用命令 id（框架中立）；以 shell.open: 开头时目标须为已存在的本地绝对路径或受支持的 URI"
-        },
-        "showSettingsButton": {
-          "type": "boolean",
-          "description": "v2.5：区 7 左下角设置入口是否显示（默认 true）；无设置项时声明 false 隐藏"
-        },
-        "primitives": {
-          "type": "array",
-          "minItems": 1,
-          "items": {
-            "$ref": "#/$defs/primitive"
-          }
-        },
-        "status": {
-          "type": "string",
-          "description": "v2.0：常态帧默认状态栏文案（可选）；单击指标条目时会短暂显示该项详情"
-        },
-        "iconBadges": {
-          "type": "object",
-          "description": "v2.2：图标内嵌角标声明（键为图标别名），宿主按表渲染，不内置插件专属图标逻辑",
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "glyph": {
-                "type": "string",
-                "description": "Segoe MDL2 十六进制码点（如 E950 或 glyph:E950）；省略则沿用图标别名解析"
-              },
-              "textKey": {
-                "type": "string",
-                "description": "角标文字在 texts 中的键，优先于 text"
-              },
-              "text": {
-                "type": "string",
-                "description": "角标直接文本（textKey 为空时使用）"
-              }
-            }
-          }
-        },
-        "animations": {
-          "type": "object",
-          "description": "v2.3：动画声明容器（保留字段）。具体动画由原语/条目上的 anim 声明（type + speed + running），宿主只做通用几何变换。",
-          "additionalProperties": true
-        }
-      },
-      "required": [
-        "primitives"
-      ]
-    },
-    "primitive": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "type"
-      ],
-      "properties": {
-        "type": {
-          "enum": [
-            "items",
-            "media",
-            "media-control",
-            "button",
-            "value",
-            "progress",
-            "text"
-          ]
-        },
-        "source": {
-          "enum": [
-            "fs",
-            "sourced",
-            "perf",
-            "media",
-            "static"
-          ]
-        },
-        "text": {
-          "type": "string"
-        },
-        "icon": {
-          "$ref": "#/$defs/iconAlias"
-        },
-        "tooltip": {
-          "type": "string"
-        },
-        "command": {
-          "type": "string"
-        },
-        "field": {
-          "type": "string"
-        },
-        "unit": {
-          "type": "string"
-        },
-        "action": {
-          "enum": [
-            "open"
-          ]
-        },
-        "hiddenField": {
-          "type": "string",
-          "minLength": 1,
-          "description": "v1.3：items.source=fs 的隐藏过滤开关键，引用 settings.fields[] 中 type=toggle 的 key"
-        },
-        "value": {
-          "type": "number"
-        },
-        "spanCols": {
-          "$ref": "#/$defs/spanCols"
-        },
-        "spanRows": {
-          "$ref": "#/$defs/spanRows"
-        },
-        "cellAnchor": {
-          "$ref": "#/$defs/cellAnchor"
-        },
-        "items": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/declarativeItem"
-          }
-        },
-        "orderField": {
-          "type": "string",
-          "minLength": 1,
-          "description": "v2.0：items.source=perf 的排序存储键（实例存储中保存指标 id JSON 数组）"
-        },
-        "enabledField": {
-          "type": "string",
-          "minLength": 1,
-          "description": "v2.0：items.source=perf 的显隐存储键（实例存储中保存 {指标id:bool} 对象，false 隐藏）"
-        },
-        "anim": {
-          "$ref": "#/$defs/anim"
-        },
-        "elements": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/frameElement"
-          }
-        },
-        "overlay": {
-          "type": "array",
-          "description": "v2.5：叠加在原语产出条目之上的通用浮层元素（相对合并矩形定位）",
-          "items": {
-            "$ref": "#/$defs/primitiveOverlay"
-          }
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "items"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "source"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "items"
-              },
-              "source": {
-                "const": "static"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "items"
-            ],
-            "properties": {
-              "items": {
-                "minItems": 1
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "button"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "command"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "enum": [
-                  "value",
-                  "progress"
-                ]
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "field"
-            ]
-          }
-        },
-        {
-          "if": {
-            "properties": {
-              "type": {
-                "const": "text"
-              }
-            }
-          },
-          "then": {
-            "required": [
-              "text"
-            ]
-          }
-        }
-      ]
-    },
-    "declarativeItem": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "text": {
-          "type": "string"
-        },
-        "subText": {
-          "type": "string"
-        },
-        "icon": {
-          "$ref": "#/$defs/iconAlias"
-        },
-        "value": {
-          "type": "number"
-        },
-        "commandId": {
-          "type": "string"
-        },
-        "tooltip": {
-          "type": "string"
-        },
-        "spanCols": {
-          "$ref": "#/$defs/spanCols"
-        },
-        "spanRows": {
-          "$ref": "#/$defs/spanRows"
-        },
-        "cellAnchor": {
-          "$ref": "#/$defs/cellAnchor"
-        },
-        "anim": {
-          "$ref": "#/$defs/anim"
-        },
-        "elements": {
-          "type": "array",
-          "items": {
-            "$ref": "#/$defs/frameElement"
-          }
-        }
-      }
     },
     "settings": {
       "type": "object",
@@ -625,134 +327,6 @@
           }
         }
       ]
-    },
-    "zones": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "top": {
-          "$ref": "#/$defs/zoneSlot"
-        },
-        "bottomRight": {
-          "$ref": "#/$defs/zoneSlot"
-        },
-        "left": {
-          "$ref": "#/$defs/zoneSlot"
-        },
-        "right": {
-          "$ref": "#/$defs/zoneSlot"
-        }
-      },
-      "allOf": [
-        {
-          "if": {
-            "required": [
-              "bottomRight"
-            ],
-            "properties": {
-              "bottomRight": {
-                "required": [
-                  "buttons"
-                ]
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "bottomRight": {
-                "properties": {
-                  "buttons": {
-                    "maxItems": 1
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "if": {
-            "required": [
-              "left"
-            ],
-            "properties": {
-              "left": {
-                "required": [
-                  "buttons"
-                ]
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "left": {
-                "properties": {
-                  "buttons": {
-                    "maxItems": 1
-                  }
-                }
-              }
-            }
-          }
-        }
-      ]
-    },
-    "zoneSlot": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "icon": {
-          "$ref": "#/$defs/iconAlias"
-        },
-        "commandId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "tooltip": {
-          "type": "string"
-        },
-        "buttons": {
-          "type": "array",
-          "minItems": 1,
-          "maxItems": 5,
-          "description": "外延区按钮组（v1.2 泛化到 top / bottomRight / left）：按列表顺序水平居中固定在上外延带顶部中央；宿主当前仅渲染 top 区按钮组，非 top 区按兼容约束退化为单槽位",
-          "items": {
-            "$ref": "#/$defs/zoneButton"
-          }
-        }
-      },
-      "anyOf": [
-        {
-          "required": [
-            "icon",
-            "commandId"
-          ]
-        },
-        {
-          "required": [
-            "buttons"
-          ]
-        }
-      ]
-    },
-    "zoneButton": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": [
-        "icon",
-        "commandId"
-      ],
-      "properties": {
-        "icon": {
-          "$ref": "#/$defs/iconAlias"
-        },
-        "commandId": {
-          "type": "string",
-          "minLength": 1
-        },
-        "tooltip": {
-          "type": "string"
-        }
-      }
     },
     "dialog": {
       "type": "object",
@@ -933,10 +507,465 @@
         }
       ]
     },
-    "anim": {
+    "ui": {
       "type": "object",
-      "description": "v2.3：元素级动画声明。宿主只按 type 套用通用几何变换（rotate 绕中心旋转、marquee 横向循环、pulse 呼吸），不含插件专属语义。",
       "additionalProperties": false,
+      "description": "静态基础帧（v3.0）：与运行期 WidgetFrame 同型。宿主原样克隆为首帧；自带 provider 的插件在 BuildFrame 中改写。字段与 WidgetFrame 一一对应。",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "默认标题；为空取 manifest.name；实例有显示名时优先实例显示名"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/iconAlias"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "status": {
+          "type": "string",
+          "description": "状态栏文案（可选）"
+        },
+        "emptyText": {
+          "type": "string",
+          "description": "空列表占位文案（可选）"
+        },
+        "titleCommandId": {
+          "type": "string",
+          "description": "点击标题栏回传的命令 id（框架中立）；shell.open: 目标须合法"
+        },
+        "showSettingsButton": {
+          "type": "boolean",
+          "description": "区 7 左下角设置入口是否显示（默认 true）"
+        },
+        "settingsButtonIcon": {
+          "type": "string",
+          "description": "左下角入口的图标覆盖"
+        },
+        "settingsButtonCommandId": {
+          "type": "string",
+          "description": "左下角入口的命令覆盖"
+        },
+        "settingsButtonInteractive": {
+          "type": "boolean",
+          "description": "左下角入口是否参与命中（默认 true）"
+        },
+        "scrollMode": {
+          "type": "string",
+          "description": "滚动模式：空 / content / none"
+        },
+        "contentHeight": {
+          "type": "number",
+          "description": "可滚动内容总高（物理像素，0 由宿主自然排布）"
+        },
+        "fontScale": {
+          "$ref": "#/$defs/fontScale"
+        },
+        "scrollbars": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/scrollbar"
+          }
+        },
+        "extensionButtons": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/extensionButton"
+          }
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/frameItem"
+          }
+        },
+        "slots": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/frameSlot"
+          }
+        },
+        "topButtons": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "$ref": "#/$defs/frameSlot"
+          }
+        },
+        "iconBadges": {
+          "type": "object",
+          "description": "图标内嵌角标（键为图标别名）",
+          "additionalProperties": {
+            "$ref": "#/$defs/iconBadge"
+          }
+        },
+        "sequence": {
+          "type": "integer",
+          "description": "帧序号：运行期由宿主分配，清单中忽略"
+        }
+      }
+    },
+    "frameItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "内容区条目（WidgetFrameItem）：图标 + 主文本 + 副文本 + 可选数值/元素层。",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "subText": {
+          "type": "string"
+        },
+        "valueSuffix": {
+          "type": "string",
+          "description": "数值常驻单位后缀（与 SubText 同行显示）"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/iconAlias"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "value": {
+          "type": "number",
+          "description": "0..1 进度；-1 不显示进度条"
+        },
+        "commandId": {
+          "type": "string",
+          "description": "点击回传的命令 id"
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string",
+          "description": "作用域内条目引用（真实路径映射，用于图标/Shell 菜单/拖放）"
+        },
+        "action": {
+          "type": "string",
+          "description": "声明式双击动作（open）"
+        },
+        "spanCols": {
+          "$ref": "#/$defs/spanCols"
+        },
+        "spanRows": {
+          "$ref": "#/$defs/spanRows"
+        },
+        "gridCol": {
+          "type": "integer",
+          "minimum": -1,
+          "description": "显式格位列（0 基）；-1 由宿主行优先装箱"
+        },
+        "gridRow": {
+          "type": "integer",
+          "minimum": -1,
+          "description": "显式格位行（0 基）；-1 由宿主行优先装箱"
+        },
+        "coverPath": {
+          "type": "string",
+          "description": "封面缓存文件路径（统一图标管线加载）"
+        },
+        "anim": {
+          "$ref": "#/$defs/animDef"
+        },
+        "cellAnchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/cellAnchor"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "elements": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/frameElement"
+          }
+        }
+      }
+    },
+    "frameElement": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "条目内元素层（WidgetFrameElement）：相对合并矩形的坐标/单元格偏移；w/h <= 0 表示占满剩余。",
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "subText": {
+          "type": "string"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/iconAlias"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "value": {
+          "type": "number",
+          "description": "0..1 进度；-1 不显示"
+        },
+        "anim": {
+          "$ref": "#/$defs/animDef"
+        },
+        "col": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "相对条目合并矩形的列偏移"
+        },
+        "row": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "相对条目合并矩形的行偏移"
+        },
+        "spanCols": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 12
+        },
+        "spanRows": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "commandId": {
+          "type": "string",
+          "description": "非空表示可交互：命中回传该命令并绘制悬停高光"
+        },
+        "units": {
+          "type": "string",
+          "enum": [
+            "",
+            "px",
+            "cell"
+          ],
+          "description": "坐标单位：空/px 逻辑像素；cell 为合并矩形分数 0..1"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "w": {
+          "type": "number"
+        },
+        "h": {
+          "type": "number"
+        },
+        "iconOnly": {
+          "type": "boolean",
+          "description": "仅绘制图标，不继承条目文本/副文本/数值"
+        },
+        "cellAnchor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/cellAnchor"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "contentWidthRatio": {
+          "type": "number",
+          "description": "内容框占自身矩形宽度比例（0..1，默认 1）"
+        },
+        "fontScale": {
+          "type": "number",
+          "description": "元素文本字号比例（默认 1）"
+        },
+        "listRowHeight": {
+          "type": "number",
+          "description": "清单行固定高度（字号倍数，0 不启用）"
+        },
+        "textOverflow": {
+          "type": "string",
+          "description": "清单行溢出策略：空/grow 撑高；ellipsis 固定行高省略"
+        },
+        "textStyles": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/textStyle"
+          }
+        },
+        "block": {
+          "type": "string",
+          "description": "通用块级语义（paragraph/heading/list/quote/code/rule/task）"
+        },
+        "level": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "块级层级（0 基）"
+        },
+        "control": {
+          "type": "string",
+          "description": "通用控件语义：toggle/button/status/radio/input/date/label/dropdown"
+        },
+        "options": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "dropdown 候选项"
+        },
+        "valueSuffix": {
+          "type": "string",
+          "description": "值字段常驻后缀"
+        }
+      }
+    },
+    "frameSlot": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "外延槽位/顶中按钮（WidgetFrameSlot）：宿主统一绘制、命中与提示。",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "enum": [
+            "topLeft",
+            "top",
+            "bottomRight",
+            "left",
+            "right"
+          ],
+          "description": "槽位名（8 区模型开放位）"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/iconAlias"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "commandId": {
+          "type": "string",
+          "description": "点击回传的命令 id"
+        },
+        "tooltip": {
+          "type": "string"
+        }
+      }
+    },
+    "fontScale": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "功能区预览字号调节声明（WidgetFontScaleSpec）。",
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "default": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        },
+        "commandId": {
+          "type": "string"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      }
+    },
+    "scrollbar": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "纵向滚动条声明（WidgetFrameScrollbar）：几何由声明者给出，外观与命中由宿主统一处理。",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "width": {
+          "type": "number"
+        },
+        "height": {
+          "type": "number"
+        },
+        "thumbLength": {
+          "type": "number"
+        },
+        "value": {
+          "type": "number"
+        }
+      }
+    },
+    "extensionButton": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "左外延区按行按钮声明（WidgetFrameExtensionButton）。",
+      "properties": {
+        "slot": {
+          "type": "string",
+          "description": "外延区键（当前 left）"
+        },
+        "row": {
+          "type": "integer",
+          "description": "0 基行号（含滚动行对齐）；-1 用 anchorY"
+        },
+        "anchorY": {
+          "type": "number",
+          "description": "行中心 Y（物理像素）"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/iconAlias"
+            },
+            {
+              "const": ""
+            }
+          ]
+        },
+        "commandId": {
+          "type": "string"
+        },
+        "tooltip": {
+          "type": "string"
+        },
+        "tone": {
+          "type": "string",
+          "description": "外观色调：空中性 / danger"
+        }
+      }
+    },
+    "animDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "元素/条目动画声明（WidgetAnimDef）：宿主只按 type 套通用变换（rotate/marquee/pulse）。",
       "properties": {
         "type": {
           "type": "string",
@@ -948,125 +977,60 @@
         },
         "speed": {
           "type": "number",
-          "description": "每拍推进量：rotate 为度（默认 0.6），marquee/pulse 为相位 0..1（默认 1/240）"
+          "description": "每拍推进量（rotate 度，其余相位）"
         },
         "running": {
           "type": "boolean",
-          "description": "是否运行；false 时相位冻结（组件按自身状态给出）"
+          "description": "是否运行；false 相位冻结"
         }
       }
     },
-    "frameElement": {
+    "textStyle": {
       "type": "object",
-      "description": "v2.3：元素层声明（相对条目所占合并矩形）。units=cell 时为 0..1 分数；否则为逻辑像素随 scale 缩放。w/h <= 0 表示占满剩余。",
       "additionalProperties": false,
+      "description": "行内样式段（WidgetTextStyle）：按字符区间应用通用字号/字形。",
       "properties": {
-        "units": {
-          "type": "string",
-          "enum": [
-            "px",
-            "cell"
-          ],
-          "description": "坐标单位：px（默认，逻辑像素）或 cell（合并矩形分数 0..1）"
-        },
-        "col": {
+        "start": {
           "type": "integer",
-          "minimum": 0,
-          "description": "v2.4：元素相对条目合并矩形的列偏移（单元格）"
+          "minimum": 0
         },
-        "row": {
+        "length": {
           "type": "integer",
-          "minimum": 0,
-          "description": "v2.4：元素相对条目合并矩形的行偏移（单元格）"
+          "minimum": 0
         },
-        "spanCols": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 12,
-          "description": "v2.4：元素占据的列数（单元格）"
-        },
-        "spanRows": {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 16,
-          "description": "v2.4：元素占据的行数（单元格）"
-        },
-        "commandId": {
-          "type": "string",
-          "description": "v2.4：元素级交互声明；非空表示该元素可交互（命中回传此命令 id，悬停高光只落在声明交互的元素上）"
-        },
-        "x": {
+        "fontScale": {
           "type": "number"
         },
-        "y": {
-          "type": "number"
+        "bold": {
+          "type": "boolean"
         },
-        "w": {
-          "type": "number"
+        "italic": {
+          "type": "boolean"
         },
-        "h": {
-          "type": "number"
+        "code": {
+          "type": "boolean"
         },
-        "text": {
-          "type": "string"
-        },
-        "subText": {
-          "type": "string"
-        },
-        "icon": {
-          "$ref": "#/$defs/iconAlias"
-        },
-        "value": {
-          "type": "number"
-        },
-        "anim": {
-          "$ref": "#/$defs/anim"
-        },
-        "iconOnly": {
-          "type": "boolean",
-          "description": "v2.5：仅绘制图标、不继承条目文本/副文本/数值"
-        },
-        "cellAnchor": {
-          "$ref": "#/$defs/cellAnchor"
+        "strike": {
+          "type": "boolean"
         }
       }
     },
-    "primitiveOverlay": {
+    "iconBadge": {
       "type": "object",
-      "description": "v2.5：原语浮层元素（units=cell 时 x/y/w/h 为 0..1 分数，否则为逻辑像素）",
       "additionalProperties": false,
+      "description": "图标内嵌角标（WidgetIconBadgeSpec）。",
       "properties": {
-        "icon": {
-          "$ref": "#/$defs/iconAlias"
+        "glyph": {
+          "type": "string",
+          "description": "Segoe MDL2 十六进制码点（如 E950 或 glyph:E950）"
+        },
+        "textKey": {
+          "type": "string",
+          "description": "角标文字在 texts 中的键"
         },
         "text": {
-          "type": "string"
-        },
-        "commandId": {
           "type": "string",
-          "description": "非空表示该浮层元素可交互，命中回传此命令 id"
-        },
-        "cellAnchor": {
-          "$ref": "#/$defs/cellAnchor"
-        },
-        "units": {
-          "type": "string",
-          "enum": [
-            "cell",
-            "px"
-          ]
-        },
-        "x": {
-          "type": "number"
-        },
-        "y": {
-          "type": "number"
-        },
-        "w": {
-          "type": "number"
-        },
-        "h": {
-          "type": "number"
+          "description": "直接文本"
         }
       }
     }

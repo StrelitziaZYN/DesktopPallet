@@ -19,16 +19,11 @@
     "status": "单击查看详情 · 设置内可排序/开关",
     "emptyText": "系统指标暂不可用",
     "iconBadges": {
-      "gpu": { "glyph": "E950", "textKey": "perf.gpu.label" }
-    },
-    "primitives": [
-      {
-        "type": "items",
-        "source": "perf",
-        "orderField": "order",
-        "enabledField": "enabled"
+      "gpu": {
+        "glyph": "E950",
+        "textKey": "perf.gpu.label"
       }
-    ]
+    }
   },
   "settings": {
     "status": "单击切换显示/隐藏 · 拖动排序",

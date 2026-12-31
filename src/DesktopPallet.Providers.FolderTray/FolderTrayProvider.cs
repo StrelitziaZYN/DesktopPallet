@@ -34,47 +34,43 @@ internal sealed class FolderTrayProvider : DeclarativeFrameEngine, IWidgetProvid
 
     public override void OnTick() { }
 
-    // ---------------- 文件投影（provider 自有能力） ----------------
+    // ---------------- 文件夹投影（provider 自有能力） ----------------
 
-    protected override void AppendItemsSource(List<WidgetFrameItem> items, WidgetPrimitiveDef p)
+    /// <summary>主页面：目录枚举 + 隐藏过滤；隐藏项全部被跳过时改用专用占位文案。</summary>
+    protected override WidgetFrame BuildFrame()
     {
-        string src = (p.Source ?? "").Trim().ToLowerInvariant();
-        if (src != "fs")
-        {
-            base.AppendItemsSource(items, p);
-            return;
-        }
+        var frame = base.BuildFrame();
         string root = _instance?.FolderPath ?? "";
-        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return;
-        // hiddenField 引用 settings.fields 的 toggle 键：为关/缺省时跳过具有 Hidden 属性的条目。
-        string hiddenKey = (p.HiddenField ?? "").Trim();
-        bool showHidden = false;
-        if (hiddenKey.Length > 0)
-        {
-            var toggle = FindField(hiddenKey);
-            showHidden = _store.GetBool(hiddenKey,
-                toggle != null && string.Equals(toggle.Default, "true", StringComparison.OrdinalIgnoreCase));
-        }
+        if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)) return frame;
+        // hiddenKey 为 folder-tray 设置页 toggle 键：为关/缺省时跳过具有 Hidden 属性的条目。
+        const string hiddenKey = "showHidden";
+        var toggle = FindField(hiddenKey);
+        bool showHidden = _store.GetBool(hiddenKey,
+            toggle != null && string.Equals(toggle.Default, "true", StringComparison.OrdinalIgnoreCase));
         var entries = FolderReader.Read(root);
         int added = 0;
+        int hiddenSkipped = 0;
         for (int i = 0; i < entries.Count; i++)
         {
             var e = entries[i];
-            if (hiddenKey.Length > 0 && !showHidden && (e.Attributes & (uint)FileAttributes.Hidden) != 0)
+            if (!showHidden && (e.Attributes & (uint)FileAttributes.Hidden) != 0)
             {
-                _hiddenSkipped++;
+                hiddenSkipped++;
                 continue;
             }
             if (added >= ScopeEntryLimit) break;
             added++;
-            items.Add(new WidgetFrameItem
+            frame.Items.Add(new WidgetFrameItem
             {
                 Text = e.Name,
                 Target = e.Name,
-                Action = string.IsNullOrWhiteSpace(p.Action) ? "open" : p.Action,
+                Action = "open",
                 Tooltip = e.Name,
             });
         }
+        if (frame.Items.Count == 0 && hiddenSkipped > 0)
+            frame.EmptyText = Manifest.Text("tray.emptyHidden", "此文件夹仅包含隐藏项目");
+        return frame;
     }
 
     public override WidgetResult Invoke(WidgetCommand command)

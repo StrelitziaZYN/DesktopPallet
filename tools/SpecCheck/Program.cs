@@ -30,15 +30,12 @@ internal static class Program
         string specText = File.Exists(specPath) ? File.ReadAllText(specPath) : "";
 
         // 1. 枚举双向一致
-        CompareEnum(schema, failures, "primitive.type", "$defs.primitive.properties.type.enum", WidgetSpecVocabulary.PrimitiveTypes);
-        CompareEnum(schema, failures, "primitive.source", "$defs.primitive.properties.source.enum", WidgetSpecVocabulary.ItemSources);
         CompareEnum(schema, failures, "settingField.type", "$defs.settingField.properties.type.enum", WidgetSpecVocabulary.SettingTypes);
         CompareEnum(schema, failures, "dialogElement.type", "$defs.dialogElement.properties.type.enum", WidgetSpecVocabulary.DialogElementTypes);
         CompareEnum(schema, failures, "dialogElement.bind", "$defs.dialogElement.properties.bind.enum", WidgetSpecVocabulary.DialogBinds, allowEmpty: true);
         CompareEnum(schema, failures, "provider.kind", "properties.provider.properties.kind.enum", WidgetSpecVocabulary.ProviderKinds);
         CompareEnum(schema, failures, "iconAlias", "$defs.iconAlias.anyOf.0.enum", WidgetLayoutSpec.AllowedIcons);
         CompareEnum(schema, failures, "cellAnchor", "$defs.cellAnchor.enum", WidgetLayoutSpec.AllowedCellAnchors);
-        CompareKeys(schema, failures, "zones", "$defs.zones", WidgetSpecVocabulary.ZoneKeys);
 
         // 2. optionsSource 由白名单改为点分标识符 pattern
         var opt = Resolve(schema, "$defs.settingField.properties.optionsSource");
@@ -65,10 +62,10 @@ internal static class Program
         // 4. schema 字段在 spec 中有反引号提及
         string[] containers =
         {
-            "", "$defs.ui", "$defs.primitive", "$defs.declarativeItem",
-            "$defs.settings", "$defs.settingField", "$defs.zones",
-            "$defs.zoneSlot", "$defs.zoneButton", "$defs.dialog",
-            "$defs.dialogElement", "$defs.anim", "$defs.primitiveOverlay",
+            "", "$defs.ui", "$defs.frameItem", "$defs.frameElement", "$defs.frameSlot",
+            "$defs.fontScale", "$defs.scrollbar", "$defs.extensionButton", "$defs.animDef",
+            "$defs.textStyle", "$defs.iconBadge",
+            "$defs.settings", "$defs.settingField", "$defs.dialog", "$defs.dialogElement",
             "properties.provider",
         };
         foreach (var c in containers)
@@ -96,7 +93,7 @@ internal static class Program
 
         if (failures.Count == 0)
         {
-            Console.WriteLine($"speccheck ok: {used.Count} lint codes, 8 enums, 1 key set, 2 generated docs{(write ? " (written)" : "")}");
+            Console.WriteLine($"speccheck ok: {used.Count} lint codes, 6 enums, 2 generated docs{(write ? " (written)" : "")}");
             return 0;
         }
         Console.Error.WriteLine($"speccheck failed: {failures.Count} problem(s)");

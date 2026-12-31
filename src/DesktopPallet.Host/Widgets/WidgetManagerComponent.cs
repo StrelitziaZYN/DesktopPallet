@@ -67,10 +67,9 @@ internal sealed class WidgetManagerComponent : DeclarativeFrameEngine
         Columns = 8,
         Rows = 3,
         IntervalMs = 500,
-        Ui = new WidgetUiSpec
+        Ui = new WidgetFrame
         {
             Title = "组件管理",
-            Primitives = new List<WidgetPrimitiveDef>(),
             ShowSettingsButton = false,
         },
     };

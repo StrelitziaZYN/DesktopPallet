@@ -48,11 +48,9 @@ internal sealed class MediaControlProvider : DeclarativeFrameEngine, IWidgetProv
         return sessions[0];
     }
 
-    protected override bool IsRunning() => SelectedSession()?.Playing == true;
+    private bool IsPlaying() => SelectedSession()?.Playing == true;
 
     protected override List<(string Key, string Name)> GetSourceOptions(string sourceName) => DistinctOptions();
-
-    protected override bool HasMultiOption() => DistinctOptions().Count > 1;
 
     private List<(string AppId, string AppName)> DistinctOptions()
     {
@@ -67,53 +65,23 @@ internal sealed class MediaControlProvider : DeclarativeFrameEngine, IWidgetProv
         return result;
     }
 
-    protected override bool AppendPluginPrimitive(List<WidgetFrameItem> items, WidgetPrimitiveDef p)
+    /// <summary>主页面：封面+信息复合布局；顶中播放按钮随运行态换图标，左右切源仅在多会话时下发。</summary>
+    protected override WidgetFrame BuildFrame()
     {
-        string type = (p.Type ?? "").Trim().ToLowerInvariant();
-        switch (type)
-        {
-            case "media":
-                AppendMediaItems(items);
-                return true;
-            case "media-control":
-                AppendMediaControl(items);
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private void AppendMediaItems(List<WidgetFrameItem> items)
-    {
-        var visibleField = FindVisibleAppsField();
-        foreach (var s in MediaProbe.GetSessions())
-        {
-            if (visibleField != null && !IsOptionSelected(visibleField, s.AppId)) continue;
-            string sub;
-            if (!string.IsNullOrWhiteSpace(s.Title))
-                sub = string.IsNullOrWhiteSpace(s.Artist) ? s.Title : s.Title + " · " + s.Artist;
-            else
-                sub = Manifest.Text(s.Playing ? "media.playing" : "media.paused", s.Playing ? "Playing" : "Paused");
-            string state = Manifest.Text(s.Playing ? "media.playing" : "media.paused", s.Playing ? "Playing" : "Paused");
-            var tipSb = new StringBuilder();
-            tipSb.Append(s.AppName);
-            if (!string.IsNullOrWhiteSpace(s.Title)) tipSb.Append(" · ").Append(s.Title);
-            if (!string.IsNullOrWhiteSpace(s.Artist)) tipSb.Append(" · ").Append(s.Artist);
-            tipSb.Append(Manifest.Text("media.item.suffix", "（{state}）· {hint}",
-                ("state", state), ("hint", Manifest.Text("media.toggle.hint", "Click to play / pause"))));
-            items.Add(new WidgetFrameItem
-            {
-                Text = MediaProbe.ShortAppName(s.AppId),
-                SubText = sub,
-                Icon = s.Playing ? "pause" : "play",
-                CommandId = "media.toggle:" + s.AppId,
-                Tooltip = tipSb.ToString(),
-            });
-        }
+        var frame = base.BuildFrame();
+        frame.Items.Clear();
+        AppendMediaControl(frame.Items);
+        bool playing = IsPlaying();
+        foreach (var b in frame.TopButtons)
+            if (string.Equals(b.CommandId, "media.toggle", StringComparison.Ordinal))
+                b.Icon = playing ? "pause" : "play";
+        if (DistinctOptions().Count <= 1)
+            frame.Slots.RemoveAll(s => s.Slot is "left" or "right");
+        return frame;
     }
 
     /// <summary>
-    /// 媒体控制专用原语：封面为正方形黑胶（播放旋转/暂停静止）；信息条与进度条共享单元格；
+    /// 媒体控制主布局：封面为正方形黑胶（播放旋转/暂停静止）；信息条与进度条共享单元格；
     /// 无会话时显示空黑胶唱片 + 空态文案 + 空进度条，与有源共用同一布局。
     /// </summary>
     private void AppendMediaControl(List<WidgetFrameItem> items)
@@ -200,19 +168,6 @@ internal sealed class MediaControlProvider : DeclarativeFrameEngine, IWidgetProv
             };
         }
         items.Add(item);
-    }
-
-    private WidgetSettingField? FindVisibleAppsField()
-    {
-        var fields = Manifest.Settings?.Fields;
-        if (fields == null) return null;
-        foreach (var f in fields)
-        {
-            if (f != null && string.Equals(f.Type, "multiSelect", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(f.OptionsSource, "media.apps", StringComparison.OrdinalIgnoreCase))
-                return f;
-        }
-        return null;
     }
 
     // ---------------- 命令（媒体专属部分） ----------------

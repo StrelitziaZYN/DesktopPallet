@@ -27,7 +27,7 @@
 [4 字节 小端 int32 = body 字节长度][body：UTF-8 JSON]
 ```
 
-- 一个帧 = 一个 JSON 对象；请求为 `ProviderRequest`，响应为 `ProviderResponse`。
+- 一个帧 = 一个 JSON 对象（与 `manifest.ui` 静态基础帧同型）；请求为 `ProviderRequest`，响应为 `ProviderResponse`。
 - 属性名一律 **camelCase**（如 `commandArgs`、`frameData`）；读取大小写不敏感；未知字段忽略；`byte[]` 在 JSON 中为 Base64 字符串。
 - 必须循环读满（单次 `read` 可能只返回部分字节）；读到 EOF 表示管道断开 → 结束进程。
 - 协议走命名管道，**不使用 stdin/stdout**（stdout/stderr 可自由打日志）。
@@ -41,7 +41,7 @@
 | `instance` | string | `init` | 实例配置 JSON：`{instanceId, folderPath, displayName, columns, rows}`（`WidgetInstanceConfig`） |
 | `meta` | string | `init` | 宿主元信息 JSON：`{version, isolationTier, dpiScale, theme}` |
 | `context` | string | `frame` | 舞台上下文 JSON：`{instanceId, columns, rows, dpiScale, theme, configJson}`（`ProviderContext`） |
-| `command` | string | `invoke` | 命令 id（`button.command` / 条目 `commandId` / `zones` 回传值） |
+| `command` | string | `invoke` | 命令 id（条目/元素 `commandId` / `slots`/`topButtons` 回传值） |
 | `commandArgs` | string | `invoke` | 命令可选参数（如原位编辑提交的新文本），无则 `""` |
 | `config` | string | `updateConfig` | 新配置 JSON 字符串 |
 

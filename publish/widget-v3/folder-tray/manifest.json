@@ -14,16 +14,7 @@
     "title": "文件夹",
     "icon": "folder",
     "emptyText": "此文件夹为空",
-    "emptyTextHidden": "此文件夹仅包含隐藏项目",
-    "titleCommand": "openFolder",
-    "primitives": [
-      {
-        "type": "items",
-        "source": "fs",
-        "action": "open",
-        "hiddenField": "showHidden"
-      }
-    ]
+    "titleCommandId": "openFolder"
   },
   "settings": {
     "fields": [
@@ -115,7 +106,8 @@
     "settings.off": "关",
     "settings.toggleHint": "点击切换",
     "settings.unset": "未设置",
-    "settings.folderHint": "选择要显示的文件夹路径"
+    "settings.folderHint": "选择要显示的文件夹路径",
+    "tray.emptyHidden": "此文件夹仅包含隐藏项目"
   },
   "provider": {
     "kind": "module",

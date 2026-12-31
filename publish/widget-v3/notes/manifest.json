@@ -14,43 +14,34 @@
     "title": "便签",
     "icon": "glyph:E70B",
     "emptyText": "点击标题在系统编辑器中打开便签",
-    "titleCommand": "notes.openExternal",
+    "titleCommandId": "notes.openExternal",
     "showSettingsButton": true,
-    "primitives": [
+    "topButtons": [
       {
-        "type": "text",
-        "text": "便签",
-        "spanCols": 4,
-        "spanRows": 1,
-        "cellAnchor": "topLeft"
+        "icon": "glyph:E710",
+        "commandId": "notes.add",
+        "tooltip": "新建便签"
+      },
+      {
+        "icon": "glyph:E738",
+        "commandId": "notes.delete",
+        "tooltip": "删除当前便签"
+      }
+    ],
+    "slots": [
+      {
+        "slot": "left",
+        "icon": "glyph:E76B",
+        "commandId": "notes.prev",
+        "tooltip": "上一个便签"
+      },
+      {
+        "slot": "right",
+        "icon": "glyph:E76C",
+        "commandId": "notes.next",
+        "tooltip": "下一个便签"
       }
     ]
-  },
-  "zones": {
-    "top": {
-      "buttons": [
-        {
-          "icon": "glyph:E710",
-          "commandId": "notes.add",
-          "tooltip": "新建便签"
-        },
-        {
-          "icon": "glyph:E738",
-          "commandId": "notes.delete",
-          "tooltip": "删除当前便签"
-        }
-      ]
-    },
-    "left": {
-      "icon": "glyph:E76B",
-      "commandId": "notes.prev",
-      "tooltip": "上一个便签"
-    },
-    "right": {
-      "icon": "glyph:E76C",
-      "commandId": "notes.next",
-      "tooltip": "下一个便签"
-    }
   },
   "texts": {
     "notes.allTitle": "所有便签",

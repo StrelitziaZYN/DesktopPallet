@@ -16,26 +16,13 @@
     "emptyText": "复制文本后在此显示历史",
     "showSettingsButton": false,
     "status": "点击写回",
-    "primitives": [
+    "topButtons": [
       {
-        "type": "text",
-        "text": "剪贴板历史",
-        "spanCols": 4,
-        "spanRows": 4,
-        "cellAnchor": "topLeft"
+        "icon": "glyph:E74D",
+        "commandId": "clipboard.clear",
+        "tooltip": "清空历史"
       }
     ]
-  },
-  "zones": {
-    "top": {
-      "buttons": [
-        {
-          "icon": "glyph:E74D",
-          "commandId": "clipboard.clear",
-          "tooltip": "清空历史"
-        }
-      ]
-    }
   },
   "texts": {
     "clipboard.status": "点击写回",

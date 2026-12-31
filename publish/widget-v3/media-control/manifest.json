@@ -15,42 +15,37 @@
     "icon": "media",
     "emptyText": "没有正在播放的媒体",
     "showSettingsButton": false,
-    "primitives": [
+    "topButtons": [
       {
-        "type": "media-control"
+        "icon": "prev",
+        "commandId": "media.prev",
+        "tooltip": "上一首"
+      },
+      {
+        "icon": "play",
+        "commandId": "media.toggle",
+        "tooltip": "播放 / 暂停"
+      },
+      {
+        "icon": "next",
+        "commandId": "media.next",
+        "tooltip": "下一首"
+      }
+    ],
+    "slots": [
+      {
+        "slot": "left",
+        "icon": "glyph:E76B",
+        "commandId": "media.cycle:prev",
+        "tooltip": "上一个媒体源"
+      },
+      {
+        "slot": "right",
+        "icon": "glyph:E76C",
+        "commandId": "media.cycle:next",
+        "tooltip": "下一个媒体源"
       }
     ]
-  },
-  "zones": {
-    "top": {
-      "buttons": [
-        {
-          "icon": "prev",
-          "commandId": "media.prev",
-          "tooltip": "上一首"
-        },
-        {
-          "icon": "playpause",
-          "commandId": "media.toggle",
-          "tooltip": "播放 / 暂停"
-        },
-        {
-          "icon": "next",
-          "commandId": "media.next",
-          "tooltip": "下一首"
-        }
-      ]
-    },
-    "left": {
-      "icon": "glyph:E76B",
-      "commandId": "media.cycle:prev",
-      "tooltip": "上一个媒体源"
-    },
-    "right": {
-      "icon": "glyph:E76C",
-      "commandId": "media.cycle:next",
-      "tooltip": "下一个媒体源"
-    }
   },
   "texts": {
     "media.playing": "正在播放",

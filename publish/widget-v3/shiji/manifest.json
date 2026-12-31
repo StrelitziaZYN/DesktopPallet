@@ -14,15 +14,7 @@
     "title": "时记",
     "icon": "time",
     "showSettingsButton": true,
-    "emptyText": "暂无倒计时日 · 左下设置添加",
-    "primitives": [
-      {
-        "type": "text",
-        "text": "时记",
-        "spanCols": 4,
-        "spanRows": 1
-      }
-    ]
+    "emptyText": "暂无倒计时日 · 左下设置添加"
   },
   "texts": {
     "shiji.title": "时记",
