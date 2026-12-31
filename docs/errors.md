@@ -132,4 +132,5 @@
 | `CLI002` | 命令行用法错误 | 检查参数拼写与必填参数（dp --help） |
 | `CLI004` | 命令行环境错误 | 检查路径、权限与运行环境 |
 | `CLI005` | 无头渲染失败 | 查看 issues[].message 或 --verbose 的 provider 日志，确认 manifest 与载体可用 |
+| `CLI006` | 快照回归失败 | 查看差异明细（结构 JSON Pointer 或像素差异图 __snapshots__/<case>.diff.png）；确认是有意变更后运行 dp test --update 更新基线 |
 

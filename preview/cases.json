@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "dp-system-resource-fixture",
+      "widget": "publish/widget-v3/system-resource",
+      "size": "3x2",
+      "theme": "light",
+      "dataFixtures": "preview/fixtures/desktop.json"
+    },
+    {
+      "name": "dp-notes-empty",
+      "widget": "publish/widget-v3/notes",
+      "size": "4x3",
+      "theme": "dark"
+    }
+  ]
+}

@@ -1,0 +1,361 @@
+{
+  "schemaVersion": 1,
+  "generator": "dp render",
+  "manifest": {
+    "id": "example.static-items",
+    "name": "静态条目网格",
+    "version": "1.0.0",
+    "kind": "declarative",
+    "carrier": "declarative",
+    "providerKind": "declarative",
+    "providerFile": ""
+  },
+  "viewport": {
+    "columns": 4,
+    "rows": 3,
+    "theme": "dark",
+    "scale": 1,
+    "dpiScale": 1,
+    "cellWidth": 75,
+    "cellHeight": 98,
+    "iconSize": 48,
+    "extX": 30,
+    "extY": 39,
+    "width": 360,
+    "height": 372
+  },
+  "fixtureMode": "offline",
+  "frame": {
+    "title": "静态条目网格",
+    "icon": "folder",
+    "status": "静态示例数据",
+    "items": [
+      {
+        "text": "文档",
+        "subText": "只读",
+        "valueSuffix": "",
+        "icon": "folder",
+        "clickable": true,
+        "value": -1,
+        "commandId": "openDocs",
+        "tooltip": "",
+        "target": "",
+        "action": "",
+        "layout": "",
+        "spanCols": 1,
+        "spanRows": 1,
+        "gridCol": -1,
+        "gridRow": -1,
+        "coverPath": "",
+        "anim": null,
+        "cellAnchor": "topCenter",
+        "elements": null
+      },
+      {
+        "text": "下载",
+        "subText": "3 项",
+        "valueSuffix": "",
+        "icon": "folder",
+        "clickable": true,
+        "value": 0.5,
+        "commandId": "openDownloads",
+        "tooltip": "",
+        "target": "",
+        "action": "",
+        "layout": "",
+        "spanCols": 1,
+        "spanRows": 1,
+        "gridCol": -1,
+        "gridRow": -1,
+        "coverPath": "",
+        "anim": null,
+        "cellAnchor": "topCenter",
+        "elements": null
+      },
+      {
+        "text": "音乐",
+        "subText": "播放中",
+        "valueSuffix": "",
+        "icon": "play",
+        "clickable": true,
+        "value": -1,
+        "commandId": "openMusic",
+        "tooltip": "",
+        "target": "",
+        "action": "",
+        "layout": "",
+        "spanCols": 1,
+        "spanRows": 1,
+        "gridCol": -1,
+        "gridRow": -1,
+        "coverPath": "",
+        "anim": null,
+        "cellAnchor": "topCenter",
+        "elements": null
+      },
+      {
+        "text": "跨两列",
+        "subText": "spanCols=2",
+        "valueSuffix": "",
+        "icon": "settings",
+        "clickable": true,
+        "value": -1,
+        "commandId": "openWide",
+        "tooltip": "",
+        "target": "",
+        "action": "",
+        "layout": "",
+        "spanCols": 2,
+        "spanRows": 1,
+        "gridCol": -1,
+        "gridRow": -1,
+        "coverPath": "",
+        "anim": null,
+        "cellAnchor": "center",
+        "elements": null
+      },
+      {
+        "text": "跨两列说明",
+        "subText": "",
+        "valueSuffix": "",
+        "icon": "",
+        "clickable": true,
+        "value": -1,
+        "commandId": "",
+        "tooltip": "",
+        "target": "",
+        "action": "",
+        "layout": "",
+        "spanCols": 2,
+        "spanRows": 1,
+        "gridCol": -1,
+        "gridRow": -1,
+        "coverPath": "",
+        "anim": null,
+        "cellAnchor": "centerLeft",
+        "elements": null
+      },
+      {
+        "text": "打开设置",
+        "subText": "",
+        "valueSuffix": "",
+        "icon": "",
+        "clickable": true,
+        "value": -1,
+        "commandId": "openSettings",
+        "tooltip": "",
+        "target": "",
+        "action": "",
+        "layout": "",
+        "spanCols": 2,
+        "spanRows": 1,
+        "gridCol": -1,
+        "gridRow": -1,
+        "coverPath": "",
+        "anim": null,
+        "cellAnchor": "center",
+        "elements": null
+      }
+    ],
+    "slots": [],
+    "topButtons": [],
+    "titleCommandId": "",
+    "showSettingsButton": true,
+    "settingsButtonIcon": "",
+    "settingsButtonCommandId": "",
+    "settingsButtonInteractive": true,
+    "fontScale": null,
+    "scrollMode": "",
+    "contentHeight": 0,
+    "scrollbars": [],
+    "extensionButtons": [],
+    "emptyText": "暂无条目",
+    "iconBadges": {},
+    "sequence": 1
+  },
+  "displayList": {
+    "columns": 4,
+    "rows": 3,
+    "totalRows": 3,
+    "entries": [
+      {
+        "kind": "panel",
+        "role": "panel",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 360,
+          "h": 372
+        },
+        "radius": 16
+      },
+      {
+        "kind": "display",
+        "role": "display",
+        "rect": {
+          "x": 30,
+          "y": 39,
+          "w": 300,
+          "h": 294
+        }
+      },
+      {
+        "kind": "chrome",
+        "role": "title",
+        "rect": {
+          "x": 124,
+          "y": 336.5,
+          "w": 112,
+          "h": 32
+        },
+        "text": "静态条目网格",
+        "icon": "folder",
+        "interactive": false
+      },
+      {
+        "kind": "chrome",
+        "role": "close",
+        "rect": {
+          "x": 324,
+          "y": 3.5,
+          "w": 32,
+          "h": 32
+        },
+        "interactive": true
+      },
+      {
+        "kind": "chrome",
+        "role": "settings",
+        "rect": {
+          "x": 4,
+          "y": 336.5,
+          "w": 32,
+          "h": 32
+        },
+        "icon": "settings",
+        "commandId": "settings",
+        "visible": true,
+        "interactive": true
+      },
+      {
+        "kind": "item",
+        "index": 0,
+        "rect": {
+          "x": 30,
+          "y": 39,
+          "w": 75,
+          "h": 98
+        },
+        "col": 0,
+        "row": 0,
+        "spanCols": 1,
+        "spanRows": 1,
+        "anchor": "topCenter",
+        "text": "文档",
+        "subText": "只读",
+        "icon": "folder",
+        "value": -1,
+        "commandId": "openDocs"
+      },
+      {
+        "kind": "item",
+        "index": 1,
+        "rect": {
+          "x": 105,
+          "y": 39,
+          "w": 75,
+          "h": 98
+        },
+        "col": 1,
+        "row": 0,
+        "spanCols": 1,
+        "spanRows": 1,
+        "anchor": "topCenter",
+        "text": "下载",
+        "subText": "3 项",
+        "icon": "folder",
+        "value": 0.5,
+        "commandId": "openDownloads"
+      },
+      {
+        "kind": "item",
+        "index": 2,
+        "rect": {
+          "x": 180,
+          "y": 39,
+          "w": 75,
+          "h": 98
+        },
+        "col": 2,
+        "row": 0,
+        "spanCols": 1,
+        "spanRows": 1,
+        "anchor": "topCenter",
+        "text": "音乐",
+        "subText": "播放中",
+        "icon": "play",
+        "value": -1,
+        "commandId": "openMusic"
+      },
+      {
+        "kind": "item",
+        "index": 3,
+        "rect": {
+          "x": 30,
+          "y": 137,
+          "w": 150,
+          "h": 98
+        },
+        "col": 0,
+        "row": 1,
+        "spanCols": 2,
+        "spanRows": 1,
+        "anchor": "center",
+        "text": "跨两列",
+        "subText": "spanCols=2",
+        "icon": "settings",
+        "value": -1,
+        "commandId": "openWide"
+      },
+      {
+        "kind": "item",
+        "index": 4,
+        "rect": {
+          "x": 180,
+          "y": 137,
+          "w": 150,
+          "h": 98
+        },
+        "col": 2,
+        "row": 1,
+        "spanCols": 2,
+        "spanRows": 1,
+        "anchor": "centerLeft",
+        "text": "跨两列说明",
+        "subText": "",
+        "icon": "",
+        "value": -1
+      },
+      {
+        "kind": "item",
+        "index": 5,
+        "rect": {
+          "x": 30,
+          "y": 235,
+          "w": 150,
+          "h": 98
+        },
+        "col": 0,
+        "row": 2,
+        "spanCols": 2,
+        "spanRows": 1,
+        "anchor": "center",
+        "text": "打开设置",
+        "subText": "",
+        "icon": "",
+        "value": -1,
+        "commandId": "openSettings"
+      }
+    ]
+  }
+}

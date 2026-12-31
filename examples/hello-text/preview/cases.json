@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "cases": [
+    { "name": "hello-light", "theme": "light", "size": "3x2" },
+    { "name": "hello-dark", "theme": "dark" }
+  ]
+}

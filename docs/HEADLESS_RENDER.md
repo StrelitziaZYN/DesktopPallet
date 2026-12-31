@@ -1,7 +1,7 @@
 # 无头渲染与取帧（D1-04 / D1-05）
 
-> 实现：`src/DesktopPallet.Render/`（`HeadlessRenderer`、`HeadlessLayout`、`RenderDocument`、`RenderRasterizer`、`PngWriter`）与 `src/DesktopPallet.Cli/RenderCommand.cs`。  
-> 目标：在不创建宿主窗口、不接触真实桌面的前提下，从 `manifest.json` 得到可序列化、可断言、可复现的 **DisplayList**，并离屏光栅为 **PNG**，为 `dp test` 快照回归（D1-06）提供统一底座。
+> 实现：`src/DesktopPallet.Render/`（`HeadlessRenderer`、`HeadlessLayout`、`RenderDocument`、`RenderRasterizer`、`PngWriter`、`PngReader`、`SnapshotComparer`）与 `src/DesktopPallet.Cli/RenderCommand.cs`、`TestCommand.cs`。  
+> 目标：在不创建宿主窗口、不接触真实桌面的前提下，从 `manifest.json` 得到可序列化、可断言、可复现的 **DisplayList**，并离屏光栅为 **PNG**，为 `dp test` 快照回归（D1-06，见 [SNAPSHOT_TESTING.md](SNAPSHOT_TESTING.md)）提供统一底座。
 
 ## 1. 用法
 
@@ -226,3 +226,7 @@ dp render publish/widget-v3/folder-tray --instance-config preview/instances/fold
 - `ProviderSdk/PreviewClock.cs`：环境变量 `DESKTOPPALLET_NOW`（ISO 8601）；`Active/UtcNow/Now/Today`；`Reset()` 清除进程内缓存。
 - 接入点：`dp.shiji`（`PreviewClock.Today`，5 处）、`dp.focus-timer`（`PreviewClock.UtcNow`，2 处）、`dp.notes`（新便签 id，1 处）；未设置或非法时回落到真实时间，宿主运行态不受影响。
 - `HeadlessRenderer` 在每次渲染开始时设置 `DESKTOPPALLET_NOW`（保存并在结束时恢复），并传入 provider 子进程环境；`--verbose` 日志打印 `now=<ISO|live>`。
+
+## 8. 快照回归（D1-06）
+
+`dp test` 在无头渲染之上做基线比对：读取 `preview/cases.json` → 逐用例 `Render` + `ToPng` → 先比对渲染文档 JSON（结构 / 几何，JSON Pointer 差异明细），再比对 PNG 像素（容差 + `__snapshots__/<case>.diff.png` 差异图），`--update` 重写 `__snapshots__/<case>.json|.png`。参数、用例格式、比对规则与当前基线清单见 [SNAPSHOT_TESTING.md](SNAPSHOT_TESTING.md)。

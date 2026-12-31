@@ -1,0 +1,268 @@
+{
+  "schemaVersion": 1,
+  "generator": "dp render",
+  "manifest": {
+    "id": "dp.notes",
+    "name": "便签",
+    "version": "1.2.0",
+    "kind": "notes",
+    "carrier": "module",
+    "providerKind": "module",
+    "providerFile": "provider.exe"
+  },
+  "viewport": {
+    "columns": 4,
+    "rows": 3,
+    "theme": "dark",
+    "scale": 1,
+    "dpiScale": 1,
+    "cellWidth": 75,
+    "cellHeight": 98,
+    "iconSize": 48,
+    "extX": 30,
+    "extY": 39,
+    "width": 360,
+    "height": 372
+  },
+  "fixtureMode": "offline",
+  "frame": {
+    "title": "默认便签",
+    "icon": "glyph:E70B",
+    "status": "1/1 · 只读预览",
+    "items": [
+      {
+        "text": "默认便签",
+        "subText": "",
+        "valueSuffix": "",
+        "icon": "",
+        "clickable": true,
+        "value": -1,
+        "commandId": "",
+        "tooltip": "",
+        "target": "",
+        "action": "",
+        "layout": "",
+        "spanCols": 4,
+        "spanRows": 3,
+        "gridCol": -1,
+        "gridRow": -1,
+        "coverPath": "",
+        "anim": null,
+        "cellAnchor": "topLeft",
+        "elements": [
+          {
+            "text": "默认便签",
+            "subText": "",
+            "icon": "",
+            "value": -1,
+            "anim": null,
+            "col": 0,
+            "row": 0,
+            "spanCols": 0,
+            "spanRows": 0,
+            "commandId": "",
+            "units": "",
+            "x": 0,
+            "y": 0,
+            "w": 0,
+            "h": 0,
+            "iconOnly": false,
+            "cellAnchor": "centerLeft",
+            "contentWidthRatio": 1,
+            "fontScale": 1,
+            "listRowHeight": 1.45,
+            "textOverflow": "",
+            "textStyles": null,
+            "block": "paragraph",
+            "level": 0,
+            "control": "",
+            "options": null,
+            "valueSuffix": ""
+          }
+        ]
+      }
+    ],
+    "slots": [],
+    "topButtons": [
+      {
+        "slot": "top",
+        "icon": "glyph:E710",
+        "commandId": "notes.add",
+        "tooltip": "新建便签"
+      },
+      {
+        "slot": "top",
+        "icon": "glyph:E738",
+        "commandId": "notes.delete",
+        "tooltip": "删除当前便签"
+      }
+    ],
+    "titleCommandId": "notes.openExternal",
+    "showSettingsButton": true,
+    "settingsButtonIcon": "",
+    "settingsButtonCommandId": "",
+    "settingsButtonInteractive": true,
+    "fontScale": {
+      "value": 1.15,
+      "default": 1.15,
+      "min": 0.8,
+      "max": 1.8,
+      "commandId": "notes.fontScale",
+      "icon": "Aa",
+      "tooltip": "字号",
+      "label": "字号"
+    },
+    "scrollMode": "content",
+    "contentHeight": 17.4,
+    "scrollbars": [],
+    "extensionButtons": [],
+    "emptyText": "",
+    "iconBadges": {},
+    "sequence": 1
+  },
+  "displayList": {
+    "columns": 4,
+    "rows": 3,
+    "totalRows": 3,
+    "entries": [
+      {
+        "kind": "panel",
+        "role": "panel",
+        "rect": {
+          "x": 0,
+          "y": 0,
+          "w": 360,
+          "h": 372
+        },
+        "radius": 16
+      },
+      {
+        "kind": "display",
+        "role": "display",
+        "rect": {
+          "x": 30,
+          "y": 39,
+          "w": 300,
+          "h": 294
+        }
+      },
+      {
+        "kind": "chrome",
+        "role": "title",
+        "rect": {
+          "x": 136,
+          "y": 336.5,
+          "w": 88,
+          "h": 32
+        },
+        "text": "默认便签",
+        "icon": "glyph:E70B",
+        "commandId": "notes.openExternal",
+        "interactive": true
+      },
+      {
+        "kind": "chrome",
+        "role": "close",
+        "rect": {
+          "x": 324,
+          "y": 3.5,
+          "w": 32,
+          "h": 32
+        },
+        "interactive": true
+      },
+      {
+        "kind": "chrome",
+        "role": "settings",
+        "rect": {
+          "x": 4,
+          "y": 336.5,
+          "w": 32,
+          "h": 32
+        },
+        "icon": "settings",
+        "commandId": "settings",
+        "visible": true,
+        "interactive": true
+      },
+      {
+        "kind": "chrome",
+        "role": "fontScale",
+        "rect": {
+          "x": 324,
+          "y": 336.5,
+          "w": 32,
+          "h": 32
+        },
+        "text": "字号",
+        "icon": "Aa",
+        "value": 1.15,
+        "commandId": "notes.fontScale",
+        "tooltip": "字号",
+        "interactive": true
+      },
+      {
+        "kind": "topButton",
+        "index": 0,
+        "rect": {
+          "x": 147,
+          "y": 3.5,
+          "w": 32,
+          "h": 32
+        },
+        "icon": "glyph:E710",
+        "commandId": "notes.add",
+        "tooltip": "新建便签",
+        "interactive": true
+      },
+      {
+        "kind": "topButton",
+        "index": 1,
+        "rect": {
+          "x": 181,
+          "y": 3.5,
+          "w": 32,
+          "h": 32
+        },
+        "icon": "glyph:E738",
+        "commandId": "notes.delete",
+        "tooltip": "删除当前便签",
+        "interactive": true
+      },
+      {
+        "kind": "item",
+        "index": 0,
+        "rect": {
+          "x": 30,
+          "y": 39,
+          "w": 300,
+          "h": 294
+        },
+        "col": 0,
+        "row": 0,
+        "spanCols": 4,
+        "spanRows": 3,
+        "anchor": "topLeft",
+        "text": "默认便签",
+        "subText": "",
+        "icon": "",
+        "value": -1,
+        "elements": [
+          {
+            "index": 0,
+            "rect": {
+              "x": 32,
+              "y": 39,
+              "w": 296,
+              "h": 17.400002
+            },
+            "text": "默认便签",
+            "anchor": "centerLeft",
+            "listRowHeight": 1.45,
+            "block": "paragraph"
+          }
+        ]
+      }
+    ]
+  }
+}

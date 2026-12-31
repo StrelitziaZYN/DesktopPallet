@@ -1,0 +1,29 @@
+{
+  "id": "example.hello-text",
+  "name": "文本问候",
+  "description": "最小纯声明式示例：一块跨列文本原语，无 provider、无外部数据",
+  "author": "DesktopPallet",
+  "version": "1.0.0",
+  "kind": "declarative",
+  "icon": "folder",
+  "entry": "",
+  "minCoreAbi": 4,
+  "capabilities": 55,
+  "columns": 3,
+  "rows": 2,
+  "intervalMs": 0,
+  "ui": {
+    "title": "文本问候",
+    "status": "静态文本示例",
+    "emptyText": "暂无内容",
+    "primitives": [
+      {
+        "type": "text",
+        "text": "Hello, DesktopPallet",
+        "spanCols": 3,
+        "spanRows": 1,
+        "cellAnchor": "center"
+      }
+    ]
+  }
+}

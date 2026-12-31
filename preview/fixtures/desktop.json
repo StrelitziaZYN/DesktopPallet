@@ -1,0 +1,10 @@
+{
+  "perf": {
+    "cpuPercent": 37.5,
+    "logicalCores": 8,
+    "memory": { "totalMb": 16384, "availableMb": 8192, "usedPercent": 50 },
+    "disk": { "totalGb": 512, "freeGb": 256 },
+    "network": { "recvKbPerSec": 12.5, "sentKbPerSec": 2.5, "recvMb": 100, "sentMb": 20 },
+    "uptimeSec": 7200
+  }
+}

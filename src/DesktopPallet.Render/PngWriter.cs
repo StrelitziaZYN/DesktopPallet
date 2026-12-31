@@ -34,12 +34,34 @@ internal static class PngWriter
                 raw[di++] = bgra[si];
             }
         }
+        return Wrap(width, height, raw);
+    }
 
+    /// <summary>不透明 8-bit RGB（3 字节/像素）→ PNG（filter 0）。</summary>
+    public static byte[] EncodeRgb(int width, int height, ReadOnlySpan<byte> rgb)
+    {
+        if (width <= 0 || height <= 0) throw new ArgumentOutOfRangeException(nameof(width), "PNG 宽高必须为正数");
+        int stride = width * 3;
+        if (rgb.Length < stride * height)
+            throw new ArgumentException("RGB 缓冲区长度不足", nameof(rgb));
+        var raw = new byte[checked((stride + 1) * height)];
+        int di = 0;
+        for (int y = 0; y < height; y++)
+        {
+            raw[di++] = 0;
+            rgb.Slice(y * stride, stride).CopyTo(raw.AsSpan(di));
+            di += stride;
+        }
+        return Wrap(width, height, raw);
+    }
+
+    private static byte[] Wrap(int width, int height, ReadOnlySpan<byte> raw)
+    {
         byte[] compressed;
         using (var ms = new MemoryStream())
         {
             using (var z = new ZLibStream(ms, CompressionLevel.Optimal, leaveOpen: true))
-                z.Write(raw, 0, raw.Length);
+                z.Write(raw);
             compressed = ms.ToArray();
         }
 
