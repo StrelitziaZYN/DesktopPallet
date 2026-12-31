@@ -11,6 +11,7 @@
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): 分层、代码导览、关键不变量、按任务找入口
 - [docs/ai/concepts.md](docs/ai/concepts.md): 组件模型、载体、原语与数据源、九宫格布局、校验工具链
 - [docs/ai/authoring.md](docs/ai/authoring.md): 声明式组件编写步骤、字段要点、设置/区/对话框、校验与打包
+- [docs/ai/provider-contract.md](docs/ai/provider-contract.md): provider 管道契约（启动参数、4 字节长度前缀 JSON 帧、7 个 op 的请求/响应字段、WidgetFrame 常用字段、Python 骨架、排障）
 - [docs/ai/errors-quickref.md](docs/ai/errors-quickref.md): 错误码分组、高频问题与排查路径
 
 ## 规范与契约

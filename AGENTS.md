@@ -69,5 +69,5 @@ dotnet tools/SpecCheck/bin/Debug/net8.0/SpecCheck.dll [--write]  # 一致性校�
 ## 进一步阅读（按需）
 
 - [docs/ai/change-map.md](docs/ai/change-map.md) · [docs/ai/concepts.md](docs/ai/concepts.md) · [docs/ai/authoring.md](docs/ai/authoring.md) · [docs/ai/errors-quickref.md](docs/ai/errors-quickref.md)
-- 规范全文：[docs/plugin-spec-v1.md](docs/plugin-spec-v1.md) · 机器索引：[llms.txt](llms.txt)
+- 规范全文：[docs/plugin-spec-v1.md](docs/plugin-spec-v1.md) · provider 契约：[docs/ai/provider-contract.md](docs/ai/provider-contract.md) · 索引：[llms.txt](llms.txt)
 - 架构：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) · 构建：[docs/BUILDING.md](docs/BUILDING.md)
