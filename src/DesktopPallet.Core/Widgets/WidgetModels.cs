@@ -431,6 +431,30 @@ public sealed class WidgetFrameElement
     /// </summary>
     public string ValueSuffix { get; set; } = "";
 
+    // ---- 图片元素（R1，只增不改）----
+
+    /// <summary>
+    /// 元素视觉类型（可选）：空 / "auto" = 原有语义元素（文本/图标/进度/控件）；
+    /// "image" = 图片元素（按 Asset 引用包内图片，Fit/Tint/Opacity 生效）。
+    /// 声明了 Asset 且 Type 为空/auto 时也按 image 解释。
+    /// </summary>
+    public string Type { get; set; } = "";
+
+    /// <summary>图片元素引用的包内资源（assets/ 相对路径，例如 "assets/face.png"）。</summary>
+    public string Asset { get; set; } = "";
+
+    /// <summary>图片适配方式（image 元素）：空/contain（等比完整可见）、cover（等比裁切填满）、stretch（拉伸填满）。</summary>
+    public string Fit { get; set; } = "";
+
+    /// <summary>
+    /// 图片着色令牌（可选）：空 = 不着色；"text" / "muted" / "accent" / "error" 按宿主主题令牌
+    /// 对图片做正片叠底着色（适用于单色透明蒙版图标/指针），随主题切换自动重取。
+    /// </summary>
+    public string Tint { get; set; } = "";
+
+    /// <summary>元素不透明度（0..1，默认 1）。</summary>
+    public double Opacity { get; set; } = 1;
+
     public WidgetFrameElement Clone()
     {
         var copy = new WidgetFrameElement
@@ -461,6 +485,11 @@ public sealed class WidgetFrameElement
             Control = Control,
             Tone = Tone,
             ValueSuffix = ValueSuffix,
+            Type = Type,
+            Asset = Asset,
+            Fit = Fit,
+            Tint = Tint,
+            Opacity = Opacity,
         };
         if (TextStyles != null)
         {

@@ -31,9 +31,13 @@ internal static class Fluent2
     public const float Space24 = 24f;
 
     // ---- 字阶（Type ramp）----
-    public const string FontFamilyText = "Segoe UI Variable Text";
-    public const string FontFamilyDisplay = "Segoe UI Variable Display";
-    public const string FontFamilyFallback = "Segoe UI";
+    // 插件内容缺省字体：统一 Noto Sans；未安装时按候选链回退到思源黑体 / 系统字体。
+    public const string FontFamilyText = "Noto Sans";
+    public const string FontFamilyDisplay = "Noto Sans";
+    public const string FontFamilyFallback = "Noto Sans SC";
+    /// <summary>插件内容文本字体候选链（按优先级依次探测，取首个已安装字体）。</summary>
+    public static readonly string[] TextFontCandidates =
+        { "Noto Sans", "Noto Sans SC", "Noto Sans JP", "Segoe UI Variable Text", "Segoe UI" };
     public const string FontFamilyIcons = "Segoe Fluent Icons";
     public const string FontFamilyIconsFallback = "Segoe MDL2 Assets";
     public const float FontSizeCaption = 10.5f;

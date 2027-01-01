@@ -105,6 +105,27 @@ internal sealed class WidgetSceneElement
     public List<string>? Options { get; init; }
     /// <summary>值字段的常驻后缀（如「分钟」）：与文本字段（数值）在同一行拼接显示，插件选项值保持纯数值。</summary>
     public string ValueSuffix { get; init; } = "";
+
+    // ---- 图片元素（R1）----
+    /// <summary>元素视觉类型（空/auto = 语义元素；image = 图片元素）。</summary>
+    public string Type { get; init; } = "";
+    /// <summary>图片元素引用的包内资源（规范化后的 assets/ 相对路径；为空表示引用无效）。</summary>
+    public string Asset { get; init; } = "";
+    /// <summary>图片适配方式：contain / cover / stretch（空按 contain）。</summary>
+    public string Fit { get; init; } = "";
+    /// <summary>图片着色令牌：空 / text / muted / accent / error。</summary>
+    public string Tint { get; init; } = "";
+    /// <summary>元素不透明度（0..1，默认 1）。</summary>
+    public float Opacity { get; init; } = 1f;
+    /// <summary>是否图片元素（type=image 或声明了 asset 的 auto 元素）。</summary>
+    public bool IsImage => string.Equals(Type, "image", StringComparison.Ordinal)
+        || (Type.Length == 0 && Asset.Length > 0);
+    /// <summary>窗口解析后的位图缓存键（含包、变体、主题与着色；空 = 未解析/失败）。</summary>
+    public string AssetKey { get; set; } = "";
+    /// <summary>窗口解析后的实际包内资源路径（含 DPI/主题变体；空 = 未解析/失败）。</summary>
+    public string ResolvedAsset { get; set; } = "";
+    /// <summary>窗口解析后的着色 RGB（0xRRGGBB，0 = 不着色），供资源请求使用。</summary>
+    public uint AssetTintRgb { get; set; }
 }
 
 /// <summary>控件原位编辑态（框架中立）：宿主直接接收键盘输入并回传命令，不打开独立对话框。</summary>

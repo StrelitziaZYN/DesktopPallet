@@ -14,7 +14,8 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
     private int _rows;
 
     public WidgetProviderAdapter(IWidgetProvider provider, WidgetDescriptor descriptor,
-        string version, string isolationTier, int columns, int rows, double dpiScale, string theme)
+        string version, string isolationTier, int columns, int rows, double dpiScale, string theme,
+        PackageAssetStore? assets = null)
     {
         _provider = provider;
         Descriptor = descriptor;
@@ -24,6 +25,7 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
         _rows = rows;
         DpiScale = dpiScale;
         Theme = theme;
+        Assets = assets;
     }
 
     public WidgetDescriptor Descriptor { get; }
@@ -34,6 +36,7 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
     public IWidgetProvider Provider => _provider;
     public double DpiScale { get; }
     public string Theme { get; }
+    public PackageAssetStore? Assets { get; }
 
     public event Action<WidgetEffect>? EffectRequested;
 

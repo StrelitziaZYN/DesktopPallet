@@ -20,7 +20,7 @@
 └── manifest.json      # 唯一必需入口：清单 + 静态基础帧
 ```
 
-- 打包：`DesktopPallet.exe --pack --dir <发布目录> --out <x.zip> [--id … --name … --version … --kind … --columns … --rows … --interval … --min-abi …]`；`--dir` 含 `manifest.json` 时以清单为准并先执行 lint。
+- 打包：`DesktopPallet.exe --pack --dir <发布目录>`（或 `dp pack`）先 lint 后打包；`assets/` 下的图片资源一并进入 zip，数量与大小受 §4.8 配额约束。
 - 校验：`DesktopPallet.exe --lint <manifest.json | 插件目录 | .zip>`，通过输出 `lint ok: …`，否则逐条列出错误并返回非零退出码。
 - 不做签名/信任校验：`widgets/` 目录即授权；运行期由契约与 `--lint` 形式校验约束行为。
 - provider 声明（可选）：`"provider": { "kind": "native", "file": "provider.exe" }`；`--pack` 把实现文件与 `manifest.json` 一并打进 zip。
@@ -44,6 +44,7 @@
 | `dialogs` | array | 否 | 声明式对话框（§12）：与托盘帧共用「格 + 元素」模型 |
 | `showDialogSpec` | string | 否 | 默认对话框 id，须指向 `dialogs[].id`；由 `--lint` 校验 |
 | `texts` | object | 否 | 声明式文案表：`{ "<key>": "<text>" }`，支持 `{var}` 占位符 |
+| `icons` | object | 否 | 图标别名表（R1）：`{ "<alias>": "assets/..." }`，插件自有图标与内置图标包共用此结构 |
 | `provider` | object | 否 | 自带 provider 声明（附录 A）：`kind` / `file` / `minRuntimeVersion` |
 
 ## 4. `ui` —— 静态基础帧（与 `WidgetFrame` 同型）
@@ -139,6 +140,11 @@
 | `control` | string | 通用控件语义：`toggle` / `button` / `status` / `radio` / `input` / `date` / `label` / `dropdown` |
 | `options` | array | `dropdown` 候选项 |
 | `valueSuffix` | string | 值字段常驻后缀 |
+| `type` | string | 元素视觉类型（R1）：空/`auto` 原有语义元素；`image` 图片元素（声明 `asset` 时缺省亦按图片解释） |
+| `asset` | string | 图片元素引用的包内资源（`assets/...`，R1：`.png/.jpg/.jpeg/.bmp/.webp`） |
+| `fit` | string | 图片适配：空/`contain` 等比完整可见、`cover` 等比裁切填满、`stretch` 拉伸填满 |
+| `tint` | string | 图片着色令牌：空/`text`/`muted`/`accent`/`error`，按宿主主题语义色正片叠底并随主题刷新 |
+| `opacity` | number | 元素不透明度 0..1（默认 1） |
 
 ### 4.4 外延槽位与顶中按钮（WidgetFrameSlot）
 
@@ -185,6 +191,14 @@
 ### 4.7 动态内容：provider 在 `BuildFrame` 中出同一张帧
 
 静态帧只声明不随数据变化的骨架（标题、图标、空态、槽位、静态条目）。动态内容不下沉到新词汇，而是由插件 provider 重写 `BuildFrame`：先调用 `base.BuildFrame()` 得到克隆后的静态帧，再改写 `items` / `slots` / `topButtons` / `status` 等字段。例如系统资源 provider 读取性能快照并按其设置页保存的顺序/显隐填充 `items`；媒体控制 provider 填充封面与信息元素并切换播放按钮图标；文件夹托盘 provider 枚举目录填充条目。`declarative` 插件不写代码，直接使用静态帧。
+
+## 4.8 资源与图片元素（R1）
+
+- 包内资源统一放在 `assets/` 下，清单顶层 `icons` 可声明「图标别名 → `assets/...`」映射；插件自有图标别名可在 `icon` 字段直接引用，与内置别名并存。
+- 图片元素：在条目的 `elements[]` 中声明 `type: "image"` 与 `asset`（声明 `asset` 且省略 `type` 时等价），可配 `fit`、`tint`、`opacity` 与通用坐标/命中字段；图片缺失或解码失败时宿主绘制占位并记日志，不崩溃。
+- 资源约束：单包最多 128 个资源文件、单文件 ≤ 8 MB、总量 ≤ 32 MB；路径必须以 `assets/` 开头、使用正斜杠，不得包含 `..`、
+  空段或盘符；`--lint` 校验引用是否存在、扩展名、配额与路径形式。
+- 变体约定：宿主按 DPI 优先选取 `name@2x.ext` / `name@3x.ext`，按主题选取 `name.dark.ext` / `name.light.ext`（可组合为 `name.dark@2x.ext`），缺失时回退基础文件。
 
 ## 5. 设置与文本
 

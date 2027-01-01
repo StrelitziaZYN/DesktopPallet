@@ -22,6 +22,14 @@
         "type": "string"
       }
     },
+    "icons": {
+      "type": "object",
+      "description": "R1 增量：图标别名表（别名 → 包内 assets/ 图片路径）；插件可声明自有别名，内置图标包同样以此提供通用图标",
+      "additionalProperties": {
+        "type": "string",
+        "pattern": "^assets/"
+      }
+    },
     "id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
@@ -826,6 +834,48 @@
         "valueSuffix": {
           "type": "string",
           "description": "值字段常驻后缀"
+        },
+        "type": {
+          "type": "string",
+          "enum": [
+            "",
+            "auto",
+            "image"
+          ],
+          "description": "元素视觉类型（R1）：空/auto 为原有语义元素；image 为图片元素（声明 asset 时缺省亦按 image 解释）"
+        },
+        "asset": {
+          "type": "string",
+          "pattern": "^assets/",
+          "description": "图片元素引用的包内图片资源相对路径（R1，如 assets/face.png）"
+        },
+        "fit": {
+          "type": "string",
+          "enum": [
+            "",
+            "contain",
+            "cover",
+            "stretch"
+          ],
+          "description": "图片适配方式（R1）：contain 等比完整可见（默认）/ cover 等比裁切填满 / stretch 拉伸填满"
+        },
+        "tint": {
+          "type": "string",
+          "enum": [
+            "",
+            "text",
+            "muted",
+            "accent",
+            "error"
+          ],
+          "description": "图片着色令牌（R1）：按宿主主题语义色对图片做正片叠底着色，随主题切换重新取图"
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "default": 1,
+          "description": "元素不透明度（R1，0..1，默认 1）"
         }
       }
     },

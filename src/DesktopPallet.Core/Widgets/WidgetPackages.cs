@@ -47,6 +47,12 @@ public sealed class WidgetPackageManifest
     public Dictionary<string, string>? Texts { get; set; }
 
     /// <summary>
+    /// 图标别名表（R1，可选）：别名 → 包内资源路径（assets/...）。
+    /// 插件可声明自有图标别名，宿主按别名解析为包内图片；内置图标包也使用同一字段提供通用图标。
+    /// </summary>
+    public Dictionary<string, string>? Icons { get; set; }
+
+    /// <summary>
     /// 自带 provider 声明（widget-evo / EV-20）：宿主不认识任何具体能力，
     /// 只按 kind 选择加载路径（declarative 进程内 / native|script 独立进程 + IPC 桥）。
     /// </summary>
@@ -151,11 +157,24 @@ public static class WidgetPackageReader
             string assetsDir = Path.Combine(inputDir, "assets");
             if (Directory.Exists(assetsDir))
             {
-                foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
+                long totalAssetBytes = 0;
+                int assetCount = 0;
+                foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories)
+                             .OrderBy(f => f, StringComparer.Ordinal))
                 {
+                    if (++assetCount > WidgetAssetLimits.MaxFiles)
+                        throw new InvalidOperationException($"package assets exceed {WidgetAssetLimits.MaxFiles} files");
                     string rel = "assets/" + Path.GetRelativePath(assetsDir, file).Replace('\\', '/');
-                    AddEntry(zip, rel, File.ReadAllBytes(file));
+                    if (!WidgetAssetRef.TryNormalize(rel, out string normalized, out string reason))
+                        throw new InvalidOperationException($"asset '{rel}' invalid: {reason}");
+                    var info = new FileInfo(file);
+                    if (info.Length > WidgetAssetLimits.MaxFileBytes)
+                        throw new InvalidOperationException($"asset '{rel}' exceeds {WidgetAssetLimits.MaxFileBytes} bytes");
+                    totalAssetBytes += info.Length;
+                    if (totalAssetBytes > WidgetAssetLimits.MaxTotalBytes)
+                        throw new InvalidOperationException($"package assets exceed {WidgetAssetLimits.MaxTotalBytes} bytes");
                     entries++;
+                    AddEntry(zip, normalized, File.ReadAllBytes(file));
                 }
             }
 

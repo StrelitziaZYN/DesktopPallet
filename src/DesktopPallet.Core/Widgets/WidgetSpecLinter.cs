@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -11,6 +12,7 @@ namespace DesktopPallet.Core.Widgets;
 public static class WidgetSpecLinter
 {
     private static readonly Regex IdPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.Compiled);
+    private static readonly Regex IconKeyPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.Compiled);
     private static readonly Regex OptionSourcePattern = new(WidgetSpecVocabulary.OptionSourcePattern, RegexOptions.Compiled);
     private static readonly Regex VersionPattern = new(@"^\d+\.\d+(\.\d+)?([-+][0-9A-Za-z.-]+)?$", RegexOptions.Compiled);
     private static readonly string[] SettingTypes = WidgetSpecVocabulary.SettingTypes;
@@ -40,8 +42,9 @@ public static class WidgetSpecLinter
         if (m.Ui == null)
             Add(issues, "DP111", "ui", "manifest 必须声明 ui（静态基础帧）");
         else
-            ValidateUi(m.Ui, issues);
+            ValidateUi(m, issues);
 
+        ValidateIconsMap(m, issues);
         if (m.Settings != null) ValidateSettings(m, issues);
         if (m.Dialogs != null && m.Dialogs.Count > 0) ValidateDialogs(m, issues);
         ValidateProvider(m.Provider, issues);
@@ -61,9 +64,106 @@ public static class WidgetSpecLinter
     /// 静态基础帧（manifest.ui，与 WidgetFrame 同型）的节点校验：图标、命令、条目/元素布局，
     /// 以及静态槽位（slots）与顶中按钮组（topButtons）。不再有原语词汇。
     /// </summary>
-    private static void ValidateUi(WidgetFrame ui, List<LintIssue> issues)
+    private static HashSet<string> LocalIconAliases(WidgetPackageManifest m)
     {
-        if (!string.IsNullOrWhiteSpace(ui.Icon) && !WidgetLayoutSpec.IsAllowedIcon(ui.Icon))
+        var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (m.Icons == null) return set;
+        foreach (var kv in m.Icons)
+            if (!string.IsNullOrWhiteSpace(kv.Key)) set.Add(kv.Key.Trim());
+        return set;
+    }
+
+    private static bool IsKnownIcon(string? icon, HashSet<string> local)
+    {
+        if (string.IsNullOrWhiteSpace(icon)) return false;
+        string key = icon.Trim();
+        return local.Contains(key) || WidgetLayoutSpec.IsAllowedIcon(key);
+    }
+
+    /// <summary>校验 manifest.icons 映射（R1）：键为合法别名，值为 assets/ 下的图片引用。</summary>
+    private static void ValidateIconsMap(WidgetPackageManifest m, List<LintIssue> issues)
+    {
+        if (m.Icons == null) return;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in m.Icons)
+        {
+            string key = (kv.Key ?? "").Trim();
+            string at = $"icons.{key}";
+            if (key.Length == 0 || !IconKeyPattern.IsMatch(key))
+            {
+                Add(issues, "DP510", at, $"图标名 '{kv.Key}' 非法（仅允许字母/数字/点/下划线/连字符，且以字母或数字开头）");
+                continue;
+            }
+            if (!seen.Add(key)) Add(issues, "DP510", at, $"图标名 '{key}' 重复（忽略大小写）");
+            ValidateAssetReference(kv.Value, at, issues);
+        }
+    }
+
+    /// <summary>校验一个图片元素字段组（R1）：type / asset / fit / tint / opacity。</summary>
+    private static void ValidateElementVisual(WidgetFrameElement el, string eat, List<LintIssue> issues)
+    {
+        string type = (el.Type ?? "").Trim().ToLowerInvariant();
+        bool typeAllowed = type.Length == 0 || type == "auto" || type == "image";
+        if (!typeAllowed)
+            Add(issues, "DP504", $"{eat}.type", $"未知元素类型 '{el.Type}'（R1 允许：空 / auto / image）");
+        if (!typeAllowed) return;
+
+        bool hasAsset = !string.IsNullOrWhiteSpace(el.Asset);
+        if (type == "image" && !hasAsset)
+            Add(issues, "DP505", $"{eat}.asset", "image 元素必须声明 asset（assets/ 下的图片路径）");
+        if (hasAsset && type.Length > 0 && type != "auto" && type != "image")
+            Add(issues, "DP505", $"{eat}.asset", "asset 仅用于 image 元素");
+        if (hasAsset) ValidateAssetReference(el.Asset, $"{eat}.asset", issues);
+
+        bool isImage = type == "image" || ((type.Length == 0 || type == "auto") && hasAsset);
+        if (!isImage) return;
+
+        string fit = (el.Fit ?? "").Trim().ToLowerInvariant();
+        if (fit.Length > 0 && Array.IndexOf(WidgetSpecVocabulary.ImageFits, fit) < 0)
+            Add(issues, "DP506", $"{eat}.fit", $"未知 fit '{el.Fit}'（允许：空 / contain / cover / stretch）");
+        string tint = (el.Tint ?? "").Trim().ToLowerInvariant();
+        if (tint.Length > 0 && Array.IndexOf(WidgetSpecVocabulary.ImageTintTokens, tint) < 0)
+            Add(issues, "DP507", $"{eat}.tint", $"未知 tint 令牌 '{el.Tint}'（允许：空 / text / muted / accent / error）");
+        if (double.IsNaN(el.Opacity) || double.IsInfinity(el.Opacity) || el.Opacity < 0 || el.Opacity > 1)
+            Add(issues, "DP508", $"{eat}.opacity", $"opacity={el.Opacity} 超出 [0, 1]");
+    }
+
+    private static void ValidateAssetReference(string? raw, string at, List<LintIssue> issues)
+    {
+        if (!WidgetAssetRef.TryNormalize(raw, out _, out string reason))
+            Add(issues, "DP501", at, $"{reason}（'{raw}'）");
+    }
+
+    /// <summary>
+    /// 收集 UI 帧（含条目元素与图标映射）中声明的全部资源引用，供包级资产审计使用。
+    /// 运行期 provider 也可引用额外资源，因此包级审计只检查引用存在，不要求资源都被静态引用。
+    /// </summary>
+    public static List<string> CollectAssetRefs(WidgetPackageManifest m)
+    {
+        var refs = new SortedSet<string>(StringComparer.Ordinal);
+        void AddRef(string? raw)
+        {
+            if (WidgetAssetRef.TryNormalize(raw, out string p, out _)) refs.Add(p);
+        }
+        if (m.Icons != null)
+            foreach (var kv in m.Icons) AddRef(kv.Value);
+        if (m.Ui?.Items != null)
+        {
+            foreach (var it in m.Ui.Items)
+            {
+                if (it?.Elements == null) continue;
+                foreach (var el in it.Elements)
+                    if (el != null) AddRef(el.Asset);
+            }
+        }
+        return refs.ToList();
+    }
+
+    private static void ValidateUi(WidgetPackageManifest m, List<LintIssue> issues)
+    {
+        var ui = m.Ui!;
+        var local = LocalIconAliases(m);
+        if (!string.IsNullOrWhiteSpace(ui.Icon) && !IsKnownIcon(ui.Icon, local))
             Add(issues, "DP201", "ui.icon", $"未知图标别名 '{ui.Icon}'");
         // titleCommandId 为通用命令 id（框架中立），由插件 provider 在 invoke 中自行处理；
         // shell.open: 前缀目标仍按通用安全规则校验。
@@ -76,7 +176,7 @@ public static class WidgetSpecLinter
                 var it = ui.Items[i];
                 string at = $"ui.items[{i}]";
                 if (it == null) { Add(issues, "DP203", at, "不能为空"); continue; }
-                if (!string.IsNullOrWhiteSpace(it.Icon) && !WidgetLayoutSpec.IsAllowedIcon(it.Icon))
+                if (!string.IsNullOrWhiteSpace(it.Icon) && !IsKnownIcon(it.Icon, local))
                     Add(issues, "DP204", $"{at}.icon", $"未知图标别名 '{it.Icon}'");
                 ValidateCommandId($"{at}.commandId", it.CommandId, issues, "DP205");
                 ValidateLayout(at, it.SpanCols, it.SpanRows, it.CellAnchor, issues);
@@ -86,7 +186,7 @@ public static class WidgetSpecLinter
                     var el = it.Elements[j];
                     string eat = $"{at}.elements[{j}]";
                     if (el == null) { Add(issues, "DP209", eat, "不能为空"); continue; }
-                    if (!string.IsNullOrWhiteSpace(el.Icon) && !WidgetLayoutSpec.IsAllowedIcon(el.Icon))
+                    if (!string.IsNullOrWhiteSpace(el.Icon) && !IsKnownIcon(el.Icon, local))
                         Add(issues, "DP210", $"{eat}.icon", $"未知图标别名 '{el.Icon}'");
                     if (!string.IsNullOrWhiteSpace(el.CellAnchor) && !WidgetLayoutSpec.IsAllowedCellAnchor(el.CellAnchor))
                         Add(issues, "DP211", $"{eat}.cellAnchor", $"未知锚点 '{el.CellAnchor}'（允许：{string.Join("/", WidgetLayoutSpec.AllowedCellAnchors)}）");
@@ -94,6 +194,7 @@ public static class WidgetSpecLinter
                     if (units.Length > 0 && units != "cell" && units != "px")
                         Add(issues, "DP212", $"{eat}.units", "仅支持 cell / px");
                     ValidateCommandId($"{eat}.commandId", el.CommandId, issues, "DP213");
+                    ValidateElementVisual(el, eat, issues);
                 }
             }
         }
@@ -107,7 +208,7 @@ public static class WidgetSpecLinter
                 if (sl == null) { Add(issues, "DP214", at, "不能为空"); continue; }
                 if (!WidgetLayoutSpec.IsDeclarableSlot(sl.Slot))
                     Add(issues, "DP215", $"{at}.slot", $"未知槽位 '{sl.Slot}'（允许：{string.Join("/", WidgetLayoutSpec.DeclarableSlots)}）");
-                if (string.IsNullOrWhiteSpace(sl.Icon) || !WidgetLayoutSpec.IsAllowedIcon(sl.Icon))
+                if (string.IsNullOrWhiteSpace(sl.Icon) || !IsKnownIcon(sl.Icon, local))
                     Add(issues, "DP216", $"{at}.icon", $"未知图标别名 '{sl.Icon}'");
                 if (string.IsNullOrWhiteSpace(sl.CommandId))
                     Add(issues, "DP217", $"{at}.commandId", "必填");
@@ -124,7 +225,7 @@ public static class WidgetSpecLinter
                 var b = ui.TopButtons[i];
                 string at = $"ui.topButtons[{i}]";
                 if (b == null) { Add(issues, "DP220", at, "不能为空"); continue; }
-                if (string.IsNullOrWhiteSpace(b.Icon) || !WidgetLayoutSpec.IsAllowedIcon(b.Icon))
+                if (string.IsNullOrWhiteSpace(b.Icon) || !IsKnownIcon(b.Icon, local))
                     Add(issues, "DP221", $"{at}.icon", $"未知图标别名 '{b.Icon}'");
                 if (string.IsNullOrWhiteSpace(b.CommandId))
                     Add(issues, "DP222", $"{at}.commandId", "必填");
@@ -230,7 +331,7 @@ public static class WidgetSpecLinter
                 if ((type == "toggle" || type == "input") && bind.Length == 0
                     && string.IsNullOrWhiteSpace(e.Key))
                     Add(issues, "DP417", eat, $"{type} 控件需要 key 或 bind");
-                if (!string.IsNullOrWhiteSpace(e.Icon) && !WidgetLayoutSpec.IsAllowedIcon(e.Icon))
+                if (!string.IsNullOrWhiteSpace(e.Icon) && !IsKnownIcon(e.Icon, LocalIconAliases(m)))
                     Add(issues, "DP418", $"{eat}.icon", $"未知图标别名 '{e.Icon}'");
             }
         }
@@ -302,6 +403,70 @@ public static class WidgetSpecLinter
         return true;
     }
 
+    /// <summary>包级资源审计（目录形态）：清点 assets/ 下全部文件并校验配额、扩展名与引用存在性。</summary>
+    public static List<LintIssue> ValidateDirectoryAssets(string dir, WidgetPackageManifest m)
+    {
+        var files = new Dictionary<string, long>(StringComparer.Ordinal);
+        string assetsDir = Path.Combine(dir, "assets");
+        if (Directory.Exists(assetsDir))
+        {
+            foreach (var file in Directory.EnumerateFiles(assetsDir, "*", SearchOption.AllDirectories))
+            {
+                string rel = "assets/" + Path.GetRelativePath(assetsDir, file).Replace('\\', '/');
+                long len = 0;
+                try { len = new FileInfo(file).Length; } catch { /* 读取失败按 0 计 */ }
+                files[rel] = len;
+            }
+        }
+        return ValidateAssetTree(m, files);
+    }
+
+    /// <summary>包级资源审计（zip 形态）：清点 zip 内 assets/** 条目并校验配额、扩展名与引用存在性。</summary>
+    public static List<LintIssue> ValidateZipAssets(string zipPath, WidgetPackageManifest m)
+    {
+        var files = new Dictionary<string, long>(StringComparer.Ordinal);
+        try
+        {
+            using var zip = ZipFile.OpenRead(zipPath);
+            foreach (var e in zip.Entries)
+            {
+                string name = e.FullName.Replace('\\', '/');
+                if (name.EndsWith('/')) continue;
+                if (!name.StartsWith(WidgetAssetRef.RootPrefix, StringComparison.Ordinal)) continue;
+                files[name] = e.Length;
+            }
+        }
+        catch
+        {
+            return new List<LintIssue>();
+        }
+        return ValidateAssetTree(m, files);
+    }
+
+    private static List<LintIssue> ValidateAssetTree(WidgetPackageManifest m, IReadOnlyDictionary<string, long> files)
+    {
+        var issues = new List<LintIssue>();
+        if (files.Count > WidgetAssetLimits.MaxFiles)
+            Add(issues, "DP509", "assets", $"资源文件数 {files.Count} 超过上限 {WidgetAssetLimits.MaxFiles}");
+        long total = 0;
+        foreach (var kv in files.OrderBy(k => k.Key, StringComparer.Ordinal))
+        {
+            total += kv.Value;
+            if (!WidgetAssetRef.HasAllowedExtension(kv.Key))
+                Add(issues, "DP503", kv.Key, $"不支持的资源类型 '{Path.GetExtension(kv.Key)}'（允许：{string.Join(" / ", WidgetAssetLimits.AllowedExtensions)}）");
+            else if (!WidgetAssetRef.TryNormalize(kv.Key, out _, out string reason))
+                Add(issues, "DP501", kv.Key, reason);
+            if (kv.Value > WidgetAssetLimits.MaxFileBytes)
+                Add(issues, "DP509", kv.Key, $"资源文件 {kv.Value} 字节超过单文件上限 {WidgetAssetLimits.MaxFileBytes}");
+        }
+        if (total > WidgetAssetLimits.MaxTotalBytes)
+            Add(issues, "DP509", "assets", $"资源总量 {total} 字节超过上限 {WidgetAssetLimits.MaxTotalBytes}");
+        foreach (var reference in CollectAssetRefs(m))
+            if (!files.ContainsKey(reference))
+                Add(issues, "DP502", reference, $"引用的资源 '{reference}' 在包内不存在");
+        return issues;
+    }
+
     /// <summary>从路径（manifest.json / 插件目录 / .zip 包）加载并校验，返回结构化问题列表。</summary>
     public static List<LintIssue> LintPathIssues(string path, out string subject)
     {
@@ -317,7 +482,11 @@ public static class WidgetSpecLinter
                     Add(issues, "DP701", "", "目录缺少 manifest.json");
                     return issues;
                 }
-                return LintJsonIssues(File.ReadAllText(manifestPath));
+                string json = File.ReadAllText(manifestPath);
+                issues.AddRange(LintJsonIssues(json));
+                var manifest = TryDeserialize(json);
+                if (manifest != null) issues.AddRange(ValidateDirectoryAssets(path, manifest));
+                return issues;
             }
             if (!File.Exists(path))
             {
@@ -326,17 +495,45 @@ public static class WidgetSpecLinter
             }
             if (path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
             {
-                var contents = WidgetPackageReader.Read(path);
-                if (string.IsNullOrWhiteSpace(contents.Manifest.Id)) contents.Manifest.Id = Path.GetFileNameWithoutExtension(path);
-                return ValidateIssues(contents.Manifest);
+                using var zip = ZipFile.OpenRead(path);
+                var entry = zip.GetEntry(WidgetPackageReader.ManifestEntry);
+                if (entry == null)
+                {
+                    Add(issues, "DP703", "", "package missing manifest.json");
+                    return issues;
+                }
+                using var reader = new StreamReader(entry.Open(), Encoding.UTF8);
+                string json = reader.ReadToEnd();
+                issues.AddRange(LintJsonIssues(json));
+                var manifest = TryDeserialize(json);
+                if (manifest != null)
+                {
+                    if (string.IsNullOrWhiteSpace(manifest.Id)) manifest.Id = Path.GetFileNameWithoutExtension(path);
+                    issues.AddRange(ValidateZipAssets(path, manifest));
+                }
+                return issues;
             }
-            return LintJsonIssues(File.ReadAllText(path));
+            string text = File.ReadAllText(path);
+            issues.AddRange(LintJsonIssues(text));
+            var fileManifest = TryDeserialize(text);
+            if (fileManifest != null)
+            {
+                string dir = Path.GetDirectoryName(Path.GetFullPath(path)) ?? ".";
+                issues.AddRange(ValidateDirectoryAssets(dir, fileManifest));
+            }
+            return issues;
         }
         catch (Exception ex)
         {
             Add(issues, "DP703", "", $"读取失败: {ex.Message}");
             return issues;
         }
+    }
+
+    private static WidgetPackageManifest? TryDeserialize(string json)
+    {
+        try { return JsonSerializer.Deserialize(json, PackageJsonContext.Default.WidgetPackageManifest); }
+        catch { return null; }
     }
 
     public static List<LintIssue> LintJsonIssues(string json)

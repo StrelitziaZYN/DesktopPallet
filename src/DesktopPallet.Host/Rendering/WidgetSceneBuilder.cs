@@ -73,6 +73,10 @@ internal static class WidgetSceneBuilder
                     string units = (fe.Units ?? "").Trim().ToLowerInvariant();
                     bool frac = units == "cell";
                     bool physPx = units == "px";
+                    string etype = (fe.Type ?? "").Trim().ToLowerInvariant();
+                    string rawAsset = (fe.Asset ?? "").Trim();
+                    string asset = WidgetAssetRef.TryNormalize(rawAsset, out string normalizedAsset, out _) ? normalizedAsset : "";
+                    bool isImage = etype == "image" || ((etype.Length == 0 || etype == "auto") && asset.Length > 0);
                     sceneElements.Add(new WidgetSceneElement
                     {
                         X = fe.X, Y = fe.Y, W = fe.W, H = fe.H,
@@ -99,6 +103,11 @@ internal static class WidgetSceneBuilder
                         Tone = fe.Tone ?? "",
                         Options = fe.Options,
                         ValueSuffix = fe.ValueSuffix ?? "",
+                        Type = isImage ? "image" : etype,
+                        Asset = asset,
+                        Fit = NormalizeFit(fe.Fit),
+                        Tint = NormalizeTint(fe.Tint),
+                        Opacity = (float)Math.Clamp(double.IsFinite(fe.Opacity) ? fe.Opacity : 1.0, 0.0, 1.0),
                     });
                 }
             }
@@ -134,6 +143,18 @@ internal static class WidgetSceneBuilder
             });
         }
         return items;
+    }
+
+    private static string NormalizeFit(string? fit)
+    {
+        string s = (fit ?? "").Trim().ToLowerInvariant();
+        return s is "contain" or "cover" or "stretch" ? s : "contain";
+    }
+
+    private static string NormalizeTint(string? tint)
+    {
+        string s = (tint ?? "").Trim().ToLowerInvariant();
+        return s is "text" or "muted" or "accent" or "error" ? s : "";
     }
 
     /// <summary>

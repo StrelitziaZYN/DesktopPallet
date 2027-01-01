@@ -84,7 +84,22 @@
 | `DP415` | list 控件缺少 bind | list 控件必须声明数据源绑定 |
 | `DP416` | button 控件缺少 action | button 控件必须声明 action 命令 |
 | `DP417` | toggle/input 控件缺少 key 或 bind | 声明 key 或 bind 其一 |
-| `DP418` | 对话框元素 icon 未知 | 使用规范图标别名或 glyph:XXXX 形式 |
+| `DP418` | 对话框元素 icon 未知 | 使用规范图标别名、清单 icons 中声明的别名，或 glyph:XXXX 形式 |
+
+## 资源与图片元素（DP5xx）
+
+| 错误码 | 含义 | 修复提示 |
+| ---- | ---- | ---- |
+| `DP501` | 资源路径非法 | 引用 assets/ 下的相对路径（正斜杠、无 ..、无盘符），扩展名在图片白名单内 |
+| `DP502` | 资源文件不存在 | 在包内 assets/ 下补齐该文件，或修正引用路径 |
+| `DP503` | 资源类型不支持 | R1 仅支持 .png/.jpg/.jpeg/.bmp/.webp 图片资源 |
+| `DP504` | 元素 type 未知 | 元素 type 仅支持空 / auto / image |
+| `DP505` | image 元素缺少 asset | type=image 时必须声明 asset（assets/ 下的图片路径），非 image 元素不得声明 asset |
+| `DP506` | 图片 fit 取值非法 | fit 仅支持空 / contain / cover / stretch |
+| `DP507` | 图片 tint 令牌未知 | tint 仅支持空 / text / muted / accent / error |
+| `DP508` | 元素 opacity 越界 | opacity 取值 [0, 1]（默认 1） |
+| `DP509` | 包内资源超过配额 | 资源数量 ≤128、单文件 ≤8MB、总计 ≤32MB，精简资源 |
+| `DP510` | icons 键非法 | icons 的别名键须满足 ^[A-Za-z0-9][A-Za-z0-9._-]*$ |
 
 ## provider（DP6xx）
 

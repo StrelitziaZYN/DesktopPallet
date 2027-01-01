@@ -32,4 +32,7 @@ internal interface IWidgetComponent : IDisposable
     string Version { get; }
     /// <summary>该实例当前占用的脚本 runtime 内存（字节）；内置/非脚本组件为 0。</summary>
     long MemoryBytes { get; }
+
+    /// <summary>组件所属包（zip 或开发目录）的只读资源存储（R1）；图片元素按 asset 引用从中取图。</summary>
+    PackageAssetStore? Assets { get; }
 }

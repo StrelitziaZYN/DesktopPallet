@@ -8,6 +8,7 @@
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | ---- | ---- | ---- | ---- | ---- |
 | `texts` | object | 否 |  | 规范 v2.2 增量：插件声明式文案表（状态词、模板与应用显示名），核心只保留结构化 key 与中性兜底；值支持 {var} 占位符 |
+| `icons` | object | 否 |  | R1 增量：图标别名表（别名 → 包内 assets/ 图片路径）；插件可声明自有别名，内置图标包同样以此提供通用图标 |
 | `id` | string | 是 | pattern `^[A-Za-z0-9][A-Za-z0-9._-]*$` | 组件唯一 id，例如 dp.media-control |
 | `name` | string | 是 | minLength 1 |  |
 | `description` | string | 否 |  |  |
@@ -161,6 +162,11 @@
 | `control` | string |  |  | 通用控件语义：toggle/button/status/radio/input/date/label/dropdown |
 | `options` | array<string> |  |  | dropdown 候选项 |
 | `valueSuffix` | string |  |  | 值字段常驻后缀 |
+| `type` | enum |  | 取值： / auto / image | 元素视觉类型（R1）：空/auto 为原有语义元素；image 为图片元素（声明 asset 时缺省亦按 image 解释） |
+| `asset` | string |  | pattern `^assets/` | 图片元素引用的包内图片资源相对路径（R1，如 assets/face.png） |
+| `fit` | enum |  | 取值： / contain / cover / stretch | 图片适配方式（R1）：contain 等比完整可见（默认）/ cover 等比裁切填满 / stretch 拉伸填满 |
+| `tint` | enum |  | 取值： / text / muted / accent / error | 图片着色令牌（R1）：按宿主主题语义色对图片做正片叠底着色，随主题切换重新取图 |
+| `opacity` | number |  | min 0；max 1；默认 1 | 元素不透明度（R1，0..1，默认 1） |
 
 ## `frameSlot`
 

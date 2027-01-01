@@ -63,6 +63,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     private const long ToastFadeMs = 250;
     private const int AnimationIntervalMs = 15;
     private const int HoverAnimationIntervalMs = 15;
+    /// <summary>包内图片资源解码目标边长（像素，R1 统一上限）：超出时等比缩小，缺失变体时回退基础文件。</summary>
+    private const int AssetDecodeSizePx = 512;
     private bool _spinTimerOn;
     private string _toastText = "";
     private float _toastOpacity;
@@ -597,6 +599,9 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         if (before != _isLight)
         {
             Log($"theme-change: {mode} -> {(_isLight ? "light" : "dark")}");
+            // 图片元素的主题变体与着色令牌随主题变化：重建场景资源键并按新键请求位图。
+            UpdateLayout();
+            RequestVisibleIcons();
             RenderNow("theme");
         }
     }
@@ -801,6 +806,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 WidgetFolderScope.Manifest?.Ui?.EmptyText ?? "");
         }
         _scene.Items = items;
+        ResolveSceneAssets(items);
         // 功能区标准单元格网格：按每个元素声明的 spanCols/spanRows 行优先落位；1×1 时与旧铺格逐项一致
         WidgetSceneBuilder.ApplyGrid(_scene, items);
         WidgetSceneBuilder.ApplyExtensionButtons(_scene, _externalFrame ?? new WidgetFrame());
@@ -1195,7 +1201,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                       .Append(',').Append(e.ListRowHeight.ToString("0.##"))
                       .Append(',').Append(e.TextOverflow)
                       .Append(',').Append(e.Control)
-                      .Append(',').Append(e.Options is { Count: > 0 } ? string.Join('/', e.Options) : "");
+                      .Append(',').Append(e.Options is { Count: > 0 } ? string.Join('/', e.Options) : "")
+                      .Append('|').Append(e.IsImage ? 1 : 0).Append('|').Append(e.AssetKey)
+                      .Append('|').Append(e.Fit).Append('|').Append(e.Tint)
+                      .Append('|').Append(e.Opacity.ToString("0.##"));
             sb.Append('~').Append(_renderer != null && _renderer.HasBitmap(it.CoverPath.Length > 0 ? it.CoverPath : it.Path) ? 1 : 0);
         }
         return sb.ToString();
@@ -1462,6 +1471,61 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         return spans;
     }
 
+    /// <summary>
+    /// 解析场景图片元素（R1）：按包资源存储与当前 DPI/主题选取变体，生成位图缓存键与着色 RGB。
+    /// 无包资源存储（内置内容/对话框）或资源无效时清空键，渲染端按缺失处理，不影响其它元素。
+    /// </summary>
+    private void ResolveSceneAssets(List<WidgetSceneItem> items)
+    {
+        var store = _external?.Assets;
+        string pkg = _external?.Descriptor.Id ?? "";
+        foreach (var item in items)
+        {
+            if (item.Elements == null) continue;
+            foreach (var el in item.Elements)
+            {
+                if (!el.IsImage) continue;
+                el.AssetKey = "";
+                el.ResolvedAsset = "";
+                el.AssetTintRgb = 0;
+                if (store == null || el.Asset.Length == 0) continue;
+                string? resolved = store.ResolveVariant(el.Asset, _dpiScale, _isLight);
+                if (resolved == null) continue;
+                uint tint = ResolveTintRgb(el.Tint);
+                el.ResolvedAsset = resolved;
+                el.AssetTintRgb = tint;
+                el.AssetKey = $"asset:{pkg}:{resolved}:{(tint == 0 ? "none" : tint.ToString("X6"))}";
+            }
+        }
+    }
+
+    private uint ResolveTintRgb(string tint)
+    {
+        switch ((tint ?? "").Trim().ToLowerInvariant())
+        {
+            case "text": return _isLight ? 0x1B1B1Bu : 0xFFFFFFu;
+            case "muted": return _isLight ? 0x5B616Bu : 0xA9B0BCu;
+            case "accent": return ((uint)_scene.AccentR << 16) | ((uint)_scene.AccentG << 8) | _scene.AccentB;
+            case "error": return _isLight ? 0xC42B1Cu : 0xFF99A4u;
+            default: return 0;
+        }
+    }
+
+    private void RequestAssetIcon(WidgetSceneElement el)
+    {
+        if (el.AssetKey.Length == 0 || el.ResolvedAsset.Length == 0) return;
+        var store = _external?.Assets;
+        if (store == null) return;
+        if (_requested.Contains(el.AssetKey) || _failed.Contains(el.AssetKey)) return;
+        _requested.Add(el.AssetKey);
+        _diag.IconsRequested++;
+        string key = el.AssetKey;
+        string resolved = el.ResolvedAsset;
+        uint tint = el.AssetTintRgb;
+        _iconLoader.EnqueueAsset(key, () => store.Read(resolved) ?? Array.Empty<byte>(),
+            AssetDecodeSizePx, tint, OnIconLoaded);
+    }
+
     private void RequestVisibleIcons()
     {
         int total = _scene.Items.Count;
@@ -1480,6 +1544,11 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             float bottom = top + p.SpanRows * cellH;
             if (bottom <= viewTop + 0.5f || top >= viewBottom - 0.5f) continue;
             var sceneItem = _scene.Items[p.Index];
+            if (sceneItem.Elements != null)
+            {
+                for (int e = 0; e < sceneItem.Elements.Count; e++)
+                    if (sceneItem.Elements[e].IsImage) RequestAssetIcon(sceneItem.Elements[e]);
+            }
             if (sceneItem.Entry != null) RequestIcon(sceneItem.Entry);
             else if (!string.IsNullOrEmpty(sceneItem.CoverPath))
             {
@@ -1562,6 +1631,14 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                     _diag.IconsLoaded++;
                     changed = true;
                 }
+            }
+            else if (update.IsAsset)
+            {
+                // 包内图片资源解码/读取失败：记一次失败并保留占位（不重试，不回退 Shell）。
+                _failed.Add(update.Path);
+                _diag.IconsFailed++;
+                if (_diag.Errors.Count < 40)
+                    _diag.Errors.Add($"asset-fail: {Path.GetFileName(update.Path)} hr=0x{update.HResult:X8}");
             }
             else if (update.Kind == ShellImageKind.ThumbnailOnly)
             {

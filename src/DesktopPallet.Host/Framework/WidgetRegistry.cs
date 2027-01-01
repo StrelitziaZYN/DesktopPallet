@@ -33,6 +33,8 @@ internal sealed class WidgetRegistry : IDisposable
         /// 非空时宿主拉起 provider-host.exe 并传 --module &lt;id&gt;，与 native 同走 ExternalProvider 管道。
         /// </summary>
         public string? ModuleId { get; init; }
+        /// <summary>包级只读资源存储（R1，zip 或开发目录）；实例窗口按 asset 引用读取图片。</summary>
+        public PackageAssetStore? Assets { get; init; }
     }
 
     private readonly Dictionary<string, PackageTemplate> _templates = new(StringComparer.OrdinalIgnoreCase);
@@ -115,6 +117,13 @@ internal sealed class WidgetRegistry : IDisposable
                 return;
             }
             if (RejectLintErrors(manifest, name)) return;
+            var assetIssues = WidgetSpecLinter.ValidateZipAssets(packagePath, manifest);
+            if (assetIssues.Count > 0)
+            {
+                foreach (var e in assetIssues) _errors.Add($"{name}: {e}");
+                _log($"package {name} rejected by asset audit: {string.Join("; ", assetIssues)}");
+                return;
+            }
 
             var provider = ResolveProvider(manifest, name, zipEntry => ReadZipEntry(packagePath, zipEntry));
             if (provider.Rejected) return;
@@ -123,6 +132,7 @@ internal sealed class WidgetRegistry : IDisposable
                 Manifest = manifest,
                 ProviderExePath = provider.ExePath,
                 ModuleId = provider.ModuleId,
+                Assets = PackageAssetStore.ForZip(packagePath),
             };
             // 实例由 ExternalProvider 按需创建（provider-host 或包内 provider.exe）。
             _log($"widget loaded: {manifest.Id} ({manifest.Kind}) {TierOf(provider.ModuleId, provider.ExePath)}-provider from {packagePath}");
@@ -158,6 +168,13 @@ internal sealed class WidgetRegistry : IDisposable
                 return;
             }
             if (RejectLintErrors(manifest, dirName)) return;
+            var assetIssues = WidgetSpecLinter.ValidateDirectoryAssets(dir, manifest);
+            if (assetIssues.Count > 0)
+            {
+                foreach (var e in assetIssues) _errors.Add($"{dirName}: {e}");
+                _log($"dev widget {dirName} rejected by asset audit: {string.Join("; ", assetIssues)}");
+                return;
+            }
 
             var provider = ResolveProvider(manifest, dirName,
                 rel => File.Exists(Path.Combine(dir, rel)) ? File.ReadAllBytes(Path.Combine(dir, rel)) : null);
@@ -167,6 +184,7 @@ internal sealed class WidgetRegistry : IDisposable
                 Manifest = manifest,
                 ProviderExePath = provider.ExePath,
                 ModuleId = provider.ModuleId,
+                Assets = PackageAssetStore.ForDirectory(dir),
             };
             _log($"widget loaded: {manifest.Id} ({manifest.Kind}) {TierOf(provider.ModuleId, provider.ExePath)}-provider from {manifestPath}");
         }
@@ -208,7 +226,7 @@ internal sealed class WidgetRegistry : IDisposable
             tpl.Manifest.Version, tier, _hostContext.DpiScale, _hostContext.Theme, log,
             instanceId: cfg.Id, moduleId: tpl.ModuleId ?? "");
         var adapter = new WidgetProviderAdapter(ext, descriptor, tpl.Manifest.Version, tier,
-            cfg.Columns, cfg.Rows, _hostContext.DpiScale, _hostContext.Theme);
+            cfg.Columns, cfg.Rows, _hostContext.DpiScale, _hostContext.Theme, tpl.Assets);
         ext.EffectRequested += e => { e.InstanceId = cfg.Id; adapter.RequestEffect(e); };
         IWidgetComponent cmp = adapter;
         log($"external provider started: {descriptor.Id} instance={cfg.Id} ({tier})");

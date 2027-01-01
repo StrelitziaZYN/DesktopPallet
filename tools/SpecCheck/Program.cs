@@ -36,6 +36,9 @@ internal static class Program
         CompareEnum(schema, failures, "provider.kind", "properties.provider.properties.kind.enum", WidgetSpecVocabulary.ProviderKinds);
         CompareEnum(schema, failures, "iconAlias", "$defs.iconAlias.anyOf.0.enum", WidgetLayoutSpec.AllowedIcons);
         CompareEnum(schema, failures, "cellAnchor", "$defs.cellAnchor.enum", WidgetLayoutSpec.AllowedCellAnchors);
+        CompareEnum(schema, failures, "frameElement.type", "$defs.frameElement.properties.type.enum", WidgetSpecVocabulary.ElementTypes);
+        CompareEnum(schema, failures, "frameElement.fit", "$defs.frameElement.properties.fit.enum", WidgetSpecVocabulary.ImageFits);
+        CompareEnum(schema, failures, "frameElement.tint", "$defs.frameElement.properties.tint.enum", WidgetSpecVocabulary.ImageTintTokens);
 
         // 2. optionsSource 由白名单改为点分标识符 pattern
         var opt = Resolve(schema, "$defs.settingField.properties.optionsSource");
@@ -93,7 +96,7 @@ internal static class Program
 
         if (failures.Count == 0)
         {
-            Console.WriteLine($"speccheck ok: {used.Count} lint codes, 6 enums, 2 generated docs{(write ? " (written)" : "")}");
+            Console.WriteLine($"speccheck ok: {used.Count} lint codes, 9 enums, 2 generated docs{(write ? " (written)" : "")}");
             return 0;
         }
         Console.Error.WriteLine($"speccheck failed: {failures.Count} problem(s)");
@@ -196,7 +199,7 @@ internal static class Program
             ("DP2", "ui 与内容原语（DP2xx）"),
             ("DP3", "settings（DP3xx）"),
             ("DP4", "dialogs（DP4xx）"),
-            ("DP5", "zones（DP5xx）"),
+            ("DP5", "资源与图片元素（DP5xx）"),
             ("DP6", "provider（DP6xx）"),
             ("DP7", "文件读取与解析（DP7xx）"),
             ("CLI", "命令行（CLIxxx）"),

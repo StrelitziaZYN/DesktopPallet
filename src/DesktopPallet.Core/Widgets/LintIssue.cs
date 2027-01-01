@@ -20,7 +20,7 @@ public sealed record LintIssueInfo(string Code, string Title, string Hint);
 
 /// <summary>
 /// 校验错误码目录（唯一真相源）。分段：DP1xx manifest 顶层｜DP2xx ui 静态帧（items/elements/slots/topButtons）｜
-/// DP3xx settings｜DP4xx dialogs｜DP6xx provider｜DP7xx 文件读取与解析。
+/// DP3xx settings｜DP4xx dialogs｜DP5xx 资源与图片元素｜DP6xx provider｜DP7xx 文件读取与解析。
 /// 新增规则必须同时在此登记，SpecCheck 会校验 linter 中出现的每个 DP 码都在目录内。
 /// </summary>
 public static class LintIssueCatalog
@@ -92,7 +92,18 @@ public static class LintIssueCatalog
         new("DP415", "list 控件缺少 bind", "list 控件必须声明数据源绑定"),
         new("DP416", "button 控件缺少 action", "button 控件必须声明 action 命令"),
         new("DP417", "toggle/input 控件缺少 key 或 bind", "声明 key 或 bind 其一"),
-        new("DP418", "对话框元素 icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP418", "对话框元素 icon 未知", "使用规范图标别名、清单 icons 中声明的别名，或 glyph:XXXX 形式"),
+
+        new("DP501", "资源路径非法", "引用 assets/ 下的相对路径（正斜杠、无 ..、无盘符），扩展名在图片白名单内"),
+        new("DP502", "资源文件不存在", "在包内 assets/ 下补齐该文件，或修正引用路径"),
+        new("DP503", "资源类型不支持", "R1 仅支持 .png/.jpg/.jpeg/.bmp/.webp 图片资源"),
+        new("DP504", "元素 type 未知", "元素 type 仅支持空 / auto / image"),
+        new("DP505", "image 元素缺少 asset", "type=image 时必须声明 asset（assets/ 下的图片路径），非 image 元素不得声明 asset"),
+        new("DP506", "图片 fit 取值非法", "fit 仅支持空 / contain / cover / stretch"),
+        new("DP507", "图片 tint 令牌未知", "tint 仅支持空 / text / muted / accent / error"),
+        new("DP508", "元素 opacity 越界", "opacity 取值 [0, 1]（默认 1）"),
+        new("DP509", "包内资源超过配额", "资源数量 ≤128、单文件 ≤8MB、总计 ≤32MB，精简资源"),
+        new("DP510", "icons 键非法", "icons 的别名键须满足 ^[A-Za-z0-9][A-Za-z0-9._-]*$"),
 
         new("DP601", "provider.kind 未知", "允许 declarative / native / module"),
         new("DP602", "provider.file 缺失", "kind 非 declarative 时必须声明包内实现文件路径"),
@@ -134,6 +145,15 @@ public static class WidgetSpecVocabulary
         { "media.sessions", "selectedApp", "folderPath", "showHidden", "perf.items" };
 
     public static readonly string[] ProviderKinds = { "declarative", "native", "module" };
+
+    /// <summary>元素视觉类型（R1）：空 / auto = 原有语义元素；image = 图片元素。</summary>
+    public static readonly string[] ElementTypes = { "", "auto", "image" };
+
+    /// <summary>图片元素的适配方式（R1）。</summary>
+    public static readonly string[] ImageFits = { "", "contain", "cover", "stretch" };
+
+    /// <summary>图片元素的着色令牌（R1，对应宿主主题语义色）。</summary>
+    public static readonly string[] ImageTintTokens = { "", "text", "muted", "accent", "error" };
 
     /// <summary>optionsSource 合法形式（点分标识符）。</summary>
     public const string OptionSourcePattern = "^[A-Za-z][A-Za-z0-9]*(\\.[A-Za-z0-9]+)*$";

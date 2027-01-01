@@ -164,18 +164,22 @@ internal sealed partial class WidgetRenderer : IDisposable
     private readonly string _iconFont;
     private readonly string _textFont;
 
-    private static string ResolveFont(IDWriteFactory factory, string preferred, string fallback)
+    private static string ResolveFont(IDWriteFactory factory, params string[] candidates)
     {
         try
         {
             using var collection = factory.GetSystemFontCollection(false);
-            if (collection != null && collection.FindFamilyName(preferred, out _)) return preferred;
+            if (collection != null)
+            {
+                for (int i = 0; i < candidates.Length; i++)
+                    if (collection.FindFamilyName(candidates[i], out _)) return candidates[i];
+            }
         }
         catch
         {
             // 字体枚举失败时直接回退
         }
-        return fallback;
+        return candidates.Length > 0 ? candidates[candidates.Length - 1] : "";
     }
 
     public int Width { get; private set; }
@@ -195,8 +199,8 @@ internal sealed partial class WidgetRenderer : IDisposable
         _pool = _surface.Pool;
         _dc = _surface.Dc;
         _iconFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyIcons, Fluent2.FontFamilyIconsFallback);
-        _textFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyText, Fluent2.FontFamilyFallback);
-        InitInfo = $"{_surface.InitInfo}; chrome=2/5-grid";
+        _textFont = ResolveFont(_pool.DWriteFactory, Fluent2.TextFontCandidates);
+        InitInfo = $"{_surface.InitInfo}; chrome=2/5-grid; textFont={_textFont}";
     }
 
     /// <summary>保证合成画布不小于指定尺寸；返回是否重建了交换链目标（重建后调用方需立即补一帧，避免空白帧闪烁）。</summary>
@@ -877,6 +881,41 @@ internal sealed partial class WidgetRenderer : IDisposable
                 void DrawElement(WidgetSceneItem item, WidgetSceneElement el, float itemX, float itemY, float itemW, float itemH,
                     int itemIndex, int elIndex)
                 {
+                    // 图片元素（R1）：按资源位图缓存键绘制包内图片（contain / cover / stretch），不继承条目语义内容。
+                    if (el.IsImage)
+                    {
+                        dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
+                        if (!string.IsNullOrEmpty(el.AssetKey) && _bitmaps.TryGetValue(el.AssetKey, out var abmp))
+                        {
+                            float bw = abmp.Size.Width, bh = abmp.Size.Height;
+                            if (bw > 0.5f && bh > 0.5f && itemW > 0.5f && itemH > 0.5f)
+                            {
+                                float alpha = Math.Clamp(el.Opacity, 0f, 1f);
+                                if (el.Fit == "stretch")
+                                {
+                                    dc.DrawBitmap(abmp, new Rect(itemX, itemY, itemW, itemH), alpha,
+                                        BmpInterp.Linear, new Rect(0f, 0f, bw, bh));
+                                }
+                                else if (el.Fit == "cover")
+                                {
+                                    float fs = Math.Max(itemW / bw, itemH / bh);
+                                    float sw = itemW / fs, sh = itemH / fs;
+                                    dc.DrawBitmap(abmp, new Rect(itemX, itemY, itemW, itemH), alpha,
+                                        BmpInterp.Linear, new Rect((bw - sw) / 2f, (bh - sh) / 2f, sw, sh));
+                                }
+                                else
+                                {
+                                    float fs = Math.Min(itemW / bw, itemH / bh);
+                                    float dw = bw * fs, dh = bh * fs;
+                                    dc.DrawBitmap(abmp,
+                                        new Rect(itemX + (itemW - dw) / 2f, itemY + (itemH - dh) / 2f, dw, dh),
+                                        alpha, BmpInterp.Linear, new Rect(0f, 0f, bw, bh));
+                                }
+                            }
+                        }
+                        dc.PopAxisAlignedClip();
+                        return;
+                    }
                     // 清单行：插件只声明固定高度（字号倍数）与内容，宿主按声明顺序紧挨排列并垂直居中文本。
                     if (el.ListRowHeight > 0f)
                     {
