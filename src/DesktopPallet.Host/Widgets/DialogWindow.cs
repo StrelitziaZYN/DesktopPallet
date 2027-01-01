@@ -49,6 +49,31 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
     private const uint CaretTimerId = 3;
     private const int CaretTimerIntervalMs = 530;
 
+    /// <summary>
+    /// 对话框壳层状态：窗口尺寸、主题、指针位置与输入区文案。
+    /// 画面全部由统一帧管线（WidgetFrame → WidgetRenderer）输出，本状态不再承载任何渲染布局。
+    /// </summary>
+    private sealed class DialogState
+    {
+        public int Width { get; set; }
+        public int Height { get; set; }
+        public float Scale { get; set; } = 1f;
+        public bool IsLight { get; set; } = true;
+        public byte AccentR { get; set; } = 0x00;
+        public byte AccentG { get; set; } = 0x67;
+        public byte AccentB { get; set; } = 0xC0;
+        public string Title { get; set; } = "";
+        public string Label { get; set; } = "";
+        public string Placeholder { get; set; } = "";
+        public string Hint { get; set; } = "";
+        public string Error { get; set; } = "";
+        public bool ShowBrowse { get; set; } = true;
+        public int HoverButton { get; set; } = TrayButton.None;
+        public int PressedButton { get; set; } = TrayButton.None;
+        public int PointerX { get; set; } = -1;
+        public int PointerY { get; set; } = -1;
+    }
+
     private static readonly Dictionary<IntPtr, DialogWindow> Instances = new();
     private static Win32.WndProc? _classProc;
     private static bool _classRegistered;
@@ -58,7 +83,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
     private readonly bool _quitOnDestroy;
     private readonly WidgetManagerContext? _manager;
     private readonly ConfigStore _store = new();
-    private readonly DialogScene _scene = new();
+    private readonly DialogState _state = new();
     private readonly WidgetManagerScene _managerScene = new();
     // 统一渲染管线：组件管理模式由内置声明式组件产出内容帧，经托盘渲染器（WidgetRenderer）整帧绘制与命中。
     private WidgetRenderer? _widgetRenderer;
@@ -184,11 +209,11 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         try { themeMode = ThemeModes.Normalize(_store.Load().ThemeMode); } catch { }
         // 主题解析唯一来源：ThemeService 统一给出深浅色与强调色快照。
         var theme = ThemeService.Shared.Resolve(themeMode);
-        _scene.IsLight = theme.IsLight;
-        _scene.AccentR = theme.AccentR;
-        _scene.AccentG = theme.AccentG;
-        _scene.AccentB = theme.AccentB;
-        _scene.Scale = _scale;
+        _state.IsLight = theme.IsLight;
+        _state.AccentR = theme.AccentR;
+        _state.AccentG = theme.AccentG;
+        _state.AccentB = theme.AccentB;
+        _state.Scale = _scale;
         ThemeService.Shared.Changed += OnThemeChanged;
 
         // 8 区外延模型：窗口 = 整数个标准格的功能区 + 四边各 2/5 格外延；无标题栏。
@@ -240,22 +265,17 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 DialogMode.WidgetManager => "组件管理",
                 _ => FolderText("folder.title.change", "Change path"),
             };
-        _scene.Title = title;
-        _scene.TextsManifest = WidgetFolderScope.Manifest;
-        _scene.Label = mode == DialogMode.ProviderInput && inputOptions != null
+        _state.Title = title;
+        _state.Label = mode == DialogMode.ProviderInput && inputOptions != null
             ? inputOptions.Label : FolderText("folder.label", "Folder");
-        _scene.Placeholder = mode == DialogMode.ProviderInput && inputOptions != null
+        _state.Placeholder = mode == DialogMode.ProviderInput && inputOptions != null
             ? inputOptions.Placeholder : FolderText("folder.placeholder", "Enter folder path");
-        if (mode is DialogMode.ProviderInput or DialogMode.Calendar or DialogMode.About) _scene.ShowBrowse = false;
-        if (mode is DialogMode.Calendar or DialogMode.About) _scene.ShowChromeActions = false;
+        if (mode is DialogMode.ProviderInput or DialogMode.Calendar or DialogMode.About) _state.ShowBrowse = false;
         if (mode != DialogMode.WidgetManager)
         {
-            _scene.PrimaryText = mode == DialogMode.CreateTray
-                ? FolderText("folder.primary.create", "Create tray")
-                : FolderText("folder.primary.change", "Save path");
             // 更改路径（文件夹插件设置）不再显示提示行；仅创建托盘保留引导文案。
             if (mode == DialogMode.CreateTray)
-                _scene.Hint = FolderText("folder.hint.create", "Choose a folder in File Explorer to turn into a desktop tray");
+                _state.Hint = FolderText("folder.hint.create", "Choose a folder in File Explorer to turn into a desktop tray");
         }
 
         _hwnd = Win32.CreateWindowExW(exStyle, ClassName, title, style, x, y, winW, winH,
@@ -295,7 +315,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             if (w == null)
             {
                 _trayMissing = true;
-                _scene.Error = FolderText("folder.error.missing", "This tray no longer exists; it may have been closed.");
+                _state.Error = FolderText("folder.error.missing", "This tray no longer exists; it may have been closed.");
             }
             else
             {
@@ -305,7 +325,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         _editText = initial;
         _editCaret = initial.Length;
         _editSelectionStart = -1;
-        SyncEditScene();
 
         Win32.ShowWindow(_hwnd, Win32.SW_SHOW);
         Win32.UpdateWindow(_hwnd);
@@ -330,30 +349,29 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
 
     /// <summary>区 3 右上关闭按钮矩形：与托盘同源的 8 区外延几何（TrayChrome.Compute）。</summary>
     private System.Drawing.RectangleF CloseRect =>
-        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f).Close;
+        ExtWindowLayout.Chrome(_state.Width, _state.Height, _scale, _metrics, 0f).Close;
 
     // ---- ShellWindow 外延壳契约 ----
     protected override System.Drawing.RectangleF ContentRect =>
-        ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
+        ExtWindowLayout.FunctionRect(_state.Width, _state.Height, _metrics);
     protected override System.Drawing.RectangleF CloseButtonRect => CloseRect;
     protected override float CaptionHeight => _titleBarH;
     protected override ChromeLayout CurrentChrome =>
-        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f);
+        ExtWindowLayout.Chrome(_state.Width, _state.Height, _scale, _metrics, 0f);
 
     /// <summary>指针离开：回退光向、清除关闭按钮与所有控件悬停态。</summary>
     protected override void OnPointerLeave()
     {
         // 光向回退固定值：即使此前未命中任何控件，也需重绘清除最后一帧倾斜光。
-        if (_scene.PointerX != -1 || _scene.PointerY != -1)
+        if (_state.PointerX != -1 || _state.PointerY != -1)
         {
-            _scene.PointerX = -1;
-            _scene.PointerY = -1;
+            _state.PointerX = -1;
+            _state.PointerY = -1;
             Invalidate();
         }
         if (_closeHover)
         {
             _closeHover = false;
-            _scene.CloseHover = false;
             Invalidate();
         }
         if (_mode == DialogMode.WidgetManager)
@@ -372,9 +390,9 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             }
             return;
         }
-        if (_scene.HoverButton != TrayButton.None)
+        if (_state.HoverButton != TrayButton.None)
         {
-            _scene.HoverButton = TrayButton.None;
+            _state.HoverButton = TrayButton.None;
             Invalidate();
         }
     }
@@ -393,7 +411,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
     {
         try
         {
-            int dark = _scene.IsLight ? 0 : 1;
+            int dark = _state.IsLight ? 0 : 1;
             Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_USE_IMMERSIVE_DARK_MODE, ref dark, sizeof(int));
             // 【关键】关闭 DWM 系统圆角：系统圆角半径与自绘面板 CornerPanel 不同，
             // 会在圆角处产生灰色系统弧与自绘填充之间的月牙形空隙。窗口形状完全由
@@ -435,11 +453,9 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
 
     private void UpdateSceneLayout(int width, int height)
     {
-        _scene.Width = width;
-        _scene.Height = height;
-        _scene.Scale = _scale;
-        _scene.Metrics = _metrics;
-        _scene.TitleBarHeight = _titleBarH;
+        _state.Width = width;
+        _state.Height = height;
+        _state.Scale = _scale;
         if (_mode == DialogMode.WidgetManager)
         {
             // 两栏布局（左 3×3 / 右 3×4）：分栏框与可见行数同时作为组件内容与实例内容的行数口径，
@@ -457,17 +473,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
     }
 
     // ---------------- 自绘文本输入框（创建托盘 / 更改路径） ----------------
-
-    private void SyncEditScene()
-    {
-        string editText = _editText ?? "";
-        _scene.EditText = editText;
-        _scene.EditCaret = _editCaret;
-        _scene.EditSelectionStart = _editSelectionStart;
-        _scene.EditEmpty = editText.Length == 0;
-        _scene.EditFocused = _editFocused;
-        _scene.ShowCaret = _editFocused && _caretVisible;
-    }
 
     private void SyncCaretTimer(bool active)
     {
@@ -528,7 +533,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         _editText = _editText.Insert(caret, text);
         _editCaret = caret + text.Length;
         _editSelectionStart = -1;
-        _scene.Error = "";
+        _state.Error = "";
         ResetCaretBlink();
         Invalidate();
     }
@@ -552,7 +557,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         {
             return;
         }
-        _scene.Error = "";
+        _state.Error = "";
         ResetCaretBlink();
         Invalidate();
     }
@@ -775,10 +780,10 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             {
                 var (x, y) = ClientXY(lParam);
                 // 面板与按钮的 rimlight 光向随光标倾斜，光标每次移动都需重绘。
-                if (_scene.PointerX != x || _scene.PointerY != y)
+                if (_state.PointerX != x || _state.PointerY != y)
                 {
-                    _scene.PointerX = x;
-                    _scene.PointerY = y;
+                    _state.PointerX = x;
+                    _state.PointerY = y;
                     Invalidate();
                 }
                 // 区 3 右上角关闭按钮 hover 反馈
@@ -786,7 +791,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 if (closeHover != _closeHover)
                 {
                     _closeHover = closeHover;
-                    _scene.CloseHover = closeHover;
                     Invalidate();
                 }
                 if (_mode == DialogMode.Calendar)
@@ -826,9 +830,9 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 // 由帧渲染器按指针位置统一处理，这里只负责保存槽位状态与光标形状。
                 bool saveHover = SaveRect.Contains(x, y);
                 int hoverButton = saveHover ? TrayButton.BottomRight : TrayButton.None;
-                if (_scene.HoverButton != hoverButton)
+                if (_state.HoverButton != hoverButton)
                 {
-                    _scene.HoverButton = hoverButton;
+                    _state.HoverButton = hoverButton;
                     Invalidate();
                 }
                 string? editCmd = HitEditCommand(x, y);
@@ -846,7 +850,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 if (CloseRect.Contains(x, y))
                 {
                     _closePressed = true;
-                    _scene.ClosePressed = true;
                     Win32.SetCapture(_hwnd);
                     Invalidate();
                     return IntPtr.Zero;
@@ -926,8 +929,8 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 // 区 5 保存按钮：按下态跟踪，松开时同点命中才提交（与旧按压语义一致）。
                 if (SaveRect.Contains(x, y))
                 {
-                    _scene.PressedButton = TrayButton.BottomRight;
-                    _scene.HoverButton = TrayButton.BottomRight;
+                    _state.PressedButton = TrayButton.BottomRight;
+                    _state.HoverButton = TrayButton.BottomRight;
                     Win32.SetCapture(_hwnd);
                     Invalidate();
                 }
@@ -938,7 +941,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 if (_closePressed)
                 {
                     _closePressed = false;
-                    _scene.ClosePressed = false;
                     Win32.ReleaseCapture();
                     var (cx, cy) = ClientXY(lParam);
                     Invalidate();
@@ -967,14 +969,14 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     return IntPtr.Zero;
                 }
                 // 区 5 保存槽位：按下态跟踪，松开时同点命中才提交（与旧按压语义一致）。
-                int pressed = _scene.PressedButton;
-                _scene.PressedButton = TrayButton.None;
+                int pressed = _state.PressedButton;
+                _state.PressedButton = TrayButton.None;
                 if (pressed != TrayButton.None)
                 {
                     Win32.ReleaseCapture();
                     var (x, y) = ClientXY(lParam);
                     bool saveHover = SaveRect.Contains(x, y);
-                    _scene.HoverButton = saveHover ? TrayButton.BottomRight : TrayButton.None;
+                    _state.HoverButton = saveHover ? TrayButton.BottomRight : TrayButton.None;
                     Invalidate();
                     if (pressed == TrayButton.BottomRight && saveHover) Submit();
                 }
@@ -1107,15 +1109,14 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 }
                 break;
             case Win32.WM_CAPTURECHANGED:
-                if (_scene.PressedButton != TrayButton.None)
+                if (_state.PressedButton != TrayButton.None)
                 {
-                    _scene.PressedButton = TrayButton.None;
+                    _state.PressedButton = TrayButton.None;
                     Invalidate();
                 }
                 if (_closePressed)
                 {
                     _closePressed = false;
-                    _scene.ClosePressed = false;
                     Invalidate();
                 }
                 if (_calendarPressed.Length > 0)
@@ -1218,8 +1219,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         _editText = path;
         _editCaret = path.Length;
         _editSelectionStart = -1;
-        _scene.EditEmpty = false;
-        _scene.Error = "";
+        _state.Error = "";
         ResetCaretBlink();
         Invalidate();
     }
@@ -1277,7 +1277,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
 
     private void ShowError(string message)
     {
-        _scene.Error = message;
+        _state.Error = message;
         Invalidate();
     }
 
@@ -1405,10 +1405,10 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
     private void OnThemeChanged(ThemeService.ThemeState state)
     {
         if (_disposed) return;
-        _scene.IsLight = state.IsLight;
-        _scene.AccentR = state.AccentR;
-        _scene.AccentG = state.AccentG;
-        _scene.AccentB = state.AccentB;
+        _state.IsLight = state.IsLight;
+        _state.AccentR = state.AccentR;
+        _state.AccentG = state.AccentG;
+        _state.AccentB = state.AccentB;
         Invalidate();
     }
 

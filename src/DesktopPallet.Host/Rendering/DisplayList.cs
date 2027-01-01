@@ -49,7 +49,7 @@ internal readonly record struct DisplayEntry(
 /// <summary>Id 分段，避免托盘按钮（TrayButton）与对话框按钮 / 列表行相互串号。</summary>
 internal static class DisplayIds
 {
-    /// <summary>托盘与外延 chrome 按钮：直接使用 TrayButton / DialogButton 数值。</summary>
+    /// <summary>托盘与外延 chrome 按钮：直接使用 TrayButton 数值。</summary>
     public const int ButtonBase = 0;
     /// <summary>组件管理左侧组件行的基准 Id（+ 组件索引）。</summary>
     public const int ManagerComponentBase = 100000;
@@ -63,8 +63,6 @@ internal static class DisplayIds
     public const int ManagerInstanceBase = 200000;
     /// <summary>实例行「关闭/启动」的基准 Id（+ 实例索引）。</summary>
     public const int ManagerActionBase = 240000;
-    /// <summary>声明式对话框 dialogs[] 元素的基准 Id（+ 元素索引）。</summary>
-    public const int DialogElementBase = 400000;
     /// <summary>托盘内容条目的基准 Id（+ 条目索引），与 WidgetWindow.HitTestItem 同源。</summary>
     public const int TrayItemBase = 600000;
     /// <summary>托盘右侧滚动条命中带 Id（独立于按钮/内容条目段）。</summary>
@@ -228,7 +226,7 @@ internal sealed class DisplayList
 }
 
 /// <summary>
-/// 外延按钮悬浮/按下反馈的唯一绘制实现：供托盘（WidgetRenderer）与对话框（DialogRenderer）共用，
+/// 外延按钮悬浮/按下反馈的唯一绘制实现：供托盘（WidgetRenderer）与对话框共用，
 /// 取代两处各自的 DrawButtonBg / DrawButtonHover 局部函数。
 /// pressedFill=false 时按下态交给 DrawButtonBg 的填充处理（对话框按钮），不在此重复填充。
 /// </summary>

@@ -10,7 +10,7 @@
 | -- | ---- | ---- | ---- |
 | 契约/几何 | `src/DesktopPallet.Core` | 配置模型、布局几何、插件契约 DTO（ABI 与单一画面模型 `WidgetFrame`）、`WidgetSpecLinter` 与错误码目录 | 13 个 `.cs` |
 | 框架 SDK | `src/DesktopPallet.ProviderSdk` | `ProviderRunner`（4 op 管道循环）、`Shared/DeclarativeFrameEngine`（声明式引擎唯一实现，宿主不再编入副本） | 3 个 `.cs`（+ 共享源码链接） |
-| 舞台 | `src/DesktopPallet.Host` | 组件框架、Direct2D/DComp 渲染、窗口/托盘元素化、Shell 交互、设置与对话框 | 55 个 `.cs` |
+| 舞台 | `src/DesktopPallet.Host` | 组件框架、Direct2D/DComp 渲染、窗口/托盘元素化、Shell 交互、设置与对话框 | 54 个 `.cs` |
 | 模块宿主 | `src/DesktopPallet.ProviderHost` | 共享底座 `provider-host.exe`：`ModuleRegistry` 静态注册官方模块与 `@declarative` 通用声明式模块，按 `--module <id>` 分发 | 3 个 `.cs` |
 | 插件 provider | `src/DesktopPallet.Providers.*` | 进程外 `provider.exe` 业务源码（随 `provider-host.exe` 编入镜像，亦可独立构建），经 `Providers/ProviderProtocol.cs`（`ProviderPipe`）与宿主 `ExternalProvider` 通信 | 3–8 个 `.cs`/项 |
 | 命令行 | `src/DesktopPallet.Cli` | 独立 `dp`（`lint` / `pack`，JSON 信封与稳定退出码），只引 `Core`，不引 `Host` | 3 个 `.cs` |
@@ -26,8 +26,8 @@
 | ---- | ---- |
 | `Framework/` | 宿主内组件框架：`IWidgetComponent.cs`、`IWidgetProvider.cs`、`WidgetContracts.cs`、`WidgetProviderAdapter.cs`、`WidgetRegistry.cs`、`InstanceStore.cs`、`WidgetBlobStore.cs` |
 | `Providers/` | 进程外 provider 宿主侧：`ProviderProtocol.cs`（长度前缀 JSON 管道协议）、`ExternalProvider.cs`（拉起并转发给 `provider.exe`） |
-| `Rendering/` | `WidgetRenderer.cs`（DisplayList 帧命令表、`GetScaledTextFormat` 文本缓存）、`WidgetScene.cs` / `WidgetSceneBuilder.cs`、`HoverHighlight.cs`、`LiquidGlass.cs`、`DisplayList.cs`、`DialogRenderer.cs`、`Fluent2.cs` |
-| `Widgets/` | `WidgetWindow.cs`（托盘元素化画布）、`ResidentHost.cs`、`DialogWindow.cs` / `DialogSpec.cs`（纯自绘对话框）、`WidgetManager*.cs`（组件管理与实例监控）、`FileMover.cs`、`ShellWindow.cs` |
+| `Rendering/` | `WidgetRenderer.cs` / `WidgetRenderer.Controls.cs`（唯一渲染器：DisplayList 帧命令表、通用控件、`GetScaledTextFormat` 文本缓存）、`WidgetScene.cs` / `WidgetSceneBuilder.cs`、`RenderFrame.cs`、`HoverHighlight.cs`、`LiquidGlass.cs`、`DisplayList.cs`、`TrayChrome.cs`、`Fluent2.cs` |
+| `Widgets/` | `WidgetWindow.cs`（托盘元素化画布）、`ResidentHost.cs`、`DialogWindow*.cs`（纯自绘对话框：`Frame` 统一帧入口 / `Calendar` / `Manager` / `About`）、`WidgetManager*.cs`（组件管理与实例监控）、`FileMover.cs`、`ShellWindow.cs` |
 | `Native/` · `Interop/` | Win32 / Direct2D / DirectComposition / Shell P/Invoke 与封装 |
 | `Services/` | 配置、开机启动、主题等宿主服务 |
 | `Probe/` | 命令行工具面（`--lint` / `--pack` / `--list-widgets` / `--purge-widget` 等） |
@@ -62,9 +62,9 @@
 
 1. **纯声明式 UI，单一承载点**：QuickJS 已移除；插件 = `manifest.json`（含可选静态基础帧 `ui`）± provider 实现，无脚本层、无能力位/`entry` 字段；`--lint` 校验、`--pack` 打包（先 lint）。声明式引擎只在 `ProviderSdk`，宿主不编入副本——声明式插件与 module/native 一样经进程外管道出帧。
 2. **局部窗口 + 静态区域 + DWM 原子平移**：每个托盘窗口矩形 = `_curX/_curY/_curW/_curH` + 四周 `TrayPad`，DComp 视觉偏移恒为 0、交换链铺满窗口客户区；窗口区域是紧贴托盘面板完整圆角轮廓的静态区域（仅 1px 抗锯齿余量，不含 `TrayPad` 多余区），首次初始化或尺寸变化（缩放/DPI）时重建，平移拖动只发一次 `SetWindowPos(SWP_NOSIZE)`（零重绘、零 Present、零 `SetWindowRgn`），区域随窗口由 DWM 原子携带，既无遮挡桌面/其他托盘也无两通道相位差；`TrayPad` 留白内命中由 `HTTRANSPARENT` 穿透，命中/绘制/DisplayList 同源；`GetOtherTargetRects` 必须读 `_cur*`。（详见 `docs/DRAG_COMPOSITING_ROUTE.md` §6）
-3. **对话框纯自绘**：`DialogWindow` / `MediaSourceDialog` 用 `WS_EX_NOREDIRECTIONBITMAP` + DComp，禁止 GDI 子窗口（会透出壁纸）。
+3. **对话框纯自绘且走统一帧管线**：`DialogWindow` 用 `WS_EX_NOREDIRECTIONBITMAP` + DComp，禁止 GDI 子窗口（会透出壁纸）；所有对话框模式（组件管理 / 关于 / 创建托盘 / 更改路径 / 插件输入 / 日历）都构建内置 `WidgetFrame` → `WidgetSceneBuilder` → `WidgetRenderer` → `DisplayList`，面板使用不透明基底 `LiquidGlass.DialogPanelAlpha`，不存在独立对话框渲染器。
 4. **DisplayList 同源**：命中、绘制、坐标走同一帧命令表；hover 高亮与命中同源 `_elRects`。
-5. **契约 v3**：全量允许破坏性变更——S1–S3 已删除能力位/`entry`/`isolation`、`manifest.ui` 原语词汇与 `zones`、`tick`/`config`/`updateConfig` 三个 op 与响应 `frame` 文本字段。此后新增契约字段与 UI 语义扩展（如 `ListRowHeight`、`ValueSuffix`、`FontScale`、`WidgetFrameElement.Control` 的 `radio`/`input`/`dropdown`、`WidgetFrame.ExtensionButtons`、`WidgetFrame.SettingsButtonIcon`/`SettingsButtonCommandId`）仍须带默认值，保证旧 manifest 零回归。
+5. **契约 v3**：全量允许破坏性变更——S1–S3 已删除能力位/`entry`/`isolation`、`manifest.ui` 原语词汇与 `zones`、`tick`/`config`/`updateConfig` 三个 op 与响应 `frame` 文本字段。此后新增契约字段与 UI 语义扩展（如 `ListRowHeight`、`ValueSuffix`、`FontScale`、`WidgetFrameElement.Control` 的 `radio`/`input`/`dropdown`、`WidgetFrameElement.Tone`、`WidgetFrame.ExtensionButtons`、`WidgetFrame.SettingsButtonIcon`/`SettingsButtonCommandId`）仍须带默认值，保证旧 manifest 零回归。
 6. **范围**：只做提高桌面体验与工作效率的插件；系统监控与控制类不再新增。
 
 ## 5. 按任务找入口

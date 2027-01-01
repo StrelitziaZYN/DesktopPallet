@@ -27,18 +27,12 @@ internal static class RenderFrame
         surface.EndFrame();
     }
 
-    /// <summary>统一面板绘制（DeviceContext 后端，托盘使用）。</summary>
+    /// <summary>统一面板绘制（DeviceContext；对话框传 LiquidGlass.DialogPanelAlpha 得到不透明基底）。</summary>
     public static void DrawPanel(ID2D1DeviceContext dc, GlassSurface surface, RectangleF rect,
         float scale, bool light, byte accentR, byte accentG, byte accentB,
         byte alpha = LiquidGlass.PanelAlpha)
         => LiquidGlass.DrawPanel(dc, rect, Fluent2.CornerPanel * scale, scale,
             light, accentR, accentG, accentB, alpha);
-
-    /// <summary>统一面板绘制（对话框专用；基底必须不透明，避免 WS_EX_NOREDIRECTIONBITMAP 下透出桌面）。</summary>
-    public static void DrawDialogPanel(ID2D1RenderTarget rt, GlassSurface surface, RectangleF rect,
-        float scale, bool light, byte accentR, byte accentG, byte accentB)
-        => LiquidGlass.DrawGlassPanel(rt, rect, Fluent2.CornerPanel * scale, scale,
-            light, accentR, accentG, accentB, LiquidGlass.DialogPanelAlpha);
 
     /// <summary>外延 chrome 几何的唯一计算入口（与命中测试共用同一份）。</summary>
     public static ChromeLayout Chrome(float w, float h, float scale, float extX, float extY,

@@ -98,52 +98,11 @@ internal sealed partial class DialogWindow
         _managerComponent.VisibleComponentRows = Math.Max(1, _managerScene.Layout.VisibleComponentRows);
         _managerComponent.VisibleInstanceRows = Math.Max(1, _managerScene.Layout.VisibleInstanceRows);
         var frame = _managerComponent.GetFrame();
-        var prevPhases = new Dictionary<string, float>(StringComparer.Ordinal);
-        foreach (var a in _widgetScene.Animations)
-            if (!string.IsNullOrEmpty(a.Key)) prevPhases[a.Key] = a.Phase;
-        var animations = new List<AnimState>(frame.Items.Count);
-        var items = WidgetSceneBuilder.FromFrameItems(frame.Items, null, prevPhases, animations);
-
-        var ms = _widgetScene;
-        ms.Animations = animations;
-        ms.Width = _scene.Width;
-        ms.Height = _scene.Height;
-        ms.Scale = _scale;
-        ms.IsLight = _scene.IsLight;
-        ms.AccentR = _scene.AccentR;
-        ms.AccentG = _scene.AccentG;
-        ms.AccentB = _scene.AccentB;
-        ms.Title = frame.Title;
-        ms.TitleIcon = frame.Icon;
-        ms.Status = frame.Status;
-        ms.IsExternal = true;
-        // 保留对话框白色面板背景（Liquid Glass 不透明基底），清单仅在面板内排版，不额外绘制行卡片。
-        ms.NoPanel = false;
-        ms.SettingsButtonVisible = false;
-        ms.Metrics = _metrics;
-        ms.ExtX = WidgetGeometry.ExtX(_metrics);
-        ms.ExtY = WidgetGeometry.ExtY(_metrics);
-        ms.Columns = 8;
-        ms.Rows = 3;
-        ms.FrameLeft = 0f;
-        ms.FrameTop = 0f;
-        ms.PackLeft = -1f;
-        ms.PackTop = -1f;
-        ms.IconSize = _metrics.DisplayIconSize(_dpi / 96.0);
-        ms.GridWidth = Math.Max(1, ms.Width - ms.ExtX * 2);
-        ms.GridHeight = Math.Max(1, ms.Height - ms.ExtY * 2);
-        ms.Items = items;
-        WidgetSceneBuilder.ApplyGrid(ms, items);
-        // 左右两栏的纵向滚动条：内容帧声明的几何直接落入场景，绘制/命中由渲染器统一登记。
-        WidgetSceneBuilder.ApplyScrollbars(ms, frame, 0f, 0f);
-        ms.PointerX = _scene.PointerX;
-        ms.PointerY = _scene.PointerY;
-        // 组件管理不再有「详情」图标，不显示条目级 tooltip。
-        ms.HoverIndex = -1;
-        // 外延 chrome 的悬停/按下反馈走与托盘同源的 TrayButton 常量（区 3 关闭按钮）。
-        ms.HoverButton = _closeHover ? TrayButton.Close : TrayButton.None;
-        ms.PressedButton = _closePressed ? TrayButton.Close : TrayButton.None;
-        _widgetRenderer.Draw(ms);
+        DrawWidgetFrame(frame, 8, 3, ms =>
+        {
+            // 组件管理不再有「详情」图标，不显示条目级 tooltip。
+            ms.HoverIndex = -1;
+        });
     }
 
     /// <summary>

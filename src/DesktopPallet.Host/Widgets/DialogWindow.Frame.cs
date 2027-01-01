@@ -22,7 +22,7 @@ internal sealed partial class DialogWindow
 
     /// <summary>区 5（右下外延）保存按钮矩形：与关闭按钮同源的八区外延几何。</summary>
     private RectangleF SaveRect =>
-        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f).BottomRight;
+        ExtWindowLayout.Chrome(_state.Width, _state.Height, _scale, _metrics, 0f).BottomRight;
 
     /// <summary>
     /// 把一张内置内容帧映射进场景并交给帧渲染器整帧绘制：面板、外延 chrome（标题 / 关闭 / 槽位按钮）、
@@ -39,19 +39,21 @@ internal sealed partial class DialogWindow
         var items = WidgetSceneBuilder.FromFrameItems(frame.Items, null, prevPhases, animations);
 
         ms.Animations = animations;
-        ms.Width = _scene.Width;
-        ms.Height = _scene.Height;
+        ms.Width = _state.Width;
+        ms.Height = _state.Height;
         ms.Scale = _scale;
-        ms.IsLight = _scene.IsLight;
-        ms.AccentR = _scene.AccentR;
-        ms.AccentG = _scene.AccentG;
-        ms.AccentB = _scene.AccentB;
+        ms.IsLight = _state.IsLight;
+        ms.AccentR = _state.AccentR;
+        ms.AccentG = _state.AccentG;
+        ms.AccentB = _state.AccentB;
         ms.Title = frame.Title;
         ms.TitleIcon = frame.Icon;
         ms.Status = frame.Status;
         ms.IsExternal = true;
         // 对话框面板使用 Liquid Glass 不透明基底（与托盘同一路径 / 边框），不额外绘制行卡片。
+        // 不透明是必须的：WS_EX_NOREDIRECTIONBITMAP + DComp 下透明基底会透出桌面壁纸。
         ms.NoPanel = false;
+        ms.PanelAlpha = LiquidGlass.DialogPanelAlpha;
         ms.SettingsButtonVisible = false;
         ms.Metrics = _metrics;
         ms.ExtX = WidgetGeometry.ExtX(_metrics);
@@ -68,8 +70,8 @@ internal sealed partial class DialogWindow
         ms.Items = items;
         WidgetSceneBuilder.ApplyGrid(ms, items);
         WidgetSceneBuilder.ApplyScrollbars(ms, frame, 0f, 0f);
-        ms.PointerX = _scene.PointerX;
-        ms.PointerY = _scene.PointerY;
+        ms.PointerX = _state.PointerX;
+        ms.PointerY = _state.PointerY;
         ms.HoverIndex = -1;
         ms.InlineEdit = null;
         ms.DropdownPopover = null;
@@ -92,7 +94,7 @@ internal sealed partial class DialogWindow
         var el = frame.Items[0].Elements?[inputElIndex]
             ?? throw new InvalidOperationException("edit frame missing input element");
         float scale = Math.Max(0.5f, _scale);
-        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
+        var fn = ExtWindowLayout.FunctionRect(_state.Width, _state.Height, _metrics);
         var inputRect = new RectangleF(fn.X + el.X * scale, fn.Y + el.Y * scale,
             Math.Max(1f, el.W * scale), Math.Max(1f, el.H * scale));
         DrawWidgetFrame(frame, 4, 1, ms =>
@@ -118,12 +120,12 @@ internal sealed partial class DialogWindow
                 Icon = SaveGlyph,
                 CommandId = SaveCommand,
             };
-            if (_scene.PressedButton == TrayButton.BottomRight)
+            if (_state.PressedButton == TrayButton.BottomRight)
             {
                 ms.PressedButton = TrayButton.BottomRight;
                 ms.HoverButton = TrayButton.BottomRight;
             }
-            else if (!_closeHover && _scene.HoverButton == TrayButton.BottomRight)
+            else if (!_closeHover && _state.HoverButton == TrayButton.BottomRight)
             {
                 ms.HoverButton = TrayButton.BottomRight;
             }
@@ -137,14 +139,14 @@ internal sealed partial class DialogWindow
     private WidgetFrame BuildEditFrame(out int inputElIndex)
     {
         float s = Math.Max(0.5f, _scale);
-        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
+        var fn = ExtWindowLayout.FunctionRect(_state.Width, _state.Height, _metrics);
         float fw = Math.Max(1f, fn.Width / s);
         const float mx = 18f;
         float contentW = Math.Max(1f, fw - mx * 2f);
         const float labelY = 10f, labelH = 18f;
         const float editH = 36f;
         float editY = labelY + labelH + 6f;
-        bool showBrowse = _scene.ShowBrowse;
+        bool showBrowse = _state.ShowBrowse;
         const float browseW = 36f, browseGap = 10f;
         float editW = Math.Max(1f, contentW - (showBrowse ? browseW + browseGap : 0f));
         float hintY = editY + editH + 8f;
@@ -152,18 +154,18 @@ internal sealed partial class DialogWindow
         string titleIcon = _mode == DialogMode.ProviderInput ? "glyph:E70F" : "folder";
         var frame = new WidgetFrame
         {
-            Title = _scene.Title,
+            Title = _state.Title,
             Icon = titleIcon,
             ShowSettingsButton = false,
         };
         var els = new List<WidgetFrameElement>();
 
         // 标签
-        if (_scene.Label.Length > 0)
+        if (_state.Label.Length > 0)
         {
             els.Add(new WidgetFrameElement
             {
-                Control = "label", Text = _scene.Label, CellAnchor = "centerLeft",
+                Control = "label", Text = _state.Label, CellAnchor = "centerLeft",
                 X = mx, Y = labelY, W = contentW, H = labelH,
             });
         }
@@ -177,11 +179,11 @@ internal sealed partial class DialogWindow
         });
 
         // 空态占位（画在输入框底纹之上；无命令，不参与命中）
-        if (_editText.Length == 0 && _scene.Placeholder.Length > 0)
+        if (_editText.Length == 0 && _state.Placeholder.Length > 0)
         {
             els.Add(new WidgetFrameElement
             {
-                Control = "status", Tone = "muted", Text = _scene.Placeholder, Value = -1, CellAnchor = "centerLeft",
+                Control = "status", Tone = "muted", Text = _state.Placeholder, Value = -1, CellAnchor = "centerLeft",
                 X = mx + 5f, Y = editY, W = Math.Max(1f, editW - 10f), H = editH,
             });
         }
@@ -197,19 +199,19 @@ internal sealed partial class DialogWindow
         }
 
         // 提示 / 错误行（错误覆盖提示）
-        if (_scene.Error.Length > 0)
+        if (_state.Error.Length > 0)
         {
             els.Add(new WidgetFrameElement
             {
-                Control = "status", Tone = "error", Text = _scene.Error, Value = -1, CellAnchor = "centerLeft",
+                Control = "status", Tone = "error", Text = _state.Error, Value = -1, CellAnchor = "centerLeft",
                 X = mx + 2f, Y = hintY, W = Math.Max(1f, contentW - 4f), H = labelH,
             });
         }
-        else if (_scene.Hint.Length > 0)
+        else if (_state.Hint.Length > 0)
         {
             els.Add(new WidgetFrameElement
             {
-                Control = "status", Text = _scene.Hint, Value = -1, CellAnchor = "centerLeft",
+                Control = "status", Text = _state.Hint, Value = -1, CellAnchor = "centerLeft",
                 X = mx + 2f, Y = hintY, W = Math.Max(1f, contentW - 4f), H = labelH,
             });
         }

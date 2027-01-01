@@ -812,7 +812,8 @@ internal sealed partial class WidgetRenderer : IDisposable
         // NoPanel：透明背景清单（如组件管理），不绘制面板与边框。
         if (!s.NoPanel)
             RenderFrame.DrawPanel(dc, _surface, panelRect, scale, s.IsLight,
-                s.AccentR, s.AccentG, s.AccentB);
+                s.AccentR, s.AccentG, s.AccentB,
+                s.PanelAlpha > 0 ? s.PanelAlpha : LiquidGlass.PanelAlpha);
 
         Color4 textColor = Fluent2.TextPrimary(s.IsLight);
         var textBrush = Brush(dc, textColor);

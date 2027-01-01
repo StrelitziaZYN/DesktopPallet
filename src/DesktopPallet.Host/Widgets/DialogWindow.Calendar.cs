@@ -32,7 +32,7 @@ internal sealed partial class DialogWindow
     private WidgetFrame BuildCalendarFrame()
     {
         float s = Math.Max(0.5f, _scale);
-        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
+        var fn = ExtWindowLayout.FunctionRect(_state.Width, _state.Height, _metrics);
         float fw = Math.Max(1f, fn.Width / s);
         float fh = Math.Max(1f, fn.Height / s);
         const float pad = 14f, navW = 32f, headerY = 8f, headerH = 30f;

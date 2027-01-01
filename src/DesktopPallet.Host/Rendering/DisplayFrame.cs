@@ -94,7 +94,7 @@ internal static partial class DisplayPainter
 
     /// <summary>
     /// 唯一的结构化 D2D 输出入口：按层顺序执行帧命令表。
-    /// 面板玻璃基底（RenderFrame.DrawDialogPanel / DrawPanel）由调用方在本方法之前绘制。
+    /// 面板玻璃基底（RenderFrame.DrawPanel）由调用方在本方法之前绘制。
     /// </summary>
     public static void DrawFrame(ID2D1RenderTarget rt, DisplayList display, DisplayPaintContext ctx)
     {

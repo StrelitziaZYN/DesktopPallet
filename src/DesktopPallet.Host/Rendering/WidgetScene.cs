@@ -170,6 +170,8 @@ internal sealed class WidgetScene
     public bool IsExternal { get; set; }
     /// <summary>不绘制面板基底/边框（透明背景清单窗口，如组件管理）；内容/外延 chrome 照常绘制。</summary>
     public bool NoPanel { get; set; }
+    /// <summary>面板基底不透明度：0 表示沿用托盘默认（LiquidGlass.PanelAlpha）；对话框等不允许透出桌面的窗口传 LiquidGlass.DialogPanelAlpha。</summary>
+    public byte PanelAlpha { get; set; }
     /// <summary>外部组件标题栏命令；为空时标题按钮不做交互。</summary>
     public string TitleCommandId { get; set; } = "";
     /// <summary>区 7 左下角设置入口是否显示（插件 manifest.ui.showSettingsButton 声明）。</summary>
