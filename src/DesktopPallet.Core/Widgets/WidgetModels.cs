@@ -415,6 +415,13 @@ public sealed class WidgetFrameElement
     /// </summary>
     public string Control { get; set; } = "";
 
+    /// <summary>
+    /// 通用语义色调（只增不改，框架中立，可选）：用于 status / label 一类文本控件的语义着色，
+    /// 空 = 默认（status 次要色 / label 主色）；"error" = 错误色、"accent" = 强调色、"muted" = 次要色。
+    /// 只影响颜色，不改变布局与命中；插件可省略。
+    /// </summary>
+    public string Tone { get; set; } = "";
+
     /// <summary>dropdown 控件的候选项列表（框架中立）。</summary>
     public List<string>? Options { get; set; }
     /// <summary>
@@ -452,6 +459,7 @@ public sealed class WidgetFrameElement
             Block = Block,
             Level = Level,
             Control = Control,
+            Tone = Tone,
             ValueSuffix = ValueSuffix,
         };
         if (TextStyles != null)

@@ -99,6 +99,8 @@ internal sealed class WidgetSceneElement
     public int Level { get; init; }
     /// <summary>通用控件语义（toggle / button / status / radio / input / dropdown）；空表示按通用元素渲染。</summary>
     public string Control { get; init; } = "";
+    /// <summary>通用语义色调（error / accent / muted，空 = 默认）：只影响文本控件颜色。</summary>
+    public string Tone { get; init; } = "";
     /// <summary>dropdown 控件的候选项。</summary>
     public List<string>? Options { get; init; }
     /// <summary>值字段的常驻后缀（如「分钟」）：与文本字段（数值）在同一行拼接显示，插件选项值保持纯数值。</summary>
@@ -113,6 +115,8 @@ internal sealed class WidgetInlineEdit
     public string CommandId { get; init; } = "";
     public string Text { get; set; } = "";
     public int Caret { get; set; }
+    /// <summary>选区锚点（-1 = 无选区）；与 Caret 构成 [min,max) 选区高亮。</summary>
+    public int SelectionStart { get; set; } = -1;
     public bool CaretVisible { get; set; } = true;
     public int MaxChars { get; init; } = 64;
     /// <summary>编辑区命中矩形（画布坐标），用于判定点击是否移出本控件。</summary>

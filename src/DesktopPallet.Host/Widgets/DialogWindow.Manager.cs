@@ -87,7 +87,7 @@ internal sealed partial class DialogWindow
     /// </summary>
     private void DrawManagerUnified()
     {
-        if (_managerRenderer == null || _managerComponent == null)
+        if (_widgetRenderer == null || _managerComponent == null)
             throw new InvalidOperationException("widget-manager renderer not initialized");
         _managerComponent.ComponentBarActive = _managerScrollDragId == DisplayIds.ManagerScrollbarBase
             || (_managerHoverBarId == DisplayIds.ManagerScrollbarBase && _managerScrollDragId == 0);
@@ -99,12 +99,12 @@ internal sealed partial class DialogWindow
         _managerComponent.VisibleInstanceRows = Math.Max(1, _managerScene.Layout.VisibleInstanceRows);
         var frame = _managerComponent.GetFrame();
         var prevPhases = new Dictionary<string, float>(StringComparer.Ordinal);
-        foreach (var a in _managerWidgetScene.Animations)
+        foreach (var a in _widgetScene.Animations)
             if (!string.IsNullOrEmpty(a.Key)) prevPhases[a.Key] = a.Phase;
         var animations = new List<AnimState>(frame.Items.Count);
         var items = WidgetSceneBuilder.FromFrameItems(frame.Items, null, prevPhases, animations);
 
-        var ms = _managerWidgetScene;
+        var ms = _widgetScene;
         ms.Animations = animations;
         ms.Width = _scene.Width;
         ms.Height = _scene.Height;
@@ -143,7 +143,7 @@ internal sealed partial class DialogWindow
         // 外延 chrome 的悬停/按下反馈走与托盘同源的 TrayButton 常量（区 3 关闭按钮）。
         ms.HoverButton = _closeHover ? TrayButton.Close : TrayButton.None;
         ms.PressedButton = _closePressed ? TrayButton.Close : TrayButton.None;
-        _managerRenderer.Draw(ms);
+        _widgetRenderer.Draw(ms);
     }
 
     /// <summary>
@@ -153,16 +153,16 @@ internal sealed partial class DialogWindow
     /// </summary>
     private (int component, int instance, int control, int controlIndex) HitManagerControl(int x, int y)
     {
-        if (_managerRenderer == null || _managerComponent == null)
+        if (_widgetRenderer == null || _managerComponent == null)
             return (-1, -1, WidgetManagerScene.ControlNone, -1);
-        var disp = _managerRenderer.Display;
+        var disp = _widgetRenderer.Display;
         if (disp.Entries.Count == 0) DrawManagerUnified();
         int entryId = disp.Hit(x, y, DisplayEntryKind.TrayItem);
         if (entryId < 0) return (-1, -1, WidgetManagerScene.ControlNone, -1);
         if (!disp.TryGet(entryId, out var e)) return (-1, -1, WidgetManagerScene.ControlNone, -1);
         int itemIdx = e.Index;
 
-        string? cmd = _managerRenderer.HitElementCommand(itemIdx, x, y);
+        string? cmd = _widgetRenderer.HitElementCommand(itemIdx, x, y);
         if (string.IsNullOrEmpty(cmd))
         {
             // 行空白处：按 y 回落映射到所在行（用于光标手型/悬停），无命令。
@@ -230,8 +230,8 @@ internal sealed partial class DialogWindow
     /// </summary>
     private int HitManagerScrollbar(int x, int y)
     {
-        if (_managerRenderer == null || _managerScrollDragId != 0) return _managerScrollDragId;
-        var disp = _managerRenderer.Display;
+        if (_widgetRenderer == null || _managerScrollDragId != 0) return _managerScrollDragId;
+        var disp = _widgetRenderer.Display;
         if (disp.Entries.Count == 0) DrawManagerUnified();
         int id = disp.Hit(x, y, DisplayEntryKind.Scrollbar,
             DisplayIds.ManagerScrollbarBase, DisplayIds.ManagerScrollbarBase + 1);
@@ -241,7 +241,7 @@ internal sealed partial class DialogWindow
     /// <summary>按命中 Id 取当前帧的滚动条规格（几何与绘制同源）。</summary>
     private WidgetScrollbarSpec? FindManagerBar(int id)
     {
-        foreach (var sb in _managerWidgetScene.Scrollbars)
+        foreach (var sb in _widgetScene.Scrollbars)
             if (sb.Id == id) return sb;
         return null;
     }

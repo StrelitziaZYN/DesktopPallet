@@ -1,0 +1,234 @@
+using System.Drawing;
+using DesktopPallet.Core;
+using DesktopPallet.Core.Widgets;
+using DesktopPallet.Host.Rendering;
+
+namespace DesktopPallet.Host.Widgets;
+
+/// <summary>
+/// DialogWindow 的统一帧渲染分部：所有对话框（组件管理 / 关于 / 创建托盘 / 更改路径 / 插件输入 / 日历）
+/// 都以「内置内容帧 WidgetFrame → WidgetSceneBuilder → WidgetRenderer → DisplayList」这一条链绘制与命中，
+/// 与托盘共用同一渲染器、外延 chrome 与命中帧表。
+/// </summary>
+internal sealed partial class DialogWindow
+{
+    private const string EditCommand = "dlg:edit";
+    private const string BrowseCommand = "dlg:browse";
+    private const string SaveCommand = "dlg:save";
+    private const string SaveGlyph = "glyph:E74E";
+
+    /// <summary>是否为文本输入类对话框（创建托盘 / 更改路径 / 插件通用输入）。</summary>
+    private bool IsEditDialog => _mode is DialogMode.CreateTray or DialogMode.ChangePath or DialogMode.ProviderInput;
+
+    /// <summary>区 5（右下外延）保存按钮矩形：与关闭按钮同源的八区外延几何。</summary>
+    private RectangleF SaveRect =>
+        ExtWindowLayout.Chrome(_scene.Width, _scene.Height, _scale, _metrics, 0f).BottomRight;
+
+    /// <summary>
+    /// 把一张内置内容帧映射进场景并交给帧渲染器整帧绘制：面板、外延 chrome（标题 / 关闭 / 槽位按钮）、
+    /// 网格内容与悬浮高光全部由这条管线输出；调用方通过 setup 注入本模式的编辑态、槽位与悬停态。
+    /// </summary>
+    private void DrawWidgetFrame(WidgetFrame frame, int cols, int rows, Action<WidgetScene>? setup = null)
+    {
+        var renderer = _widgetRenderer ?? throw new InvalidOperationException("frame renderer not initialized");
+        var ms = _widgetScene;
+        var prevPhases = new Dictionary<string, float>(StringComparer.Ordinal);
+        foreach (var a in ms.Animations)
+            if (!string.IsNullOrEmpty(a.Key)) prevPhases[a.Key] = a.Phase;
+        var animations = new List<AnimState>(frame.Items.Count);
+        var items = WidgetSceneBuilder.FromFrameItems(frame.Items, null, prevPhases, animations);
+
+        ms.Animations = animations;
+        ms.Width = _scene.Width;
+        ms.Height = _scene.Height;
+        ms.Scale = _scale;
+        ms.IsLight = _scene.IsLight;
+        ms.AccentR = _scene.AccentR;
+        ms.AccentG = _scene.AccentG;
+        ms.AccentB = _scene.AccentB;
+        ms.Title = frame.Title;
+        ms.TitleIcon = frame.Icon;
+        ms.Status = frame.Status;
+        ms.IsExternal = true;
+        // 对话框面板使用 Liquid Glass 不透明基底（与托盘同一路径 / 边框），不额外绘制行卡片。
+        ms.NoPanel = false;
+        ms.SettingsButtonVisible = false;
+        ms.Metrics = _metrics;
+        ms.ExtX = WidgetGeometry.ExtX(_metrics);
+        ms.ExtY = WidgetGeometry.ExtY(_metrics);
+        ms.Columns = cols;
+        ms.Rows = rows;
+        ms.FrameLeft = 0f;
+        ms.FrameTop = 0f;
+        ms.PackLeft = -1f;
+        ms.PackTop = -1f;
+        ms.IconSize = _metrics.DisplayIconSize(_dpi / 96.0);
+        ms.GridWidth = Math.Max(1, ms.Width - ms.ExtX * 2);
+        ms.GridHeight = Math.Max(1, ms.Height - ms.ExtY * 2);
+        ms.Items = items;
+        WidgetSceneBuilder.ApplyGrid(ms, items);
+        WidgetSceneBuilder.ApplyScrollbars(ms, frame, 0f, 0f);
+        ms.PointerX = _scene.PointerX;
+        ms.PointerY = _scene.PointerY;
+        ms.HoverIndex = -1;
+        ms.InlineEdit = null;
+        ms.DropdownPopover = null;
+        ms.FontScaleSpec = null;
+        ms.FontPopoverVisible = false;
+        ms.PluginSlots.Clear();
+        ms.TopButtons.Clear();
+        ms.ExtensionButtons.Clear();
+        // 外延 chrome 的悬停 / 按下反馈走与托盘同源的 TrayButton 常量（区 3 关闭按钮）。
+        ms.HoverButton = _closeHover ? TrayButton.Close : TrayButton.None;
+        ms.PressedButton = _closePressed ? TrayButton.Close : TrayButton.None;
+        setup?.Invoke(ms);
+        renderer.Draw(ms);
+    }
+
+    /// <summary>文本输入类对话框（创建托盘 / 更改路径 / 插件输入）的统一帧绘制入口。</summary>
+    private void DrawEditUnified()
+    {
+        var frame = BuildEditFrame(out int inputElIndex);
+        var el = frame.Items[0].Elements?[inputElIndex]
+            ?? throw new InvalidOperationException("edit frame missing input element");
+        float scale = Math.Max(0.5f, _scale);
+        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
+        var inputRect = new RectangleF(fn.X + el.X * scale, fn.Y + el.Y * scale,
+            Math.Max(1f, el.W * scale), Math.Max(1f, el.H * scale));
+        DrawWidgetFrame(frame, 4, 1, ms =>
+        {
+            // 内容元素悬停高光：渲染器只对声明了命令的元素点亮（输入框 / 浏览按钮）。
+            ms.HoverIndex = 0;
+            // 自绘输入框：文本 / 选区 / 光标与窗口编辑态同源；光标闪烁由窗口定时器驱动。
+            ms.InlineEdit = new WidgetInlineEdit
+            {
+                ItemIndex = 0,
+                ElIndex = inputElIndex,
+                CommandId = EditCommand,
+                Text = _editText,
+                Caret = Math.Clamp(_editCaret, 0, _editText.Length),
+                CaretVisible = _editFocused && _caretVisible,
+                SelectionStart = _editSelectionStart,
+                MaxChars = 32767,
+                Rect = inputRect,
+            };
+            // 区 5（右下外延）：保存按钮（与托盘同源的槽位按钮，点击回传、悬停反馈由渲染器统一输出）。
+            ms.PluginSlots[TrayButton.BottomRight] = new WidgetSceneSlot
+            {
+                Icon = SaveGlyph,
+                CommandId = SaveCommand,
+            };
+            if (_scene.PressedButton == TrayButton.BottomRight)
+            {
+                ms.PressedButton = TrayButton.BottomRight;
+                ms.HoverButton = TrayButton.BottomRight;
+            }
+            else if (!_closeHover && _scene.HoverButton == TrayButton.BottomRight)
+            {
+                ms.HoverButton = TrayButton.BottomRight;
+            }
+        });
+    }
+
+    /// <summary>
+    /// 文本输入类对话框的内置内容帧：单个覆盖功能区的条目 + 元素层（标签 / 输入框 / 占位 / 浏览按钮 / 提示或错误）。
+    /// 坐标与旧专用布局同源（逻辑像素，随 chrome scale 缩放并相对功能区原点定位）。
+    /// </summary>
+    private WidgetFrame BuildEditFrame(out int inputElIndex)
+    {
+        float s = Math.Max(0.5f, _scale);
+        var fn = ExtWindowLayout.FunctionRect(_scene.Width, _scene.Height, _metrics);
+        float fw = Math.Max(1f, fn.Width / s);
+        const float mx = 18f;
+        float contentW = Math.Max(1f, fw - mx * 2f);
+        const float labelY = 10f, labelH = 18f;
+        const float editH = 36f;
+        float editY = labelY + labelH + 6f;
+        bool showBrowse = _scene.ShowBrowse;
+        const float browseW = 36f, browseGap = 10f;
+        float editW = Math.Max(1f, contentW - (showBrowse ? browseW + browseGap : 0f));
+        float hintY = editY + editH + 8f;
+
+        string titleIcon = _mode == DialogMode.ProviderInput ? "glyph:E70F" : "folder";
+        var frame = new WidgetFrame
+        {
+            Title = _scene.Title,
+            Icon = titleIcon,
+            ShowSettingsButton = false,
+        };
+        var els = new List<WidgetFrameElement>();
+
+        // 标签
+        if (_scene.Label.Length > 0)
+        {
+            els.Add(new WidgetFrameElement
+            {
+                Control = "label", Text = _scene.Label, CellAnchor = "centerLeft",
+                X = mx, Y = labelY, W = contentW, H = labelH,
+            });
+        }
+
+        // 输入框（自绘：文本 / 选区 / 光标由渲染器按 InlineEdit 态绘制）
+        inputElIndex = els.Count;
+        els.Add(new WidgetFrameElement
+        {
+            Control = "input", Text = _editText, CommandId = EditCommand, CellAnchor = "centerLeft",
+            X = mx, Y = editY, W = editW, H = editH,
+        });
+
+        // 空态占位（画在输入框底纹之上；无命令，不参与命中）
+        if (_editText.Length == 0 && _scene.Placeholder.Length > 0)
+        {
+            els.Add(new WidgetFrameElement
+            {
+                Control = "status", Tone = "muted", Text = _scene.Placeholder, Value = -1, CellAnchor = "centerLeft",
+                X = mx + 5f, Y = editY, W = Math.Max(1f, editW - 10f), H = editH,
+            });
+        }
+
+        // 浏览按钮（图标按钮：文件夹字形）
+        if (showBrowse)
+        {
+            els.Add(new WidgetFrameElement
+            {
+                Control = "button", Icon = "glyph:E8B7", CommandId = BrowseCommand,
+                X = mx + editW + browseGap, Y = editY, W = browseW, H = editH,
+            });
+        }
+
+        // 提示 / 错误行（错误覆盖提示）
+        if (_scene.Error.Length > 0)
+        {
+            els.Add(new WidgetFrameElement
+            {
+                Control = "status", Tone = "error", Text = _scene.Error, Value = -1, CellAnchor = "centerLeft",
+                X = mx + 2f, Y = hintY, W = Math.Max(1f, contentW - 4f), H = labelH,
+            });
+        }
+        else if (_scene.Hint.Length > 0)
+        {
+            els.Add(new WidgetFrameElement
+            {
+                Control = "status", Text = _scene.Hint, Value = -1, CellAnchor = "centerLeft",
+                X = mx + 2f, Y = hintY, W = Math.Max(1f, contentW - 4f), H = labelH,
+            });
+        }
+
+        frame.Items.Add(new WidgetFrameItem
+        {
+            SpanCols = 4, SpanRows = 1, GridCol = 0, GridRow = 0,
+            Elements = els,
+        });
+        return frame;
+    }
+
+    /// <summary>命中编辑类对话框内容元素上的命令（输入框 / 浏览按钮）；无命中返回 null。</summary>
+    private string? HitEditCommand(float x, float y)
+    {
+        if (_widgetRenderer == null) return null;
+        if (_mode is not (DialogMode.CreateTray or DialogMode.ChangePath or DialogMode.ProviderInput)) return null;
+        var disp = _widgetRenderer.Display;
+        if (disp.Entries.Count == 0) DrawEditUnified();
+        return _widgetRenderer.HitElementCommand(0, x, y);
+    }
+}

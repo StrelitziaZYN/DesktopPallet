@@ -90,36 +90,62 @@ internal sealed partial class WidgetRenderer
         var (anchorH, _) = WidgetGridLayout.ParseAnchor(el.CellAnchor);
 
         // 控件框（input/date/dropdown）共用底纹、边框与垂直居中文本；可选右侧图标字形。
+        // 处于宿主原位编辑态时：焦点强调描边 + 选区高亮 + 水平滚动保持光标可见 + 闪烁光标，与编辑框同源。
         void DrawBox(string glyph, float glyphW)
         {
             float r = 5f * s2;
+            var edit = s.InlineEdit;
+            bool editing = edit != null && edit.ItemIndex == itemIndex && edit.ElIndex == elIndex;
             dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), r, r),
                 Brush(dc, light ? Fluent2.C(255, 255, 255, 220) : Fluent2.C(0x2D, 0x2D, 0x2D, 220)));
             dc.DrawRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), r, r),
-                Brush(dc, light ? Fluent2.C(0, 0, 0, 38) : Fluent2.C(255, 255, 255, 48)), 1f * s2);
+                editing ? Brush(dc, accent) : Brush(dc, light ? Fluent2.C(0, 0, 0, 38) : Fluent2.C(255, 255, 255, 48)),
+                1f * s2);
             float padL = 5f * s2, padR = 5f * s2 + glyphW;
             var fmt = GetRowTextFormat(fs, s2, control == "date" ? 1 : 0);
-            if (el.Text.Length > 0)
-                dc.DrawText(el.Text, fmt, new Rect(x + padL, y, Math.Max(1f, w - padL - padR), h), textBrush);
+            string boxText = el.Text ?? "";
+            if (editing)
+            {
+                float avail = Math.Max(1f, w - padL - padR);
+                int caret = Math.Clamp(edit!.Caret, 0, boxText.Length);
+                float caretOff = caret > 0 ? MeasureTextWidth(boxText[..caret], fmt) : 0f;
+                float scrollX = caretOff > avail - 2f * s2 ? caretOff - (avail - 2f * s2) : 0f;
+                dc.PushAxisAlignedClip(new Vortice.RawRectF(x + padL, y + 1f * s2, x + w - padR, y + h - 1f * s2),
+                    AntialiasMode.Aliased);
+                try
+                {
+                    int selStart = edit.SelectionStart;
+                    if (selStart >= 0 && selStart != caret)
+                    {
+                        int a = Math.Clamp(Math.Min(selStart, caret), 0, boxText.Length);
+                        int b = Math.Clamp(Math.Max(selStart, caret), 0, boxText.Length);
+                        float x1 = (a > 0 ? MeasureTextWidth(boxText[..a], fmt) : 0f) - scrollX;
+                        float x2 = (b > 0 ? MeasureTextWidth(boxText[..b], fmt) : 0f) - scrollX;
+                        if (x2 > x1 + 0.5f)
+                            dc.FillRectangle(new Rect(x + padL + x1, y + 4f * s2, x2 - x1, Math.Max(1f, h - 8f * s2)),
+                                Brush(dc, Fluent2.C(s.AccentR, s.AccentG, s.AccentB, (byte)(light ? 64 : 96))));
+                    }
+                    if (boxText.Length > 0)
+                        dc.DrawText(boxText, fmt, new Rect(x + padL - scrollX, y, 8192f, h), textBrush);
+                    if (edit.CaretVisible)
+                    {
+                        float cx = Math.Clamp(x + padL + caretOff - scrollX, x + padL, x + Math.Max(padL, w - padR - 1f));
+                        dc.FillRectangle(new Rect(cx, y + 4f * s2, Math.Max(1f, 1.2f * s2), Math.Max(1f, h - 8f * s2)),
+                            Brush(dc, accent));
+                    }
+                }
+                finally { dc.PopAxisAlignedClip(); }
+            }
+            else if (boxText.Length > 0)
+            {
+                dc.DrawText(boxText, fmt, new Rect(x + padL, y, Math.Max(1f, w - padL - padR), h), textBrush);
+            }
             // 控件内图标与行内文字同量级，不复用大号主图标格式（_glyphFormat），避免撑破控件框。
             var glyphFmt = _btnGlyphSmallFormat ?? _glyphFormat;
             if (glyph.Length > 0 && glyphFmt != null)
                 dc.DrawText(glyph, glyphFmt,
                     new Rect(x + w - padR + 1f * s2, y, Math.Max(1f, glyphW - 2f * s2), h),
                     Brush(dc, Fluent2.TextSecondary(light)));
-            // 原位编辑光标：与当前帧编辑态同源（仅绘制在未提交的输入控件内）
-            var edit = s.InlineEdit;
-            if (edit != null && edit.ItemIndex == itemIndex && edit.ElIndex == elIndex && edit.CaretVisible)
-            {
-                int caret = Math.Clamp(edit.Caret, 0, el.Text.Length);
-                float prefixW = caret > 0 ? MeasureTextWidth(el.Text[..caret], fmt) : 0f;
-                float caretX = control == "date"
-                    ? x + (w - glyphW) / 2f - MeasureTextWidth(el.Text, fmt) / 2f + prefixW
-                    : x + padL + prefixW;
-                caretX = Math.Clamp(caretX, x + padL, x + Math.Max(padL, w - padR));
-                dc.FillRectangle(new Rect(caretX, y + 4f * s2, Math.Max(1f, 1.2f * s2), Math.Max(1f, h - 8f * s2)),
-                    Brush(dc, accent));
-            }
         }
 
         switch (control)
@@ -150,6 +176,14 @@ internal sealed partial class WidgetRenderer
                 string label = el.Text ?? "";
                 if (label.Length > 0 && _buttonFormat != null)
                     dc.DrawText(label, _buttonFormat, new Rect(x, y, w, h), textBrush);
+                else if (el.Icon.Length > 0)
+                {
+                    // 图标按钮：无文字标签时在按钮矩形内居中绘制声明图标字形（如浏览 / 保存）。
+                    var iconFmt = _btnGlyphSmallFormat ?? _glyphFormat;
+                    if (iconFmt != null)
+                        dc.DrawText(GlyphForIcon(el.Icon), iconFmt, new Rect(x, y, w, h),
+                            Brush(dc, Fluent2.IconDefault(light)));
+                }
                 break;
             }
             case "status":
@@ -159,9 +193,22 @@ internal sealed partial class WidgetRenderer
                 if (label.Length > 0)
                 {
                     var fmt = GetRowTextFormat(fs, s2, anchorH == 0 ? 0 : anchorH == 2 ? 2 : 1);
-                    var sb = control == "status" && el.Value >= 0.5f
+                    ID2D1Brush sb = control == "status" && el.Value >= 0.5f
                         ? Brush(dc, accent) : (control == "label" ? textBrush
                             : Brush(dc, Fluent2.TextSecondary(light)));
+                    // 通用语义色调（error / accent / muted）只覆盖颜色，不改变排版与命中。
+                    switch ((el.Tone ?? "").Trim().ToLowerInvariant())
+                    {
+                        case "error":
+                            sb = Brush(dc, light ? Fluent2.C(0xC4, 0x2B, 0x1C) : Fluent2.C(0xFF, 0x99, 0xA4));
+                            break;
+                        case "accent":
+                            sb = Brush(dc, accent);
+                            break;
+                        case "muted":
+                            sb = Brush(dc, Fluent2.TextSecondary(light));
+                            break;
+                    }
                     dc.DrawText(label, fmt, new Rect(x, y, w, h), sb);
                 }
                 break;

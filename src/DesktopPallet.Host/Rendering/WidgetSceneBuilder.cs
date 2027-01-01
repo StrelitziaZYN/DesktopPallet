@@ -96,6 +96,7 @@ internal static class WidgetSceneBuilder
                         Block = fe.Block ?? "",
                         Level = Math.Clamp(fe.Level, 0, 6),
                         Control = fe.Control ?? "",
+                        Tone = fe.Tone ?? "",
                         Options = fe.Options,
                         ValueSuffix = fe.ValueSuffix ?? "",
                     });
