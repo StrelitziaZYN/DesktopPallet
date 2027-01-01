@@ -5,8 +5,8 @@
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>dp</AssemblyName>
     <RootNamespace>DesktopPallet.Cli</RootNamespace>
-    <Version>0.6.0</Version>
-    <InformationalVersion>V0.6.0</InformationalVersion>
+    <Version>0.6.1</Version>
+    <InformationalVersion>V0.6.1</InformationalVersion>
     <PublishAot>true</PublishAot>
     <InvariantGlobalization>true</InvariantGlobalization>
     <IsAotCompatible>true</IsAotCompatible>

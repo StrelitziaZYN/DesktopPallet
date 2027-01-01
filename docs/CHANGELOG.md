@@ -11,11 +11,13 @@
 | `z` | patch | UI 小改动、修复问题 |
 
 - 提交标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前版本为 `V0.7.0`（资源打包 + 图标包 + 变换过渡 + 矢量图元/序列帧 + 纯执行器宿主）。
+- 当前版本为 `V0.6.1`（资源打包 + 图标包 + 变换过渡 + 矢量图元/序列帧 + 纯执行器宿主 + GPL-3.0）。
 
 ## 更新日志
 
-### V0.7.0（2027-01-01）
+### V0.6.1（2027-01-01）
+
+- **开放源代码协议变更为 GPL-3.0**：`LICENSE` 替换为 GNU General Public License v3 全文（保留版权声明）；README、关于对话框与 CLI 同步；随包附带的 Material Symbols Outlined 子集字体及其生成的图标 PNG 仍为 Apache-2.0（见 `tools/fonts/NOTICE.txt`），组件包与宿主为独立作品，不因分发而改变各自许可。
 
 - **R1 包内资源与图片元素**：`assets/` 资源统一打包（`manifest.icons`、图片元素 `type: "image"` + `asset`/`fit`/`tint`/`opacity`）；`PackageAssetStore` 对 zip 与开发目录同构；WIC 通用解码与主题着色；DP501–DP510 校验/配额；插件缺省字体改为 **Noto Sans**（候选链 Noto Sans SC/JP → Segoe UI）。
 - **R1b 内置图标包与纯执行器**：新增 `publish/builtin/dp.chrome-icons`（`chrome.*` 与常用别名 + 单色蒙版 PNG，含 `@2x`/`@3x`，由 `tools/gen-chrome-icons.py` 从随仓库保存的 Material Symbols Outlined 子集（Google，Apache-2.0，与 Noto Sans 配套）离线栅格化生成）；`IconRegistry` 解析别名（插件 `icons` 优先、内置回退、未知回退 `chrome.fallback`）；核心删除 `AllowedIcons`/`TryResolveGlyph`，宿主删除 `GlyphForIcon` 与图标字体全部字形码位，对话框/外延/控件/官方插件全部改为别名；`iconBadges.glyph` 改为 `icon`。

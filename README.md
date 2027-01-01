@@ -6,7 +6,7 @@
 
 <p align="center">将桌面文件夹平铺成对齐系统网格的半透明托盘，不打开文件管理器即可直接访问。</p>
 
-<p align="center"><b>V0.6.0</b> · <a href="docs/CHANGELOG.md">更新日志</a></p>
+<p align="center"><b>V0.6.1</b> · <a href="docs/CHANGELOG.md">更新日志</a></p>
 
 ---
 
@@ -51,4 +51,4 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 
 ## 许可
 
-[MIT](LICENSE)
+[GPL-3.0](LICENSE)

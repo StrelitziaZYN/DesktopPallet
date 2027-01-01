@@ -44,7 +44,7 @@ internal sealed partial class DialogWindow
                             IconOnly = true, Icon = "service", CellAnchor = "center",
                         },
                         Label(0.06f, 0.28f, 0.88f, 0.14f, "DesktopPallet", 1.9, "center"),
-                        Label(0.06f, 0.42f, 0.88f, 0.07f, "V0.6.0", 0.85, "center", accent: true),
+                        Label(0.06f, 0.42f, 0.88f, 0.07f, "V0.6.1", 0.85, "center", accent: true),
                         Label(0.06f, 0.49f, 0.88f, 0.075f, "桌面托盘与效率插件平台", 0.95, "center"),
                         new WidgetFrameElement
                         {
@@ -56,7 +56,7 @@ internal sealed partial class DialogWindow
                         Label(0.16f, 0.705f, 0.18f, 0.075f, "项目地址", 0.9, "right"),
                         Label(0.36f, 0.705f, 0.48f, 0.075f, "github.com/StrelitziaZYN/DesktopPallet", 0.92, "left", accent: true),
                         Label(0.16f, 0.79f, 0.18f, 0.075f, "开源协议", 0.9, "right"),
-                        Label(0.36f, 0.79f, 0.48f, 0.075f, "MIT License", 1.05, "left"),
+                        Label(0.36f, 0.79f, 0.48f, 0.075f, "GPL-3.0", 1.05, "left"),
                     },
                 },
             },
