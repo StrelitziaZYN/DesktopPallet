@@ -58,7 +58,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
     private readonly bool _quitOnDestroy;
     private readonly WidgetManagerContext? _manager;
     private readonly ConfigStore _store = new();
-    private readonly DialogRenderer? _renderer;
     private readonly DialogScene _scene = new();
     private readonly WidgetManagerScene _managerScene = new();
     // 统一渲染管线：组件管理模式由内置声明式组件产出内容帧，经托盘渲染器（WidgetRenderer）整帧绘制与命中。
@@ -155,8 +154,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
     private readonly ProviderInputOptions? _inputOptions;
     private readonly CalendarOptions? _calendarOptions;
     private int _calYear, _calMonth, _calDay;
-    private CalendarLayout _calendarLayout = new(System.Drawing.RectangleF.Empty, new List<CalendarCell>());
-    private string _calendarHover = "";
     private string _calendarPressed = "";
 
     private DialogWindow(DialogMode mode, string? changeId, bool quitOnDestroy, Action? onSaved,
@@ -284,18 +281,10 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         // 输入框文本、选区、光标与 IME 提交结果由帧渲染器按 InlineEdit 态绘制、本窗口处理键盘/剪贴板。
         UpdateSceneLayout(clientW, clientH);
         // 一个窗口只有一个 DComp 绘制表面（GlassSurface）：同一 hwnd 上第二个 CreateTargetForHwnd
-        // 会让第二个表面构造失败（NRE）。所有对话框统一由帧渲染器（WidgetRenderer）整帧绘制与命中；
-        // 仅日历仍走旧 DialogRenderer，迁移完成后删除。
-        if (mode == DialogMode.Calendar)
-        {
-            _renderer = new DialogRenderer(_hwnd, clientW, clientH);
-        }
-        else
-        {
-            _widgetRenderer = new WidgetRenderer(_hwnd, clientW, clientH);
-            if (mode == DialogMode.WidgetManager)
-                _managerComponent = new WidgetManagerComponent(manager, _dpi / 96.0);
-        }
+        // 会让第二个表面构造失败（NRE）。所有对话框统一由帧渲染器（WidgetRenderer）整帧绘制与命中。
+        _widgetRenderer = new WidgetRenderer(_hwnd, clientW, clientH);
+        if (mode == DialogMode.WidgetManager)
+            _managerComponent = new WidgetManagerComponent(manager, _dpi / 96.0);
 
         string initial = mode == DialogMode.ProviderInput && inputOptions != null
             ? inputOptions.Initial : "";
@@ -365,11 +354,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         {
             _closeHover = false;
             _scene.CloseHover = false;
-            Invalidate();
-        }
-        if (_calendarHover.Length > 0)
-        {
-            _calendarHover = "";
             Invalidate();
         }
         if (_mode == DialogMode.WidgetManager)
@@ -464,14 +448,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             ClampManagerScroll();
             ClampInstanceScroll();
             return;
-        }
-        if (_mode == DialogMode.Calendar)
-        {
-            DateOnly? sel = _calendarOptions != null && _calYear == _calendarOptions.Year
-                && _calMonth == _calendarOptions.Month
-                ? new DateOnly(_calYear, _calMonth, Math.Clamp(_calDay, 1, DateTime.DaysInMonth(_calYear, _calMonth)))
-                : null;
-            _calendarLayout = DialogRenderer.ComputeCalendar(width, height, _scale, _metrics, _calYear, _calMonth, sel);
         }
     }
 
@@ -717,21 +693,20 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
 
     private void ApplyCalendarAction(string action)
     {
-        if (action == "prev" || action == "next")
+        if (action == CalPrevCommand || action == CalNextCommand)
         {
-            int delta = action == "prev" ? -1 : 1;
+            int delta = action == CalPrevCommand ? -1 : 1;
             int m = _calMonth + delta;
             if (m < 1) { m = 12; _calYear--; }
             else if (m > 12) { m = 1; _calYear++; }
             if (_calYear < 1 || _calYear > 9999) return;
             _calMonth = m;
-            UpdateSceneLayout(_scene.Width, _scene.Height);
             Invalidate();
             return;
         }
-        if (action.StartsWith("day:", StringComparison.Ordinal))
+        if (action.StartsWith(CalDayPrefix, StringComparison.Ordinal))
         {
-            string picked = action["day:".Length..];
+            string picked = action[CalDayPrefix.Length..];
             try { _calendarOptions?.OnPick(picked); } catch { }
             Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         }
@@ -762,16 +737,14 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     }
                     else if (_mode == DialogMode.Calendar)
                     {
-                        _renderer?.DrawCalendar(_scene, _calendarLayout, _calYear, _calMonth,
-                            _calendarHover, _calendarPressed);
+                        DrawCalendarUnified();
                     }
                     else
                     {
                         DrawEditUnified();
                     }
                     _hoverLastPaintMs = Environment.TickCount64;
-                    SyncHoverTimer(_mode == DialogMode.Calendar
-                        ? _renderer?.HoverAnimating ?? false : _widgetRenderer?.HoverAnimating ?? false);
+                    SyncHoverTimer(_widgetRenderer?.HoverAnimating ?? false);
                 }
                 catch (Exception ex)
                 {
@@ -794,7 +767,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 {
                     UpdateSceneLayout(w, h);
                     _widgetRenderer?.EnsureCanvas(w, h);
-                    _renderer?.Resize(w, h);
                     Invalidate();
                 }
                 return IntPtr.Zero;
@@ -819,14 +791,11 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 }
                 if (_mode == DialogMode.Calendar)
                 {
-                    string calHit = _calendarPressed.Length > 0 ? _calendarPressed : (_calendarLayout.Hit(x, y) ?? "");
-                    if (calHit != _calendarHover)
-                    {
-                        _calendarHover = calHit;
-                        Invalidate();
-                    }
+                    // 日历内容元素（翻页 / 日期格）的悬停高亮由帧渲染器按指针位置统一输出；
+                    // 这里只负责手型光标与鼠标离开跟踪。
+                    bool calendarHit = HitCalendarCommand(x, y) != null;
                     Win32.SetCursor(Win32.LoadCursorW(IntPtr.Zero,
-                        new IntPtr(calHit.Length > 0 || closeHover ? Win32.IDC_HAND : Win32.IDC_ARROW)));
+                        new IntPtr(calendarHit || closeHover ? Win32.IDC_HAND : Win32.IDC_ARROW)));
                     EnsureMouseLeaveTracking(hWnd);
                     return IntPtr.Zero;
                 }
@@ -884,11 +853,10 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 }
                 if (_mode == DialogMode.Calendar)
                 {
-                    string calHit = _calendarLayout.Hit(x, y) ?? "";
-                    if (calHit.Length > 0)
+                    string? calHit = HitCalendarCommand(x, y);
+                    if (calHit != null)
                     {
                         _calendarPressed = calHit;
-                        _calendarHover = calHit;
                         Win32.SetCapture(_hwnd);
                         Invalidate();
                     }
@@ -983,8 +951,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     _calendarPressed = "";
                     if (calPressed.Length > 0) Win32.ReleaseCapture();
                     var (x, y) = ClientXY(lParam);
-                    string calHit = _calendarLayout.Hit(x, y) ?? "";
-                    _calendarHover = calHit;
+                    string calHit = HitCalendarCommand(x, y) ?? "";
                     Invalidate();
                     if (calHit.Length > 0 && calHit == calPressed) ApplyCalendarAction(calHit);
                     return IntPtr.Zero;
@@ -1149,6 +1116,11 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 {
                     _closePressed = false;
                     _scene.ClosePressed = false;
+                    Invalidate();
+                }
+                if (_calendarPressed.Length > 0)
+                {
+                    _calendarPressed = "";
                     Invalidate();
                 }
                 if (_managerScrollDragId != 0)
@@ -1465,7 +1437,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         if (ReferenceEquals(_lastEditWindow, this)) _lastEditWindow = null;
         SyncCaretTimer(false);
         try { _widgetRenderer?.Dispose(); } catch { }
-        try { _renderer?.Dispose(); } catch { }
         if (_quitOnDestroy) Win32.PostQuitMessage(0);
     }
 

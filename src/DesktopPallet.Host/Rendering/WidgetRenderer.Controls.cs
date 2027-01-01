@@ -168,21 +168,40 @@ internal sealed partial class WidgetRenderer
             }
             case "button":
             {
-                float radius = Math.Min(Math.Max(1f, h) / 2f, 11f * s2);
-                var bg = Brush(dc, light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x33, 0x33, 0x33));
-                dc.FillRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), radius, radius), bg);
-                var border = Brush(dc, light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40));
-                dc.DrawRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), radius, radius), border, 1f);
+                // 通用语义色调（ghost / selected）：只影响按钮外观，不改变排版与命中。
+                // ghost   = 透明底无边框（日历翻页 / 日期格），文字/图标用主文本色；
+                // selected = 强调色底 + 白字（日历选中日期），不描边。
+                string tone = (el.Tone ?? "").Trim().ToLowerInvariant();
+                bool ghost = tone == "ghost";
+                bool selected = tone == "selected";
+                float radius = ghost || selected
+                    ? 6f * s2
+                    : Math.Min(Math.Max(1f, h) / 2f, 11f * s2);
+                var box = new System.Drawing.RectangleF(x, y, w, h);
+                if (selected)
+                {
+                    dc.FillRoundedRectangle(new RoundedRectangle(box, radius, radius), Brush(dc, accent));
+                }
+                else if (!ghost)
+                {
+                    var bg = Brush(dc, light ? Fluent2.C(255, 255, 255) : Fluent2.C(0x33, 0x33, 0x33));
+                    dc.FillRoundedRectangle(new RoundedRectangle(box, radius, radius), bg);
+                    var border = Brush(dc, light ? Fluent2.C(0, 0, 0, 34) : Fluent2.C(255, 255, 255, 40));
+                    dc.DrawRoundedRectangle(new RoundedRectangle(box, radius, radius), border, 1f);
+                }
                 string label = el.Text ?? "";
                 if (label.Length > 0 && _buttonFormat != null)
-                    dc.DrawText(label, _buttonFormat, new Rect(x, y, w, h), textBrush);
+                {
+                    var labelBrush = selected ? Brush(dc, Fluent2.C(255, 255, 255)) : textBrush;
+                    dc.DrawText(label, _buttonFormat, new Rect(x, y, w, h), labelBrush);
+                }
                 else if (el.Icon.Length > 0)
                 {
-                    // 图标按钮：无文字标签时在按钮矩形内居中绘制声明图标字形（如浏览 / 保存）。
+                    // 图标按钮：无文字标签时在按钮矩形内居中绘制声明图标字形（如浏览 / 保存 / 日历翻页）。
                     var iconFmt = _btnGlyphSmallFormat ?? _glyphFormat;
                     if (iconFmt != null)
                         dc.DrawText(GlyphForIcon(el.Icon), iconFmt, new Rect(x, y, w, h),
-                            Brush(dc, Fluent2.IconDefault(light)));
+                            ghost ? textBrush : Brush(dc, Fluent2.IconDefault(light)));
                 }
                 break;
             }
