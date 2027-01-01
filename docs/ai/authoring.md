@@ -44,7 +44,7 @@ my-widget/
 | 字段 | 说明 |
 | ---- | ---- |
 | `text` / `subText` | 主文本 / 副文本 |
-| `icon` | 图标别名或 `glyph:XXXX` |
+| `icon` | 图标别名（内置图标包或本清单 `icons`） |
 | `value` | `0..1` 进度条；`-1` 不显示 |
 | `commandId` | 点击回传命令 |
 | `tooltip` | 悬停提示 |
@@ -64,8 +64,11 @@ my-widget/
 
 - 单元格与桌面图标网格同度量，插件不写像素坐标；`spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`。
 - `cellAnchor`：`topLeft` `topCenter`（默认）`topRight` `centerLeft` `center` `centerRight` `bottomLeft` `bottomCenter` `bottomRight`。
-- 图标别名：`back` `chevron` `cpu` `mem` `gpu` `disk` `net` `time` `volume` `battery` `perf` `settings` `service` `gear` `folder` `prev` `next` `play` `pause` `playpause` `media`；或 `glyph:EXXX`（如 `glyph:E76B`）。未知别名会被 lint 拒绝。
-- `ui.iconBadges` 可按图标别名声明内嵌角标（`glyph`/`textKey`/`text`）；复合布局用条目 `elements[]`。
+- 图标别名：内置图标包 `dp.chrome-icons` 提供 `chrome.*` 与常用别名（`folder` `perf` `time` `media` `play` `pause` `prev` `next` `settings` `gear` `service` `cpu` `mem` `gpu` `disk` `net` `volume` `battery` `back` `chevronLeft` `chevronRight` `chevronDown` `calendar` `add` `delete` `save` `edit` `copy` `paste` `refresh` `note` 等）；`glyph:XXXX` 已删除。插件自备图标用 `icons: { "别名": "assets/x.png" }`；未知别名运行时回退 `chrome.fallback`。
+- `ui.iconBadges` 可按图标别名声明内嵌角标（`icon`/`textKey`/`text`）；复合布局用条目 `elements[]`。
+- 视觉资源：图片 `type: "image"` + `asset`（`assets/...`）+ `fit`/`tint`/`opacity`；矢量图元 `rect`/`ellipse`/`line`/`polyline`/`arc`（`fill`/`stroke`/`strokeWidth`/`radius`/`points`/`startAngle`/`sweepAngle`/`lineCap`）；序列帧 `type: "sprite"` + `sprite { asset, frameW, frameH, frameCount, fps, loop, playing }`。
+- 变换与过渡：元素 `key`/`pivot`/`transform { rotate, scale, translateX, translateY, opacity }`/`transition { ms, easing, wrap }`/`hit: "none"`；同 key 目标变化时宿主从当前值平滑过渡（`wrap: 360` 取最短路径）。
+- 缺省字体：Noto Sans（未安装回退 Noto Sans SC/JP → Segoe UI）。
 
 ## 4. 设置、外延区与对话框
 
@@ -86,8 +89,8 @@ my-widget/
 ```json
 "ui": {
   "slots": [
-    { "slot": "left", "icon": "glyph:E76B", "commandId": "item.prev" },
-    { "slot": "right", "icon": "glyph:E76C", "commandId": "item.next" }
+    { "slot": "left", "icon": "chevronLeft", "commandId": "item.prev" },
+    { "slot": "right", "icon": "chevronRight", "commandId": "item.next" }
   ],
   "topButtons": [
     { "icon": "prev", "commandId": "media.prev" },

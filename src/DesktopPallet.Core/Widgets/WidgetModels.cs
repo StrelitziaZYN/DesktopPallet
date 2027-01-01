@@ -153,16 +153,16 @@ public sealed class WidgetFrame
         foreach (var kv in IconBadges)
             copy.IconBadges[kv.Key] = kv.Value == null
                 ? new WidgetIconBadgeSpec()
-                : new WidgetIconBadgeSpec { Glyph = kv.Value.Glyph, TextKey = kv.Value.TextKey, Text = kv.Value.Text };
+                : new WidgetIconBadgeSpec { Icon = kv.Value.Icon, TextKey = kv.Value.TextKey, Text = kv.Value.Text };
         return copy;
     }
 }
 
-/// <summary>图标内嵌角标：字形码点 + 文字（或 texts 键）。manifest.ui.iconBadges 与帧同型。</summary>
+/// <summary>图标内嵌角标：图标别名 + 文字（或 texts 键）。manifest.ui.iconBadges 与帧同型。</summary>
 public sealed class WidgetIconBadgeSpec
 {
-    /// <summary>Segoe MDL2 十六进制码点（如 "E950" 或 "glyph:E950"）；省略时沿用图标别名解析。</summary>
-    public string Glyph { get; set; } = "";
+    /// <summary>角标图标别名（内置图标包或包 icons 映射）；空串表示仅显示文字。</summary>
+    public string Icon { get; set; } = "";
     /// <summary>角标文字在 manifest.texts 中的键（优先于 Text）。</summary>
     public string TextKey { get; set; } = "";
     /// <summary>角标直接文本（TextKey 为空时使用）。</summary>
@@ -202,7 +202,7 @@ public sealed class WidgetFrameExtensionButton
     public int Row { get; set; } = -1;
     /// <summary>行内容中心相对功能区显示区顶部的物理像素 Y（Row &lt; 0 时使用，未扣滚动偏移）。</summary>
     public double AnchorY { get; set; }
-    /// <summary>图标别名（Core 解析为字形）。</summary>
+    /// <summary>图标别名（运行期由图标注册表解析到包内图片资源）。</summary>
     public string Icon { get; set; } = "";
     /// <summary>点击回传给组件的命令 id；为空表示不参与命中。</summary>
     public string CommandId { get; set; } = "";
@@ -222,7 +222,7 @@ public sealed class WidgetFrameSlot
 {
     /// <summary>槽位名（Core 布局规范内）：topLeft / topRight / bottomLeft / bottomCenter / bottomRight。</summary>
     public string Slot { get; set; } = "";
-    /// <summary>图标别名（Core 解析为字形）：back / settings / close / perf 等。</summary>
+    /// <summary>图标别名（运行期图标注册表解析）：back / settings / close / perf 等。</summary>
     public string Icon { get; set; } = "";
     /// <summary>点击槽位时回传给 widget 的命令 id。</summary>
     public string CommandId { get; set; } = "";
@@ -455,6 +455,52 @@ public sealed class WidgetFrameElement
     /// <summary>元素不透明度（0..1，默认 1）。</summary>
     public double Opacity { get; set; } = 1;
 
+    // ---- 变换、过渡与稳定标识（R2，只增不改）----
+
+    /// <summary>元素稳定标识（可选）：跨帧按 key 对齐同一元素，用于过渡插值与序列帧状态延续；空时用索引路径。</summary>
+    public string Key { get; set; } = "";
+
+    /// <summary>变换轴心（归一化 0..1，相对元素矩形）；省略时为中心 (0.5, 0.5)。</summary>
+    public WidgetPivot? Pivot { get; set; }
+
+    /// <summary>元素级变换（旋转/缩放/位移/不透明度）；由 provider 给出目标值，宿主只做几何与插值。</summary>
+    public WidgetTransformSpec? Transform { get; set; }
+
+    /// <summary>帧间过渡声明；ms 为 0 或省略时直接跳变。</summary>
+    public WidgetTransitionSpec? Transition { get; set; }
+
+    /// <summary>命中规则：空 / "rect"（默认，按布局矩形）；"none"（不参与命中与悬停）。</summary>
+    public string Hit { get; set; } = "";
+
+    // ---- 矢量图元与序列帧（R3，只增不改）----
+
+    /// <summary>填充颜色：空 = 不填充；主题令牌 text / muted / accent / error / danger，或 #RRGGBB / #AARRGGBB。</summary>
+    public string Fill { get; set; } = "";
+
+    /// <summary>描边颜色：空 = 不描边；取值同 Fill。</summary>
+    public string Stroke { get; set; } = "";
+
+    /// <summary>描边宽度（逻辑像素，随 scale 缩放，默认 1）。</summary>
+    public double StrokeWidth { get; set; } = 1;
+
+    /// <summary>圆角半径（rect 图元，逻辑像素；默认 0）。</summary>
+    public double Radius { get; set; }
+
+    /// <summary>折线/多边形顶点（归一化 0..1，相对元素矩形）。</summary>
+    public List<WidgetPoint>? Points { get; set; }
+
+    /// <summary>圆弧起始角（度，0 = 3 点钟方向，顺时针为正）。</summary>
+    public double StartAngle { get; set; }
+
+    /// <summary>圆弧扫过角（度，顺时针为正；360 表示整圆）。</summary>
+    public double SweepAngle { get; set; }
+
+    /// <summary>线帽：round（默认）/ flat / square。</summary>
+    public string LineCap { get; set; } = "";
+
+    /// <summary>序列帧声明（type = "sprite" 时必填）。</summary>
+    public WidgetSpriteSpec? Sprite { get; set; }
+
     public WidgetFrameElement Clone()
     {
         var copy = new WidgetFrameElement
@@ -490,7 +536,25 @@ public sealed class WidgetFrameElement
             Fit = Fit,
             Tint = Tint,
             Opacity = Opacity,
+            Key = Key,
+            Pivot = Pivot?.Clone(),
+            Transform = Transform?.Clone(),
+            Transition = Transition?.Clone(),
+            Hit = Hit,
+            Fill = Fill,
+            Stroke = Stroke,
+            StrokeWidth = StrokeWidth,
+            Radius = Radius,
+            StartAngle = StartAngle,
+            SweepAngle = SweepAngle,
+            LineCap = LineCap,
+            Sprite = Sprite?.Clone(),
         };
+        if (Points != null)
+        {
+            copy.Points = new List<WidgetPoint>(Points.Count);
+            foreach (var p in Points) if (p != null) copy.Points.Add(p.Clone());
+        }
         if (TextStyles != null)
         {
             copy.TextStyles = new List<WidgetTextStyle>(TextStyles.Count);
@@ -499,6 +563,83 @@ public sealed class WidgetFrameElement
         if (Options != null) copy.Options = new List<string>(Options);
         return copy;
     }
+}
+
+/// <summary>归一化锚点/轴心（0..1，相对元素矩形）。</summary>
+public sealed class WidgetPivot
+{
+    public double X { get; set; } = 0.5;
+    public double Y { get; set; } = 0.5;
+
+    public WidgetPivot Clone() => new() { X = X, Y = Y };
+}
+
+/// <summary>
+/// 元素级变换（R2）：旋转（度，顺时针为正）、缩放、位移（逻辑像素）与不透明度。
+/// 变换顺序固定：平移到轴心 → 缩放 → 旋转 → 平移回轴心并叠加位移 → 应用不透明度。
+/// 数值全部由 provider 给出，宿主只做几何变换与过渡插值。
+/// </summary>
+public sealed class WidgetTransformSpec
+{
+    public double Rotate { get; set; }
+    public double Scale { get; set; } = 1;
+    public double TranslateX { get; set; }
+    public double TranslateY { get; set; }
+    public double Opacity { get; set; } = 1;
+
+    public WidgetTransformSpec Clone() => new()
+    {
+        Rotate = Rotate, Scale = Scale, TranslateX = TranslateX, TranslateY = TranslateY, Opacity = Opacity,
+    };
+}
+
+/// <summary>
+/// 帧间过渡声明（R2）：同一 key 元素的变换值变化时，在 ms 毫秒内按 easing 从当前插值位置过渡到新目标。
+/// wrap &gt; 0（通常为 360）表示角度环绕：取最短路径；首帧无入场动画，直接到位。
+/// </summary>
+public sealed class WidgetTransitionSpec
+{
+    public int Ms { get; set; }
+    /// <summary>缓动：linear（默认）/ easeIn / easeOut / easeInOut。</summary>
+    public string Easing { get; set; } = "linear";
+    /// <summary>角度环绕周期（度）；0 = 不环绕，直接线性插值。</summary>
+    public double Wrap { get; set; }
+
+    public WidgetTransitionSpec Clone() => new() { Ms = Ms, Easing = Easing, Wrap = Wrap };
+}
+
+/// <summary>归一化坐标点（0..1，相对元素矩形），用于折线与多边形。</summary>
+public sealed class WidgetPoint
+{
+    public double X { get; set; }
+    public double Y { get; set; }
+
+    public WidgetPoint Clone() => new() { X = X, Y = Y };
+}
+
+/// <summary>序列帧声明（R3）：按帧格从包内图片资源切帧播放，由宿主时钟推进，隐藏时暂停。</summary>
+public sealed class WidgetSpriteSpec
+{
+    /// <summary>序列帧图集（assets/ 下的图片资源）。</summary>
+    public string Asset { get; set; } = "";
+    /// <summary>单帧宽（像素）；≤0 时按 frameCount 横向等分图集宽度。</summary>
+    public int FrameW { get; set; }
+    /// <summary>单帧高（像素）；≤0 时使用图集高度。</summary>
+    public int FrameH { get; set; }
+    /// <summary>帧数（≥1）。</summary>
+    public int FrameCount { get; set; } = 1;
+    /// <summary>每秒帧数（0.1..60）。</summary>
+    public double Fps { get; set; } = 8;
+    /// <summary>是否循环播放；false 时停在最后一帧。</summary>
+    public bool Loop { get; set; } = true;
+    /// <summary>是否播放；false 时停在当前帧（不推进）。</summary>
+    public bool Playing { get; set; } = true;
+
+    public WidgetSpriteSpec Clone() => new()
+    {
+        Asset = Asset, FrameW = FrameW, FrameH = FrameH, FrameCount = FrameCount,
+        Fps = Fps, Loop = Loop, Playing = Playing,
+    };
 }
 
 /// <summary>通用行内样式段（框架中立：只描述字号与通用字形，不解释 Markdown 等业务语义）。</summary>
@@ -542,7 +683,7 @@ public sealed class WidgetFontScaleSpec
     public double Max { get; set; } = 1.8;
     /// <summary>值稳定后回传给组件的命令 id（Args 携带新倍率字符串，组件据此持久化）。</summary>
     public string CommandId { get; set; } = "";
-    /// <summary>区 5 入口图标（图标别名或 glyph: 码点）；空时宿主用默认字形。</summary>
+    /// <summary>区 5 入口图标别名；空时宿主用默认图标。</summary>
     public string Icon { get; set; } = "";
     /// <summary>区 5 入口悬停提示。</summary>
     public string Tooltip { get; set; } = "";
@@ -594,13 +735,6 @@ public static class WidgetLayoutSpec
     /// <summary>可由 widget 声明的槽位：1 左上返回 topLeft、2 上边 top、5 右下 bottomRight、
     /// 8 左边 left、9 右外延中部 right；宿主保留区 3/4/6/7 固定，不由 widget 声明。</summary>
     public static readonly string[] DeclarableSlots = { "topLeft", "top", "bottomRight", "left", "right" };
-
-    /// <summary>规范允许的图标别名（与渲染端 GlyphForIcon 对应）。</summary>
-    public static readonly string[] AllowedIcons =
-    {
-        "back", "chevron", "cpu", "mem", "gpu", "disk", "net", "time", "volume", "battery", "perf", "settings", "service", "gear", "folder",
-        "prev", "next", "play", "pause", "playpause", "media"
-    };
 
     /// <summary>槽位名 → 8 区区号（与宿主 TrayZone 编号一致）。</summary>
     public static int ZoneForSlot(string slot) => (slot ?? "").Trim().ToLowerInvariant() switch
@@ -659,33 +793,6 @@ public static class WidgetLayoutSpec
         return false;
     }
 
-    public static bool IsAllowedIcon(string icon)
-    {
-        if (string.IsNullOrWhiteSpace(icon)) return false;
-        for (int i = 0; i < AllowedIcons.Length; i++)
-            if (string.Equals(AllowedIcons[i], icon, StringComparison.OrdinalIgnoreCase)) return true;
-        return TryResolveGlyph(icon, out _);
-    }
-
-    /// <summary>
-    /// 插件自声明 Segoe MDL2 字形："glyph:E8B7"（4–6 位十六进制码点）。
-    /// 插件无需改动核心图标别名表即可使用任意系统字形。
-    /// </summary>
-    public static bool TryResolveGlyph(string? icon, out string glyph)
-    {
-        glyph = "";
-        if (string.IsNullOrWhiteSpace(icon)) return false;
-        string s = icon.Trim();
-        if (!s.StartsWith("glyph:", StringComparison.OrdinalIgnoreCase)) return false;
-        string hex = s[6..];
-        if (hex.Length is < 4 or > 6) return false;
-        for (int i = 0; i < hex.Length; i++)
-            if (!Uri.IsHexDigit(hex[i])) return false;
-        int cp = Convert.ToInt32(hex, 16);
-        if (cp <= 0 || cp > 0xFFFF) return false;
-        glyph = ((char)cp).ToString();
-        return true;
-    }
 }
 
 /// <summary>core 发给 widget 的交互命令（dpw_invoke 入参）。</summary>

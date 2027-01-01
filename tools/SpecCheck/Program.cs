@@ -34,7 +34,6 @@ internal static class Program
         CompareEnum(schema, failures, "dialogElement.type", "$defs.dialogElement.properties.type.enum", WidgetSpecVocabulary.DialogElementTypes);
         CompareEnum(schema, failures, "dialogElement.bind", "$defs.dialogElement.properties.bind.enum", WidgetSpecVocabulary.DialogBinds, allowEmpty: true);
         CompareEnum(schema, failures, "provider.kind", "properties.provider.properties.kind.enum", WidgetSpecVocabulary.ProviderKinds);
-        CompareEnum(schema, failures, "iconAlias", "$defs.iconAlias.anyOf.0.enum", WidgetLayoutSpec.AllowedIcons);
         CompareEnum(schema, failures, "cellAnchor", "$defs.cellAnchor.enum", WidgetLayoutSpec.AllowedCellAnchors);
         CompareEnum(schema, failures, "frameElement.type", "$defs.frameElement.properties.type.enum", WidgetSpecVocabulary.ElementTypes);
         CompareEnum(schema, failures, "frameElement.fit", "$defs.frameElement.properties.fit.enum", WidgetSpecVocabulary.ImageFits);

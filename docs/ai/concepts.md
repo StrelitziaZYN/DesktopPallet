@@ -32,6 +32,7 @@
 2. **外框（8+1 区）**：宿主固定提供 1 返回、3 关闭、4 滚动条、6 状态栏、7 设置；插件经帧的 `slots` 声明 `top`(2)、`bottomRight`(5)、`left`(8)、`right`(9) 槽位，经 `topButtons` 声明区 2 顶中按钮组（最多 5 个）。
 3. **功能格矩阵**：`columns × rows` 个标准单元格（与桌面图标网格同度量）。每个条目默认占 1×1，可用 `spanCols` / `spanRows` 跨格，`cellAnchor` 指定九宫格落点（默认 `topCenter`）；宿主按声明顺序行优先装箱，避免重叠。
 4. **条目与元素**：条目字段 `text`/`subText`/`icon`/`value`/`commandId`/`tooltip`/`target`/`action`/`anim`；需要复合布局时条目声明 `elements[]`（相对合并矩形的坐标或格偏移 + 文本/图标/控件语义，`commandId` 非空即可交互）。
+5. **资源与表现力（R1–R3）**：图标/图片/序列帧一律来自 zip 的 `assets/`（内置图标包 `dp.chrome-icons` 提供别名与单色蒙版，宿主按主题着色）；元素支持 `image` 图片、`rect`/`ellipse`/`line`/`polyline`/`arc` 矢量图元与 `sprite` 序列帧；`key`/`pivot`/`transform`/`transition`/`hit` 提供元素级变换、帧间平滑过渡与命中控制。核心与宿主不含图标、字体、位图或文案内容。
 
 交互：条目/元素 `commandId`、`slots`/`topButtons` 的 `commandId` 回传给 provider；`shell.open:` 前缀由宿主直接执行（仅 `https?://`、`ms-settings:`、`explorer.exe` 或已存在的绝对路径）。
 

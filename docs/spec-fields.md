@@ -162,11 +162,25 @@
 | `control` | string |  |  | 通用控件语义：toggle/button/status/radio/input/date/label/dropdown |
 | `options` | array<string> |  |  | dropdown 候选项 |
 | `valueSuffix` | string |  |  | 值字段常驻后缀 |
-| `type` | enum |  | 取值： / auto / image | 元素视觉类型（R1）：空/auto 为原有语义元素；image 为图片元素（声明 asset 时缺省亦按 image 解释） |
+| `type` | enum |  | 取值： / auto / image / rect / ellipse / line / polyline / arc / sprite | 元素视觉类型：空/auto 语义元素；image 图片；rect/ellipse/line/polyline/arc 矢量图元（R3）；sprite 序列帧（R3） |
 | `asset` | string |  | pattern `^assets/` | 图片元素引用的包内图片资源相对路径（R1，如 assets/face.png） |
 | `fit` | enum |  | 取值： / contain / cover / stretch | 图片适配方式（R1）：contain 等比完整可见（默认）/ cover 等比裁切填满 / stretch 拉伸填满 |
 | `tint` | enum |  | 取值： / text / muted / accent / error | 图片着色令牌（R1）：按宿主主题语义色对图片做正片叠底着色，随主题切换重新取图 |
 | `opacity` | number |  | min 0；max 1；默认 1 | 元素不透明度（R1，0..1，默认 1） |
+| `key` | string |  | pattern `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` | 元素稳定标识（R2）：跨帧对齐同一元素用于过渡/序列帧；省略时按索引路径 |
+| `pivot` | pivot |  |  | 变换轴心（归一化 0..1，默认中心 0.5/0.5） |
+| `transform` | transformSpec |  |  | 元素级变换（R2）：rotate 度（顺时针）/ scale / translateX,Y（逻辑像素）/ opacity |
+| `transition` | transitionSpec |  |  | 帧间过渡（R2）：ms 内从当前插值位置过渡到新目标；wrap>0 时角度取最短路径 |
+| `hit` | enum |  | 取值： / rect / none | 命中规则（R2）：空/rect 按布局矩形；none 不参与命中与悬停（不随旋转变形） |
+| `fill` | string |  |  | 图元填充色（R3）：空不填充；text/muted/accent/error/danger 或 #RRGGBB / #AARRGGBB |
+| `stroke` | string |  |  | 图元描边色（R3）：取值同 fill |
+| `strokeWidth` | number |  | min 0；默认 1 | 描边宽度（逻辑像素） |
+| `radius` | number |  | min 0；默认 0 | 圆角半径（rect 图元，逻辑像素） |
+| `points` | array<point> |  |  | 折线/多边形顶点（归一化 0..1，相对元素矩形） |
+| `startAngle` | number |  | 默认 0 | 圆弧起始角（度，0=3 点方向，顺时针为正） |
+| `sweepAngle` | number |  | 默认 0 | 圆弧扫过角（度，顺时针为正；360 为整圆） |
+| `lineCap` | enum |  | 取值： / round / flat / square | 线帽（R3）：round（默认）/ flat / square |
+| `sprite` | spriteSpec |  |  | 序列帧声明（R3，type=sprite 时必填） |
 
 ## `frameSlot`
 
@@ -252,7 +266,51 @@
 
 | 字段 | 类型 | 必填 | 约束 | 说明 |
 | ---- | ---- | ---- | ---- | ---- |
-| `glyph` | string |  |  | Segoe MDL2 十六进制码点（如 E950 或 glyph:E950） |
+| `icon` | string |  |  | 角标图标别名（内置图标包或清单 icons 映射）；空串表示仅显示文字 |
 | `textKey` | string |  |  | 角标文字在 texts 中的键 |
 | `text` | string |  |  | 直接文本 |
+
+## `pivot`
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `x` | number |  | min 0；max 1；默认 0.5 |  |
+| `y` | number |  | min 0；max 1；默认 0.5 |  |
+
+## `transformSpec`
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `rotate` | number |  | 默认 0 | 顺时针角度（度） |
+| `scale` | number |  | max 16；默认 1 |  |
+| `translateX` | number |  | 默认 0 |  |
+| `translateY` | number |  | 默认 0 |  |
+| `opacity` | number |  | min 0；max 1；默认 1 |  |
+
+## `transitionSpec`
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `ms` | integer |  | min 0；max 60000；默认 0 |  |
+| `easing` | enum |  | 取值：linear / easeIn / easeOut / easeInOut；默认 "linear" |  |
+| `wrap` | number |  | min 0；max 360；默认 0 |  |
+
+## `point`
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `x` | number |  | min 0；max 1 |  |
+| `y` | number |  | min 0；max 1 |  |
+
+## `spriteSpec`
+
+| 字段 | 类型 | 必填 | 约束 | 说明 |
+| ---- | ---- | ---- | ---- | ---- |
+| `asset` | string |  | pattern `^assets/` |  |
+| `frameW` | integer |  | min 0；默认 0 |  |
+| `frameH` | integer |  | min 0；默认 0 |  |
+| `frameCount` | integer |  | min 1；max 512；默认 1 |  |
+| `fps` | number |  | min 0.1；max 60；默认 8 |  |
+| `loop` | boolean |  | 默认 true |  |
+| `playing` | boolean |  | 默认 true |  |
 

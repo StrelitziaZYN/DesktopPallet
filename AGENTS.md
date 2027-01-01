@@ -46,14 +46,14 @@ dotnet tools/SpecCheck/bin/Debug/net8.0/SpecCheck.dll [--write]  # 一致性校�
 - 声明式组件无脚本引擎。`settings.fields[].default` 一律写成字符串（如 `"30"`、`"true"`）。
 - `ui` 即静态基础帧（与 `WidgetFrame` 同型）：静态条目放 `items`，外延槽位放 `slots`，顶中按钮放 `topButtons`；动态内容由插件 provider 在 `BuildFrame` 中改写这一张帧（无原语词汇、无 `zones`）。
 - 布局：`spanCols`(1–12)、`spanRows`(1–16)、`cellAnchor`（九宫格，默认 `topCenter`，如 `center`/`centerLeft`）；复合布局用条目 `elements`。
-- 图标别名：`back` `chevron` `cpu` `mem` `gpu` `disk` `net` `time` `volume` `battery` `perf` `settings` `service` `gear` `folder` `prev` `next` `play` `pause` `playpause` `media`（或 `glyph:EXXX`）。
+- 图标别名：内置图标包 `dp.chrome-icons` 提供 `chrome.*` 与常用别名（`folder` `perf` `time` `media` `play` `pause` `playpause` `prev` `next` `settings` `gear` `service` `cpu` `mem` `gpu` `disk` `net` `volume` `battery` `back` `chevronLeft` `chevronRight` `chevronDown` `calendar` `add` `delete` `save` `edit` `copy` `paste` `refresh` `note` 等）；`glyph:` 与核心别名表已删除。插件自有图标用 `icons: { "<alias>": "assets/x.png" }`，未知别名运行时回退 `chrome.fallback`。
 - 需要逻辑/外部数据再加 `provider`（`module` 或 `native`）；纯声明优先。完整字段见 [docs/spec-fields.md](docs/spec-fields.md)。
 
 ## 阅读范围（省 token）
 
 1. 查 [docs/ai/change-map.md](docs/ai/change-map.md)：需求类型 → 必改文件 → 联动同步 → 验证。
 2. 只读命中的 1–3 个文件；字段查 [docs/spec-fields.md](docs/spec-fields.md)，报错查 [docs/errors.md](docs/errors.md)。
-3. 不整读 `MIGRATION_ROADMAP.md` 与 `WIDGET_EVO_PLAN.md`（仅 §0.0–0.2、§2）。
+3. 不整读全仓库；研究类/历史路线文档已清理，结论在 `docs/ARCHITECTURE.md` 与规范中。
 
 ## 工作流
 

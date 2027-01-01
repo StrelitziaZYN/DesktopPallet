@@ -1,6 +1,8 @@
 using System.Drawing;
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
+using DesktopPallet.Host.Framework;
+using DesktopPallet.Host.Interop;
 using DesktopPallet.Host.Rendering;
 
 namespace DesktopPallet.Host.Widgets;
@@ -15,7 +17,7 @@ internal sealed partial class DialogWindow
     private const string EditCommand = "dlg:edit";
     private const string BrowseCommand = "dlg:browse";
     private const string SaveCommand = "dlg:save";
-    private const string SaveGlyph = "glyph:E74E";
+    private const string SaveIcon = "save";
 
     /// <summary>是否为文本输入类对话框（创建托盘 / 更改路径 / 插件通用输入）。</summary>
     private bool IsEditDialog => _mode is DialogMode.CreateTray or DialogMode.ChangePath or DialogMode.ProviderInput;
@@ -84,7 +86,71 @@ internal sealed partial class DialogWindow
         ms.HoverButton = _closeHover ? TrayButton.Close : TrayButton.None;
         ms.PressedButton = _closePressed ? TrayButton.Close : TrayButton.None;
         setup?.Invoke(ms);
+        WarmUpDialogIcons(ms);
         renderer.Draw(ms);
+    }
+
+    /// <summary>对话框图标位图缓存（键 = 资源变体 + 着色；图标为包内小图，同步解码一次后跨对话框复用）。</summary>
+    private static readonly Dictionary<string, IconBitmap?> DialogIconCache = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// 对话框帧图标预热（R1b）：内置图标包按当前主题/DPI 同步解码并按渲染器同一缓存键注入，
+    /// 避免异步加载导致对话框首帧缺图标。渲染器仍只按别名取位图，不认识任何图标内容。
+    /// </summary>
+    private void WarmUpDialogIcons(WidgetScene s)
+    {
+        var renderer = _widgetRenderer;
+        if (renderer == null) return;
+        bool light = s.IsLight;
+        double dpi = Math.Max(1.0, _dpi / 96.0);
+        void Load(string? alias, uint tint)
+        {
+            if (string.IsNullOrWhiteSpace(alias)) return;
+            if (!IconKeys.TryBuild(IconResolver.BuiltinOnly, alias, dpi, light, tint, out string key, out var asset, out string resolved)) return;
+            if (renderer.HasBitmap(key)) return;
+            IconBitmap? bmp;
+            lock (DialogIconCache)
+            {
+                if (!DialogIconCache.TryGetValue(key, out bmp))
+                {
+                    byte[]? bytes = asset.Store.Read(resolved);
+                    bmp = IconLoader.DecodeAssetSync(bytes, 128, tint, out _);
+                    DialogIconCache[key] = bmp;
+                }
+            }
+            if (bmp != null) renderer.SetIcon(key, bmp);
+        }
+        uint primary = IconTints.Primary(light), iconDefault = IconTints.IconDefault(light), secondary = IconTints.Secondary(light);
+        Load("chrome.close", iconDefault);
+        Load("chrome.edit", iconDefault);
+        Load("chrome.settings", iconDefault);
+        Load("chrome.fallback", iconDefault);
+        Load("folder", iconDefault);
+        Load("chrome.calendar", secondary);
+        Load("chrome.chevronDown", secondary);
+        Load(s.TitleIcon, iconDefault);
+        foreach (var kv in s.PluginSlots) Load(kv.Value.Icon, kv.Key == TrayButton.BottomRight ? iconDefault : iconDefault);
+        foreach (var b in s.TopButtons) Load(b.Icon, iconDefault);
+        foreach (var b in s.ExtensionButtons) Load(b.Icon, string.Equals(b.Tone, "danger", StringComparison.OrdinalIgnoreCase) ? IconTints.White : iconDefault);
+        foreach (var kv in s.IconBadges) Load(kv.Value.Icon, primary);
+        foreach (var item in s.Items)
+        {
+            if (item.Elements == null)
+            {
+                Load(item.IconKey, primary);
+                continue;
+            }
+            foreach (var el in item.Elements)
+            {
+                if (el.IsImage || el.IsSprite) continue;
+                string ctrl = (el.Control ?? "").Trim().ToLowerInvariant();
+                if (ctrl == "date") Load("chrome.calendar", secondary);
+                else if (ctrl == "dropdown") Load("chrome.chevronDown", secondary);
+                if (string.IsNullOrEmpty(el.Icon)) continue;
+                bool ghost = ctrl == "button" && string.Equals((el.Tone ?? "").Trim(), "ghost", StringComparison.OrdinalIgnoreCase);
+                Load(el.Icon, ctrl == "button" && !ghost ? iconDefault : primary);
+            }
+        }
     }
 
     /// <summary>文本输入类对话框（创建托盘 / 更改路径 / 插件输入）的统一帧绘制入口。</summary>
@@ -117,7 +183,7 @@ internal sealed partial class DialogWindow
             // 区 5（右下外延）：保存按钮（与托盘同源的槽位按钮，点击回传、悬停反馈由渲染器统一输出）。
             ms.PluginSlots[TrayButton.BottomRight] = new WidgetSceneSlot
             {
-                Icon = SaveGlyph,
+                Icon = SaveIcon,
                 CommandId = SaveCommand,
             };
             if (_state.PressedButton == TrayButton.BottomRight)
@@ -151,7 +217,7 @@ internal sealed partial class DialogWindow
         float editW = Math.Max(1f, contentW - (showBrowse ? browseW + browseGap : 0f));
         float hintY = editY + editH + 8f;
 
-        string titleIcon = _mode == DialogMode.ProviderInput ? "glyph:E70F" : "folder";
+        string titleIcon = _mode == DialogMode.ProviderInput ? "edit" : "folder";
         var frame = new WidgetFrame
         {
             Title = _state.Title,
@@ -193,7 +259,7 @@ internal sealed partial class DialogWindow
         {
             els.Add(new WidgetFrameElement
             {
-                Control = "button", Icon = "glyph:E8B7", CommandId = BrowseCommand,
+                Control = "button", Icon = "browse", CommandId = BrowseCommand,
                 X = mx + editW + browseGap, Y = editY, W = browseW, H = editH,
             });
         }

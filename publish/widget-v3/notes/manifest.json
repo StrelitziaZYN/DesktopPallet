@@ -5,25 +5,25 @@
   "author": "DesktopPallet",
   "version": "1.2.0",
   "kind": "notes",
-  "icon": "glyph:E70B",
+  "icon": "note",
   "minCoreAbi": 4,
   "columns": 4,
   "rows": 4,
   "intervalMs": 1000,
   "ui": {
     "title": "便签",
-    "icon": "glyph:E70B",
+    "icon": "note",
     "emptyText": "点击标题在系统编辑器中打开便签",
     "titleCommandId": "notes.openExternal",
     "showSettingsButton": true,
     "topButtons": [
       {
-        "icon": "glyph:E710",
+        "icon": "add",
         "commandId": "notes.add",
         "tooltip": "新建便签"
       },
       {
-        "icon": "glyph:E738",
+        "icon": "delete",
         "commandId": "notes.delete",
         "tooltip": "删除当前便签"
       }
@@ -31,13 +31,13 @@
     "slots": [
       {
         "slot": "left",
-        "icon": "glyph:E76B",
+        "icon": "chevronLeft",
         "commandId": "notes.prev",
         "tooltip": "上一个便签"
       },
       {
         "slot": "right",
-        "icon": "glyph:E76C",
+        "icon": "chevronRight",
         "commandId": "notes.next",
         "tooltip": "下一个便签"
       }

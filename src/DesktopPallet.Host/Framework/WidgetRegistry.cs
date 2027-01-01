@@ -35,6 +35,8 @@ internal sealed class WidgetRegistry : IDisposable
         public string? ModuleId { get; init; }
         /// <summary>包级只读资源存储（R1，zip 或开发目录）；实例窗口按 asset 引用读取图片。</summary>
         public PackageAssetStore? Assets { get; init; }
+        /// <summary>包自身声明的图标别名映射（manifest.icons，R1b）；未命中时回退到内置图标包。</summary>
+        public IReadOnlyDictionary<string, string>? Icons { get; init; }
     }
 
     private readonly Dictionary<string, PackageTemplate> _templates = new(StringComparer.OrdinalIgnoreCase);
@@ -60,6 +62,8 @@ internal sealed class WidgetRegistry : IDisposable
         _widgetsRoot = ConfigPaths.WidgetPackagesDirectory;
         string hostExe = ConfigPaths.ProviderHostFile;
         ProviderHostPath = File.Exists(hostExe) ? hostExe : null;
+        // 内置图标包优先加载（R1b）：宿主与核心不含图标内容，缺失时仅记录错误并按占位降级。
+        IconRegistry.Instance.EnsureLoaded(_log);
     }
 
     /// <summary>扫描 widget\packages\ 下的 .zip 包与声明式开发目录并登记（不执行任何脚本）。</summary>
@@ -132,7 +136,8 @@ internal sealed class WidgetRegistry : IDisposable
                 Manifest = manifest,
                 ProviderExePath = provider.ExePath,
                 ModuleId = provider.ModuleId,
-                Assets = PackageAssetStore.ForZip(packagePath),
+                Assets = PackageAssetStore.ForZip(packagePath, manifest.Id),
+                Icons = manifest.Icons,
             };
             // 实例由 ExternalProvider 按需创建（provider-host 或包内 provider.exe）。
             _log($"widget loaded: {manifest.Id} ({manifest.Kind}) {TierOf(provider.ModuleId, provider.ExePath)}-provider from {packagePath}");
@@ -184,7 +189,8 @@ internal sealed class WidgetRegistry : IDisposable
                 Manifest = manifest,
                 ProviderExePath = provider.ExePath,
                 ModuleId = provider.ModuleId,
-                Assets = PackageAssetStore.ForDirectory(dir),
+                Assets = PackageAssetStore.ForDirectory(dir, manifest.Id),
+                Icons = manifest.Icons,
             };
             _log($"widget loaded: {manifest.Id} ({manifest.Kind}) {TierOf(provider.ModuleId, provider.ExePath)}-provider from {manifestPath}");
         }
@@ -226,7 +232,7 @@ internal sealed class WidgetRegistry : IDisposable
             tpl.Manifest.Version, tier, _hostContext.DpiScale, _hostContext.Theme, log,
             instanceId: cfg.Id, moduleId: tpl.ModuleId ?? "");
         var adapter = new WidgetProviderAdapter(ext, descriptor, tpl.Manifest.Version, tier,
-            cfg.Columns, cfg.Rows, _hostContext.DpiScale, _hostContext.Theme, tpl.Assets);
+            cfg.Columns, cfg.Rows, _hostContext.DpiScale, _hostContext.Theme, tpl.Assets, tpl.Icons);
         ext.EffectRequested += e => { e.InstanceId = cfg.Id; adapter.RequestEffect(e); };
         IWidgetComponent cmp = adapter;
         log($"external provider started: {descriptor.Id} instance={cfg.Id} ({tier})");

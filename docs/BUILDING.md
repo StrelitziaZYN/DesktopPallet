@@ -57,5 +57,5 @@ src/DesktopPallet.Core/      配置模型、布局几何、组件契约（ABI/�
 src/DesktopPallet.Host/      NativeAOT 宿主：Framework / Interop / Native / Rendering / Widgets / Probe
 widgets/                     组件包目录（见 widgets/README.md）
 publish/widget-v3/           三个官方声明式插件源码：folder-tray / media-control / system-resource（各含 manifest.json）
-docs/                        架构、框架、官方插件规范（plugin-spec-v1.md，v2.1）、JSON Schema（schema/）、迁移路线图（MIGRATION_ROADMAP.md）
+docs/                        架构、官方插件规范（plugin-spec-v1.md，v3.1）、JSON Schema（schema/）、构建与配置说明
 ```

@@ -1,6 +1,7 @@
 using System.Numerics;
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
+using DesktopPallet.Host.Framework;
 using DesktopPallet.Host.Interop;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
@@ -89,9 +90,9 @@ internal sealed partial class WidgetRenderer
         Color4 accent = Fluent2.C(s.AccentR, s.AccentG, s.AccentB);
         var (anchorH, _) = WidgetGridLayout.ParseAnchor(el.CellAnchor);
 
-        // 控件框（input/date/dropdown）共用底纹、边框与垂直居中文本；可选右侧图标字形。
+        // 控件框（input/date/dropdown）共用底纹、边框与垂直居中文本；可选右侧图标（包内图标资源）。
         // 处于宿主原位编辑态时：焦点强调描边 + 选区高亮 + 水平滚动保持光标可见 + 闪烁光标，与编辑框同源。
-        void DrawBox(string glyph, float glyphW)
+        void DrawBox(string iconAlias, float iconW)
         {
             float r = 5f * s2;
             var edit = s.InlineEdit;
@@ -101,7 +102,7 @@ internal sealed partial class WidgetRenderer
             dc.DrawRoundedRectangle(new RoundedRectangle(new System.Drawing.RectangleF(x, y, w, h), r, r),
                 editing ? Brush(dc, accent) : Brush(dc, light ? Fluent2.C(0, 0, 0, 38) : Fluent2.C(255, 255, 255, 48)),
                 1f * s2);
-            float padL = 5f * s2, padR = 5f * s2 + glyphW;
+            float padL = 5f * s2, padR = 5f * s2 + iconW;
             var fmt = GetRowTextFormat(fs, s2, control == "date" ? 1 : 0);
             string boxText = el.Text ?? "";
             if (editing)
@@ -140,12 +141,11 @@ internal sealed partial class WidgetRenderer
             {
                 dc.DrawText(boxText, fmt, new Rect(x + padL, y, Math.Max(1f, w - padL - padR), h), textBrush);
             }
-            // 控件内图标与行内文字同量级，不复用大号主图标格式（_glyphFormat），避免撑破控件框。
-            var glyphFmt = _btnGlyphSmallFormat ?? _glyphFormat;
-            if (glyph.Length > 0 && glyphFmt != null)
-                dc.DrawText(glyph, glyphFmt,
-                    new Rect(x + w - padR + 1f * s2, y, Math.Max(1f, glyphW - 2f * s2), h),
-                    Brush(dc, Fluent2.TextSecondary(light)));
+            // 控件内图标与行内文字同量级，按图标盒尺寸绘制包内图标（主题次要色）。
+            if (iconAlias.Length > 0)
+                DrawIcon(dc, iconAlias,
+                    new Rect(x + w - padR + 1f * s2, y, Math.Max(1f, iconW - 2f * s2), h),
+                    IconTints.Secondary(light), light);
         }
 
         switch (control)
@@ -197,11 +197,9 @@ internal sealed partial class WidgetRenderer
                 }
                 else if (el.Icon.Length > 0)
                 {
-                    // 图标按钮：无文字标签时在按钮矩形内居中绘制声明图标字形（如浏览 / 保存 / 日历翻页）。
-                    var iconFmt = _btnGlyphSmallFormat ?? _glyphFormat;
-                    if (iconFmt != null)
-                        dc.DrawText(GlyphForIcon(el.Icon), iconFmt, new Rect(x, y, w, h),
-                            ghost ? textBrush : Brush(dc, Fluent2.IconDefault(light)));
+                    // 图标按钮：无文字标签时在按钮矩形内居中绘制声明的图标资源（如浏览 / 保存 / 日历翻页）。
+                    DrawIcon(dc, el.Icon, new Rect(x, y, w, h),
+                        ghost ? IconTints.Primary(light) : IconTints.IconDefault(light), light);
                 }
                 break;
             }
@@ -254,11 +252,11 @@ internal sealed partial class WidgetRenderer
                 DrawBox("", 0f);
                 break;
             case "date":
-                DrawBox("\uE787", 12f * s2);
+                DrawBox("chrome.calendar", 12f * s2);
                 break;
             case "dropdown":
-                // 箭头使用 Segoe Fluent / MDL2 图标字形，避免正文文字字体显示缺字方框。
-                DrawBox("\uE70D", 12f * s2);
+                // 下拉箭头为包内图标资源，不依赖图标字体。
+                DrawBox("chrome.chevronDown", 12f * s2);
                 break;
         }
     }
@@ -301,7 +299,9 @@ internal sealed partial class WidgetRenderer
             var disc = Brush(dc, Fluent2.C(0x14, 0x14, 0x18, 255));
             dc.FillEllipse(ellipse, disc);
             float angle = anim == AnimType.Rotate ? s.AnimPhase(animId) * (MathF.PI / 180f) : 0f;
-            if (angle != 0f) dc.Transform = Matrix3x2.CreateRotation(angle, center);
+            var prevTransform = dc.Transform;
+            if (angle != 0f)
+                dc.Transform = Matrix3x2.Multiply(Matrix3x2.CreateRotation(angle, center), prevTransform);
             try
             {
                 if (_bitmaps.TryGetValue(item.Path, out var bmp))
@@ -315,11 +315,11 @@ internal sealed partial class WidgetRenderer
                     float drawY = contentY + (iconDraw - drawH) / 2f;
                     dc.DrawBitmap(bmp, new Rect(drawX, drawY, drawW, drawH), 1f, BmpInterp.Linear, new Rect(0, 0, bw, bh));
                 }
-                else if (!string.IsNullOrEmpty(iconKey) && _glyphFormat != null)
+                else if (!string.IsNullOrEmpty(iconKey))
                 {
                     // 封面尚未就绪：用条目自身声明的图标占位（不写死任何插件图标别名）
-                    dc.DrawText(GlyphForIcon(iconKey), _glyphFormat,
-                        new Rect(iconLeft, contentY, iconDraw, iconDraw), textBrush);
+                    DrawIcon(dc, iconKey, new Rect(iconLeft, contentY, iconDraw, iconDraw),
+                        IconTints.Primary(s.IsLight), s.IsLight);
                 }
                 var groove = Brush(dc, Fluent2.C(255, 255, 255, 30));
                 float step = Math.Max(2f, r * 0.085f);
@@ -330,7 +330,7 @@ internal sealed partial class WidgetRenderer
                 var hole = Brush(dc, Fluent2.C(0xF2, 0xF2, 0xF2, 210));
                 dc.FillEllipse(new Ellipse(center, Math.Max(1f, r * 0.045f), Math.Max(1f, r * 0.045f)), hole);
             }
-            finally { dc.Transform = Matrix3x2.Identity; }
+            finally { dc.Transform = prevTransform; }
         }
         finally { dc.PopLayer(); }
     }

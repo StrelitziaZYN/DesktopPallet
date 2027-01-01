@@ -188,6 +188,9 @@ internal sealed class IconLoader
     /// 把原始图片字节解码为预乘 BGRA 位图（可选缩放到 maxSize 以内），失败返回 null。
     /// tintRgb 非 0 时对预乘像素做正片叠底着色（单色透明蒙版 → 主题色图标）。
     /// </summary>
+    public static IconBitmap? DecodeAssetSync(byte[]? bytes, int maxSize, uint tintRgb, out int hresult)
+        => DecodeImageBytes(bytes, maxSize, tintRgb, out hresult);
+
     private static IconBitmap? DecodeImageBytes(byte[]? bytes, int maxSize, uint tintRgb, out int hresult)
     {
         hresult = 0;

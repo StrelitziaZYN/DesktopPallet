@@ -77,6 +77,17 @@ internal static class WidgetSceneBuilder
                     string rawAsset = (fe.Asset ?? "").Trim();
                     string asset = WidgetAssetRef.TryNormalize(rawAsset, out string normalizedAsset, out _) ? normalizedAsset : "";
                     bool isImage = etype == "image" || ((etype.Length == 0 || etype == "auto") && asset.Length > 0);
+                    // 稳定标识：显式 key 优先；缺省按「条目索引:元素索引」生成，同一顺序跨帧保持稳定。
+                    string runtimeKey = string.IsNullOrWhiteSpace(fe.Key) ? $"i{i}:e{sceneElements.Count}" : fe.Key.Trim();
+                    var tr = fe.Transform;
+                    var trans = fe.Transition;
+                    string easing = (trans?.Easing ?? "").Trim();
+                    if (easing.Length == 0) easing = "linear";
+                    string hit = (fe.Hit ?? "").Trim().ToLowerInvariant();
+                    var sprite = fe.Sprite;
+                    string spriteAsset = sprite != null && WidgetAssetRef.TryNormalize(sprite.Asset, out string sa, out _) ? sa : "";
+                    float opacity = (float)Math.Clamp(double.IsFinite(fe.Opacity) ? fe.Opacity : 1.0, 0.0, 1.0);
+                    float tOpacity = tr != null && double.IsFinite(tr.Opacity) ? (float)Math.Clamp(tr.Opacity, 0.0, 1.0) : 1f;
                     sceneElements.Add(new WidgetSceneElement
                     {
                         X = fe.X, Y = fe.Y, W = fe.W, H = fe.H,
@@ -103,11 +114,47 @@ internal static class WidgetSceneBuilder
                         Tone = fe.Tone ?? "",
                         Options = fe.Options,
                         ValueSuffix = fe.ValueSuffix ?? "",
+                        // 图片元素统一记为 image；图元与 sprite 保留其类型；空/auto 原样保留。
                         Type = isImage ? "image" : etype,
                         Asset = asset,
                         Fit = NormalizeFit(fe.Fit),
                         Tint = NormalizeTint(fe.Tint),
-                        Opacity = (float)Math.Clamp(double.IsFinite(fe.Opacity) ? fe.Opacity : 1.0, 0.0, 1.0),
+                        Opacity = opacity,
+                        // ---- R2 ----
+                        Key = runtimeKey,
+                        HasTransform = tr != null || (trans != null && trans.Ms > 0),
+                        PivotX = fe.Pivot != null ? (float)Math.Clamp(fe.Pivot.X, 0, 1) : 0.5f,
+                        PivotY = fe.Pivot != null ? (float)Math.Clamp(fe.Pivot.Y, 0, 1) : 0.5f,
+                        Rotate = tr != null && double.IsFinite(tr.Rotate) ? (float)tr.Rotate : 0f,
+                        Scale = tr != null && double.IsFinite(tr.Scale) && tr.Scale > 0 ? (float)Math.Clamp(tr.Scale, 0.01, 16.0) : 1f,
+                        TranslateX = tr != null && double.IsFinite(tr.TranslateX) ? (float)tr.TranslateX : 0f,
+                        TranslateY = tr != null && double.IsFinite(tr.TranslateY) ? (float)tr.TranslateY : 0f,
+                        TransformOpacity = tOpacity,
+                        TransitionMs = trans != null ? Math.Clamp(trans.Ms, 0, 60000) : 0,
+                        Easing = easing,
+                        Wrap = trans != null && double.IsFinite(trans.Wrap) ? (float)Math.Clamp(trans.Wrap, 0, 360) : 0f,
+                        HitDisabled = hit == "none",
+                        RuntimeRotate = tr != null && double.IsFinite(tr.Rotate) ? (float)tr.Rotate : 0f,
+                        RuntimeScale = tr != null && double.IsFinite(tr.Scale) && tr.Scale > 0 ? (float)Math.Clamp(tr.Scale, 0.01, 16.0) : 1f,
+                        RuntimeTranslateX = tr != null && double.IsFinite(tr.TranslateX) ? (float)tr.TranslateX : 0f,
+                        RuntimeTranslateY = tr != null && double.IsFinite(tr.TranslateY) ? (float)tr.TranslateY : 0f,
+                        RuntimeOpacity = tOpacity,
+                        // ---- R3 ----
+                        Fill = fe.Fill ?? "",
+                        Stroke = fe.Stroke ?? "",
+                        StrokeWidth = double.IsFinite(fe.StrokeWidth) ? (float)Math.Clamp(fe.StrokeWidth, 0, 256) : 1f,
+                        Radius = double.IsFinite(fe.Radius) ? (float)Math.Clamp(fe.Radius, 0, 4096) : 0f,
+                        Points = fe.Points,
+                        StartAngle = double.IsFinite(fe.StartAngle) ? (float)fe.StartAngle : 0f,
+                        SweepAngle = double.IsFinite(fe.SweepAngle) ? (float)fe.SweepAngle : 0f,
+                        LineCap = NormalizeLineCap(fe.LineCap),
+                        SpriteAsset = spriteAsset,
+                        SpriteFrameW = sprite != null ? Math.Max(0, sprite.FrameW) : 0,
+                        SpriteFrameH = sprite != null ? Math.Max(0, sprite.FrameH) : 0,
+                        SpriteFrameCount = sprite != null ? Math.Clamp(sprite.FrameCount, 1, 512) : 1,
+                        SpriteFps = sprite != null && double.IsFinite(sprite.Fps) ? (float)Math.Clamp(sprite.Fps, 0.1, 60.0) : 8f,
+                        SpriteLoop = sprite?.Loop ?? true,
+                        SpritePlaying = sprite?.Playing ?? true,
                     });
                 }
             }
@@ -149,6 +196,12 @@ internal static class WidgetSceneBuilder
     {
         string s = (fit ?? "").Trim().ToLowerInvariant();
         return s is "contain" or "cover" or "stretch" ? s : "contain";
+    }
+
+    private static string NormalizeLineCap(string? cap)
+    {
+        string s = (cap ?? "").Trim().ToLowerInvariant();
+        return s is "flat" or "square" ? s : "round";
     }
 
     private static string NormalizeTint(string? tint)

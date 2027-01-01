@@ -59,6 +59,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     private const uint TIMER_SNAP_ANIM = 8;
     private const uint TIMER_TOAST = 9;
     private const uint TIMER_INLINE_CARET = 10;
+    private const uint TIMER_TRANSITION = 11;
+    private const int TransitionIntervalMs = 16;
     private const long ToastHoldMs = 1000;
     private const long ToastFadeMs = 250;
     private const int AnimationIntervalMs = 15;
@@ -128,6 +130,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     private readonly HashSet<string> _coverKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly string _folderPath;
     private readonly IWidgetComponent? _external;
+    private IconResolver _icons = IconResolver.BuiltinOnly;
+    /// <summary>元素级变换过渡调度器（R2）：按稳定 key 维护插值状态；收敛后停表。</summary>
+    private readonly TransitionScheduler _transitions = new();
+    private bool _transitionTimerOn;
     private WidgetFrame? _externalFrame;
     /// <summary>外部组件帧签名（内容+布局+悬停/状态），帧未变化时跳过重绘与 DComp 提交（空闲降载）。</summary>
     private string _externalFrameSignature = "";
@@ -680,7 +686,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 for (int t = 0; t < topButtons.Count; t++)
                 {
                     var b = topButtons[t];
-                    if (b == null || !WidgetLayoutSpec.IsAllowedIcon(b.Icon)) continue;
+                    if (b == null || !WidgetIconRef.IsValid(b.Icon)) continue;
                     _scene.TopButtons.Add(new WidgetSceneSlot
                     {
                         Icon = b.Icon,
@@ -695,7 +701,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 for (int i = 0; i < slots.Count; i++)
                 {
                     var slot = slots[i];
-                    if (slot == null || !WidgetLayoutSpec.IsDeclarableSlot(slot.Slot) || !WidgetLayoutSpec.IsAllowedIcon(slot.Icon)) continue;
+                    if (slot == null || !WidgetLayoutSpec.IsDeclarableSlot(slot.Slot) || !WidgetIconRef.IsValid(slot.Icon)) continue;
                     string name = (slot.Slot ?? "").Trim().ToLowerInvariant();
                     if (name == "topleft")
                     {
@@ -867,13 +873,16 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _diag.SnapToGrid = _metrics.SnapToGrid;
         _diag.GridOriginX = _metrics.GridOriginX;
         _diag.GridOriginY = _metrics.GridOriginY;
+        _icons = IconResolver.For(_external);
+        _renderer?.SetIconResolver(_icons, _dpiScale);
+        PreloadIcons();
         SyncSpinTimer();
     }
 
     /// <summary>场景中存在仍在运行的动画（组件声明）时启用低频重绘（33ms ≈ 30fps），否则停表。</summary>
     private void SyncSpinTimer()
     {
-        bool active = _scene.HasActiveAnimations;
+        bool active = _scene.HasActiveAnimations || _scene.HasActiveSprites;
         if (active && !_spinTimerOn)
         {
             Win32.SetTimer(_hwnd, (UIntPtr)TIMER_SPIN, (uint)AnimClock.IntervalMs, IntPtr.Zero);
@@ -883,6 +892,22 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         {
             Win32.KillTimer(_hwnd, (UIntPtr)TIMER_SPIN);
             _spinTimerOn = false;
+        }
+    }
+
+    /// <summary>过渡进行中且窗口可见时启用 16ms 过渡定时器；收敛、隐藏或销毁后停表。</summary>
+    private void SyncTransitionTimer()
+    {
+        bool active = _transitions.HasActive && Win32.IsWindowVisible(_hwnd) && !_disposed;
+        if (active && !_transitionTimerOn)
+        {
+            Win32.SetTimer(_hwnd, (UIntPtr)TIMER_TRANSITION, TransitionIntervalMs, IntPtr.Zero);
+            _transitionTimerOn = true;
+        }
+        else if (!active && _transitionTimerOn)
+        {
+            Win32.KillTimer(_hwnd, (UIntPtr)TIMER_TRANSITION);
+            _transitionTimerOn = false;
         }
     }
 
@@ -1167,7 +1192,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 + _scene.FontScaleSpec.Default.ToString("0.###", CultureInfo.InvariantCulture) + ','
                 + _scene.FontScaleSpec.CommandId + ',' + _scene.FontScaleSpec.Label
               : "-");
-        foreach (var kv in _scene.IconBadges) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Glyph).Append(':').Append(kv.Value.Text);
+        foreach (var kv in _scene.IconBadges) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Icon).Append(':').Append(kv.Value.Text);
         foreach (var kv in _scene.PluginSlots) sb.Append('|').Append(kv.Key).Append(':').Append(kv.Value.Icon).Append(':').Append(kv.Value.CommandId);
         sb.Append('|').Append(_scene.SettingsIcon).Append(':').Append(_scene.SettingsCommandId);
         for (int t = 0; t < _scene.TopButtons.Count; t++) sb.Append('|').Append(_scene.TopButtons[t].Icon).Append(':').Append(_scene.TopButtons[t].CommandId);
@@ -1204,7 +1229,13 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                       .Append(',').Append(e.Options is { Count: > 0 } ? string.Join('/', e.Options) : "")
                       .Append('|').Append(e.IsImage ? 1 : 0).Append('|').Append(e.AssetKey)
                       .Append('|').Append(e.Fit).Append('|').Append(e.Tint)
-                      .Append('|').Append(e.Opacity.ToString("0.##"));
+                      .Append('|').Append(e.Opacity.ToString("0.##"))
+                      .Append('|').Append(e.RuntimeRotate.ToString("0.###", CultureInfo.InvariantCulture))
+                      .Append('|').Append(e.RuntimeScale.ToString("0.###", CultureInfo.InvariantCulture))
+                      .Append('|').Append(e.RuntimeTranslateX.ToString("0.###", CultureInfo.InvariantCulture))
+                      .Append('|').Append(e.RuntimeTranslateY.ToString("0.###", CultureInfo.InvariantCulture))
+                      .Append('|').Append(e.RuntimeOpacity.ToString("0.###", CultureInfo.InvariantCulture))
+                      .Append('|').Append(e.SpriteKey).Append('|').Append(e.Type).Append('|').Append(e.HitDisabled ? 1 : 0);
             sb.Append('~').Append(_renderer != null && _renderer.HasBitmap(it.CoverPath.Length > 0 ? it.CoverPath : it.Path) ? 1 : 0);
         }
         return sb.ToString();
@@ -1215,6 +1246,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         if (_renderer == null || _disposed) return;
         try
         {
+            // 帧间过渡（R2）：在跳过判定与签名之前推进插值，运行中的过渡迫使本帧绘制。
+            _transitions.Apply(_scene);
             // 局部交换链按需增长（DPI/网格度量变化或拖大托盘时）；重建后强制补一帧，避免空白帧。
             if (_renderer.EnsureCanvas(_curW + TrayPad * 2, _curH + TrayPad * 2))
                 _renderDirty = true;
@@ -1234,6 +1267,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 && !_renderDirty && !_animating && !_snapAnimating && !_scrollAnimating && !_spinTimerOn
                 && _pressMode == PressMode.None
                 && !_resizeDragging
+                && !_transitions.NeedsRender && !_scene.HasActiveSprites
                 && !(_renderer.HoverAnimating))
             {
                 skip = _externalFrameSignature.Length > 0;
@@ -1243,7 +1277,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 currentSig = _external != null && _externalFrame != null ? BuildExternalSignature() : "";
                 if (currentSig.Length > 0 && currentSig == _externalFrameSignature
                     && !_renderDirty && !_animating && !_snapAnimating && !_scrollAnimating && !_spinTimerOn
-                    && _pressMode == PressMode.None && !_resizeDragging && !(_renderer.HoverAnimating))
+                    && _pressMode == PressMode.None && !_resizeDragging
+                    && !_transitions.NeedsRender && !_scene.HasActiveSprites && !(_renderer.HoverAnimating))
                 {
                     _sigDirty = false;
                     skip = true;
@@ -1255,6 +1290,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             _externalFrameSignature = currentSig;
             _renderer.Draw(_scene);
             SyncHoverTimer(_renderer.HoverAnimating);
+            SyncTransitionTimer();
             // 以本帧实际绘制所用的工具区布局（含标题实测宽度）作为命中检测唯一来源，
             // 保证「仅点击阴影遮罩区域才打开文件夹」不会因首帧测量时机或尺寸动画产生偏差。
             _chrome = _renderer.Chrome;
@@ -1478,12 +1514,23 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     private void ResolveSceneAssets(List<WidgetSceneItem> items)
     {
         var store = _external?.Assets;
-        string pkg = _external?.Descriptor.Id ?? "";
+        string pkg = store?.Id ?? _external?.Descriptor.Id ?? "";
         foreach (var item in items)
         {
             if (item.Elements == null) continue;
             foreach (var el in item.Elements)
             {
+                if (el.IsSprite)
+                {
+                    el.SpriteKey = "";
+                    el.SpriteResolvedAsset = "";
+                    if (store == null || el.SpriteAsset.Length == 0) continue;
+                    string? sresolved = store.ResolveVariant(el.SpriteAsset, _dpiScale, _isLight);
+                    if (sresolved == null) continue;
+                    el.SpriteResolvedAsset = sresolved;
+                    el.SpriteKey = $"asset:{pkg}:{sresolved}:none";
+                    continue;
+                }
                 if (!el.IsImage) continue;
                 el.AssetKey = "";
                 el.ResolvedAsset = "";
@@ -1516,14 +1563,83 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         if (el.AssetKey.Length == 0 || el.ResolvedAsset.Length == 0) return;
         var store = _external?.Assets;
         if (store == null) return;
-        if (_requested.Contains(el.AssetKey) || _failed.Contains(el.AssetKey)) return;
-        _requested.Add(el.AssetKey);
+        RequestIconAsset(el.AssetKey, store, el.ResolvedAsset, el.AssetTintRgb);
+    }
+
+    /// <summary>序列帧（R3）：图集按 2048 上限解码，避免帧被压到 512 以内失真。</summary>
+    private void RequestSpriteIcon(WidgetSceneElement el)
+    {
+        if (el.SpriteKey.Length == 0 || el.SpriteResolvedAsset.Length == 0) return;
+        var store = _external?.Assets;
+        if (store == null) return;
+        if (_requested.Contains(el.SpriteKey) || _failed.Contains(el.SpriteKey)) return;
+        _requested.Add(el.SpriteKey);
         _diag.IconsRequested++;
-        string key = el.AssetKey;
-        string resolved = el.ResolvedAsset;
-        uint tint = el.AssetTintRgb;
+        string key = el.SpriteKey, resolved = el.SpriteResolvedAsset;
+        _iconLoader.EnqueueAsset(key, () => store.Read(resolved) ?? Array.Empty<byte>(),
+            2048, 0, OnIconLoaded);
+    }
+
+    private void RequestIconAsset(string key, PackageAssetStore store, string resolved, uint tint)
+    {
+        if (_requested.Contains(key) || _failed.Contains(key)) return;
+        _requested.Add(key);
+        _diag.IconsRequested++;
         _iconLoader.EnqueueAsset(key, () => store.Read(resolved) ?? Array.Empty<byte>(),
             AssetDecodeSizePx, tint, OnIconLoaded);
+    }
+
+    /// <summary>
+    /// 预加载图标位图（R1b）：按当前主题与 DPI 解析图标别名到包内资源变体，并与渲染器用同一键缓存。
+    /// 覆盖外延 chrome、条目/元素图标、角标、控件内图标；未知别名统一回退 chrome.fallback。
+    /// </summary>
+    private void PreloadIcons()
+    {
+        bool light = _isLight;
+        uint primary = IconTints.Primary(light);
+        uint iconDefault = IconTints.IconDefault(light);
+        uint secondary = IconTints.Secondary(light);
+        void Req(string? alias, uint tint)
+        {
+            if (string.IsNullOrWhiteSpace(alias)) return;
+            if (!IconKeys.TryBuild(_icons, alias, _dpiScale, light, tint, out string key, out var asset, out string resolved)) return;
+            RequestIconAsset(key, asset.Store, resolved, tint);
+        }
+
+        // 外延 chrome 固定语义键
+        Req("chrome.close", iconDefault);
+        Req("chrome.edit", iconDefault);
+        Req("chrome.settings", iconDefault);
+        Req("chrome.fallback", iconDefault);
+        Req("folder", iconDefault);
+        Req("chrome.calendar", secondary);
+        Req("chrome.chevronDown", secondary);
+        Req(_scene.TitleIcon, iconDefault);
+        Req(_scene.SettingsIcon, iconDefault);
+        if (_scene.TopLeftVisible) Req(_scene.TopLeftIcon, iconDefault);
+        foreach (var kv in _scene.PluginSlots) Req(kv.Value.Icon, iconDefault);
+        foreach (var b in _scene.TopButtons) Req(b.Icon, iconDefault);
+        foreach (var b in _scene.ExtensionButtons)
+            Req(b.Icon, string.Equals(b.Tone, "danger", StringComparison.OrdinalIgnoreCase) ? IconTints.White : iconDefault);
+        foreach (var kv in _scene.IconBadges) Req(kv.Value.Icon, primary);
+
+        foreach (var item in _scene.Items)
+        {
+            Req(item.IconKey, primary);
+            if (item.Elements == null) continue;
+            foreach (var el in item.Elements)
+            {
+                if (el.IsImage || el.Type == "sprite") continue;
+                string ctrl = (el.Control ?? "").Trim().ToLowerInvariant();
+                if (ctrl == "date") Req("chrome.calendar", secondary);
+                else if (ctrl == "dropdown") Req("chrome.chevronDown", secondary);
+                if (!string.IsNullOrEmpty(el.Icon))
+                {
+                    bool ghost = ctrl == "button" && string.Equals((el.Tone ?? "").Trim(), "ghost", StringComparison.OrdinalIgnoreCase);
+                    Req(el.Icon, ctrl == "button" && !ghost ? iconDefault : primary);
+                }
+            }
+        }
     }
 
     private void RequestVisibleIcons()
@@ -1547,7 +1663,11 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             if (sceneItem.Elements != null)
             {
                 for (int e = 0; e < sceneItem.Elements.Count; e++)
-                    if (sceneItem.Elements[e].IsImage) RequestAssetIcon(sceneItem.Elements[e]);
+                {
+                    var sceneEl = sceneItem.Elements[e];
+                    if (sceneEl.IsImage) RequestAssetIcon(sceneEl);
+                    else if (sceneEl.IsSprite) RequestSpriteIcon(sceneEl);
+                }
             }
             if (sceneItem.Entry != null) RequestIcon(sceneItem.Entry);
             else if (!string.IsNullOrEmpty(sceneItem.CoverPath))
@@ -1902,6 +2022,12 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                     // 通用动画时钟：按组件声明的速率推进各动画相位；无活动动画时停表
                     AnimClock.Step(_scene.Animations);
                     RenderNow("anim-tick");
+                }
+                else if (id == TIMER_TRANSITION)
+                {
+                    // 元素级过渡（R2）：16ms 节拍驱动重绘；全部收敛或窗口不可见时由 SyncTransitionTimer 停表。
+                    if (_transitions.HasActive && Win32.IsWindowVisible(_hwnd)) RenderNow("transition");
+                    else SyncTransitionTimer();
                 }
                 else if (id == TIMER_INLINE_CARET)
                 {

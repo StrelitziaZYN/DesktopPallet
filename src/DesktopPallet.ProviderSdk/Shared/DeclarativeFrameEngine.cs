@@ -125,13 +125,11 @@ public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, I
             foreach (var kv in badges)
             {
                 if (string.IsNullOrWhiteSpace(kv.Key)) continue;
-                string raw = (kv.Value?.Glyph ?? "").Trim();
-                if (raw.Length > 0 && !raw.StartsWith("glyph:", StringComparison.OrdinalIgnoreCase)) raw = "glyph:" + raw;
-                string glyph = WidgetLayoutSpec.TryResolveGlyph(raw, out var g) ? g : "";
+                string icon = (kv.Value?.Icon ?? "").Trim();
                 string text = !string.IsNullOrWhiteSpace(kv.Value?.TextKey)
                     ? _manifest.Text(kv.Value!.TextKey, kv.Value.Text ?? "")
                     : (kv.Value?.Text ?? "");
-                frame.IconBadges[kv.Key] = new WidgetIconBadgeSpec { Glyph = glyph, Text = text };
+                frame.IconBadges[kv.Key] = new WidgetIconBadgeSpec { Icon = icon, Text = text };
             }
         }
         return frame;

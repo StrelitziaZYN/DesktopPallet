@@ -35,4 +35,7 @@ internal interface IWidgetComponent : IDisposable
 
     /// <summary>组件所属包（zip 或开发目录）的只读资源存储（R1）；图片元素按 asset 引用从中取图。</summary>
     PackageAssetStore? Assets { get; }
+
+    /// <summary>组件清单自身声明的图标别名映射（manifest.icons，R1b）；未命中回退内置图标包。</summary>
+    IReadOnlyDictionary<string, string>? PackageIcons { get; }
 }

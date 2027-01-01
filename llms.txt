@@ -26,10 +26,10 @@
 - [docs/BUILDING.md](docs/BUILDING.md): 构建、AOT 发布、打包
 - [docs/CONFIGURATION.md](docs/CONFIGURATION.md): 配置目录、`config.json`、Win+D 行为
 - [docs/CHANGELOG.md](docs/CHANGELOG.md): 版本规则与历史
-- [docs/OPTIMIZATION_CHECKLIST.md](docs/OPTIMIZATION_CHECKLIST.md): 结构与性能优化候选
 
 ## 示例与资源
 
 - [publish/widget-v4-templates/_template](publish/widget-v4-templates/_template): 官方声明式模板 manifest
 - [publish/widget-v3](publish/widget-v3): 7 个官方插件 manifest（`dp.folder-tray` / `dp.media-control` / `sample.system-resource` / `dp.clipboard` / `dp.focus-timer` / `dp.notes` / `dp.shiji`）
+- [publish/builtin/dp.chrome-icons](publish/builtin/dp.chrome-icons): 内置图标包（别名 → `assets/icons/*.png`，单色蒙版，部署到 `widget/builtin/`）
 - [widgets/README.md](widgets/README.md): 组件目录（安装、三分类便携布局、命令行、实例挂载）

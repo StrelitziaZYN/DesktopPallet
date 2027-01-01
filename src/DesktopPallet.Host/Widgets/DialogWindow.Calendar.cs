@@ -50,12 +50,12 @@ internal sealed partial class DialogWindow
 
         els.Add(new WidgetFrameElement
         {
-            Control = "button", Tone = "ghost", Icon = "glyph:E76B", CommandId = CalPrevCommand,
+            Control = "button", Tone = "ghost", Icon = "chevronLeft", CommandId = CalPrevCommand,
             X = pad, Y = headerY, W = navW, H = headerH,
         });
         els.Add(new WidgetFrameElement
         {
-            Control = "button", Tone = "ghost", Icon = "glyph:E76C", CommandId = CalNextCommand,
+            Control = "button", Tone = "ghost", Icon = "chevronRight", CommandId = CalNextCommand,
             X = nextX, Y = headerY, W = navW, H = headerH,
         });
         els.Add(new WidgetFrameElement

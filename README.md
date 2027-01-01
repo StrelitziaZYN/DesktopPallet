@@ -34,7 +34,7 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 
 ## 文档
 
-**建议阅读顺序**：架构入口 → 当前路线 → 按需查规范。
+**建议阅读顺序**：架构入口 → 按需查规范（研究类与历史路线文档已清理，结论收敛在架构与规范中）。
 
 | 文档 | 用途 | 何时读 |
 | ---- | ---- | ---- |
@@ -42,15 +42,12 @@ Windows 桌面文件夹平铺工具：只保存路径引用，不复制或修改
 | [llms.txt](llms.txt) | 机器可读文档索引（llms.txt 约定） | 工具索引/按需跳转 |
 | [改动导航](docs/ai/change-map.md) | 需求类型 → 必改文件 → 联动同步 → 验证命令；契约变更清单 | **提需求时先查**（避免通读仓库） |
 | [架构入口](docs/ARCHITECTURE.md) | 分层、代码导览、关键不变量、按任务找入口 | **先读**（约 6 KB） |
-| [widget-evo 任务表](docs/WIDGET_EVO_PLAN.md) | 当前路线、范围收敛、EV 任务状态 | 判断需求是否在路线内；只读 §0.0–0.2、§0、§2 |
 | [组件编写手册](docs/ai/authoring.md) | 声明式组件步骤、字段要点、设置/区/对话框、校验与打包；配套 [概念](docs/ai/concepts.md)、[错误码速查](docs/ai/errors-quickref.md) | 写/改组件时先看 |
-| [官方插件规范 v2.1](docs/plugin-spec-v1.md) | manifest 字段、`ui`/`settings`/`dialogs[]`、lint 规则 | 写/改插件时按章节查 |
-| [JSON Schema](docs/schema/widget-manifest.schema.json) | 结构约束（`$id` = `widget-manifest-v2.1.json`） | 校验字段 |
+| [官方插件规范 v3.1](docs/plugin-spec-v1.md) | manifest 字段、资源/图标/变换/图元/序列帧、lint 规则 | 写/改插件时按章节查 |
+| [JSON Schema](docs/schema/widget-manifest.schema.json) | 结构约束（`$id` = `widget-manifest-v3.0.json`） | 校验字段 |
 | [配置与运行](docs/CONFIGURATION.md) | 目录、`config.json`、命令行、Win+D | 部署/排障 |
 | [构建指南](docs/BUILDING.md) | 构建、AOT 链接、打包 | 构建发布 |
 | [更新日志与版本规则](docs/CHANGELOG.md) | 版本规则、V0.1 起历史 | 发版 |
-| [结构与占用优化清单](docs/OPTIMIZATION_CHECKLIST.md) | 结构合并/清理候选、常驻占用优化项、疑似缺陷 | 准备做重构或性能优化时 |
-| [迁移路线图](docs/MIGRATION_ROADMAP.md) | 历史重构记录（r1 归档） | 仅当需要回溯历史决策 |
 
 ## 许可
 

@@ -5,20 +5,20 @@
   "author": "DesktopPallet",
   "version": "1.0.0",
   "kind": "clipboard",
-  "icon": "glyph:E77F",
+  "icon": "paste",
   "minCoreAbi": 4,
   "columns": 4,
   "rows": 4,
   "intervalMs": 500,
   "ui": {
     "title": "剪贴板历史",
-    "icon": "glyph:E77F",
+    "icon": "paste",
     "emptyText": "复制文本后在此显示历史",
     "showSettingsButton": false,
     "status": "点击写回",
     "topButtons": [
       {
-        "icon": "glyph:E74D",
+        "icon": "copy",
         "commandId": "clipboard.clear",
         "tooltip": "清空历史"
       }

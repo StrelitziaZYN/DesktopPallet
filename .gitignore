@@ -39,3 +39,14 @@ publish/widget-v3/notes/*
 !publish/widget-v3/shiji/
 publish/widget-v3/shiji/*
 !publish/widget-v3/shiji/manifest.json
+
+# 内置图标包源（发布时部署到 widget/builtin/dp.chrome-icons）
+!publish/builtin/
+publish/builtin/*
+!publish/builtin/dp.chrome-icons/
+publish/builtin/dp.chrome-icons/*
+!publish/builtin/dp.chrome-icons/manifest.json
+!publish/builtin/dp.chrome-icons/assets/
+publish/builtin/dp.chrome-icons/assets/*
+!publish/builtin/dp.chrome-icons/assets/icons/
+!publish/builtin/dp.chrome-icons/assets/icons/*

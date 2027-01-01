@@ -20,6 +20,30 @@ public static class WidgetAssetLimits
 }
 
 /// <summary>
+/// 图标引用（R1b）的语法规则：图标一律是「别名」，由运行期图标注册表解析到内置图标包
+/// （widget/builtin）或包自身 manifest.icons 声明的资源。核心不含任何图标内容表。
+/// </summary>
+public static class WidgetIconRef
+{
+    public const int MaxLength = 64;
+
+    public static bool IsValid(string? icon)
+    {
+        if (string.IsNullOrWhiteSpace(icon)) return false;
+        string s = icon.Trim();
+        if (s.Length == 0 || s.Length > MaxLength) return false;
+        for (int i = 0; i < s.Length; i++)
+        {
+            char c = s[i];
+            bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+                || (i > 0 && (c == '.' || c == '_' || c == '-'));
+            if (!ok) return false;
+        }
+        return true;
+    }
+}
+
+/// <summary>
 /// 包内资源引用（相对路径）的规范化与形式校验：
 /// 必须以 assets/ 开头、使用正斜杠、不得包含空段 / "." / ".." / 盘符或查询串。
 /// 只做形式校验；文件是否存在由包级校验（目录 / zip 清单）负责。

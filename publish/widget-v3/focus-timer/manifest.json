@@ -23,7 +23,7 @@
         "tooltip": "开始 / 暂停"
       },
       {
-        "icon": "glyph:E72C",
+        "icon": "refresh",
         "commandId": "timer.reset",
         "tooltip": "重置当前阶段"
       },

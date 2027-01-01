@@ -35,13 +35,13 @@
     "slots": [
       {
         "slot": "left",
-        "icon": "glyph:E76B",
+        "icon": "chevronLeft",
         "commandId": "media.cycle:prev",
         "tooltip": "上一个媒体源"
       },
       {
         "slot": "right",
-        "icon": "glyph:E76C",
+        "icon": "chevronRight",
         "commandId": "media.cycle:next",
         "tooltip": "下一个媒体源"
       }

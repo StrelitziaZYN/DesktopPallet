@@ -126,39 +126,9 @@
   ],
   "$defs": {
     "iconAlias": {
-      "anyOf": [
-        {
-          "type": "string",
-          "enum": [
-            "back",
-            "chevron",
-            "cpu",
-            "mem",
-            "gpu",
-            "disk",
-            "net",
-            "time",
-            "volume",
-            "battery",
-            "perf",
-            "settings",
-            "service",
-            "gear",
-            "folder",
-            "prev",
-            "next",
-            "play",
-            "pause",
-            "playpause",
-            "media"
-          ]
-        },
-        {
-          "type": "string",
-          "pattern": "^glyph:[0-9A-Fa-f]{4,6}$",
-          "description": "插件自声明 Segoe MDL2 字形码点，如 glyph:E8B7"
-        }
-      ]
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+      "description": "图标别名（R1b）：由内置图标包 widget/builtin/dp.chrome-icons 或插件清单 icons 映射解析；核心不含图标内容表"
     },
     "text": {
       "type": "string",
@@ -840,9 +810,15 @@
           "enum": [
             "",
             "auto",
-            "image"
+            "image",
+            "rect",
+            "ellipse",
+            "line",
+            "polyline",
+            "arc",
+            "sprite"
           ],
-          "description": "元素视觉类型（R1）：空/auto 为原有语义元素；image 为图片元素（声明 asset 时缺省亦按 image 解释）"
+          "description": "元素视觉类型：空/auto 语义元素；image 图片；rect/ellipse/line/polyline/arc 矢量图元（R3）；sprite 序列帧（R3）"
         },
         "asset": {
           "type": "string",
@@ -876,6 +852,84 @@
           "maximum": 1,
           "default": 1,
           "description": "元素不透明度（R1，0..1，默认 1）"
+        },
+        "key": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$",
+          "description": "元素稳定标识（R2）：跨帧对齐同一元素用于过渡/序列帧；省略时按索引路径"
+        },
+        "pivot": {
+          "$ref": "#/$defs/pivot",
+          "description": "变换轴心（归一化 0..1，默认中心 0.5/0.5）"
+        },
+        "transform": {
+          "$ref": "#/$defs/transformSpec",
+          "description": "元素级变换（R2）：rotate 度（顺时针）/ scale / translateX,Y（逻辑像素）/ opacity"
+        },
+        "transition": {
+          "$ref": "#/$defs/transitionSpec",
+          "description": "帧间过渡（R2）：ms 内从当前插值位置过渡到新目标；wrap>0 时角度取最短路径"
+        },
+        "hit": {
+          "type": "string",
+          "enum": [
+            "",
+            "rect",
+            "none"
+          ],
+          "description": "命中规则（R2）：空/rect 按布局矩形；none 不参与命中与悬停（不随旋转变形）"
+        },
+        "fill": {
+          "type": "string",
+          "description": "图元填充色（R3）：空不填充；text/muted/accent/error/danger 或 #RRGGBB / #AARRGGBB"
+        },
+        "stroke": {
+          "type": "string",
+          "description": "图元描边色（R3）：取值同 fill"
+        },
+        "strokeWidth": {
+          "type": "number",
+          "minimum": 0,
+          "default": 1,
+          "description": "描边宽度（逻辑像素）"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0,
+          "default": 0,
+          "description": "圆角半径（rect 图元，逻辑像素）"
+        },
+        "points": {
+          "type": "array",
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/point"
+          },
+          "description": "折线/多边形顶点（归一化 0..1，相对元素矩形）"
+        },
+        "startAngle": {
+          "type": "number",
+          "default": 0,
+          "description": "圆弧起始角（度，0=3 点方向，顺时针为正）"
+        },
+        "sweepAngle": {
+          "type": "number",
+          "default": 0,
+          "description": "圆弧扫过角（度，顺时针为正；360 为整圆）"
+        },
+        "lineCap": {
+          "type": "string",
+          "enum": [
+            "",
+            "round",
+            "flat",
+            "square"
+          ],
+          "description": "线帽（R3）：round（默认）/ flat / square"
+        },
+        "sprite": {
+          "$ref": "#/$defs/spriteSpec",
+          "description": "序列帧声明（R3，type=sprite 时必填）"
         }
       }
     },
@@ -1070,9 +1124,9 @@
       "additionalProperties": false,
       "description": "图标内嵌角标（WidgetIconBadgeSpec）。",
       "properties": {
-        "glyph": {
+        "icon": {
           "type": "string",
-          "description": "Segoe MDL2 十六进制码点（如 E950 或 glyph:E950）"
+          "description": "角标图标别名（内置图标包或清单 icons 映射）；空串表示仅显示文字"
         },
         "textKey": {
           "type": "string",
@@ -1082,6 +1136,57 @@
           "type": "string",
           "description": "直接文本"
         }
+      }
+    },
+    "pivot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1, "default": 0.5 }
+      }
+    },
+    "transformSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rotate": { "type": "number", "default": 0, "description": "顺时针角度（度）" },
+        "scale": { "type": "number", "exclusiveMinimum": 0, "maximum": 16, "default": 1 },
+        "translateX": { "type": "number", "default": 0 },
+        "translateY": { "type": "number", "default": 0 },
+        "opacity": { "type": "number", "minimum": 0, "maximum": 1, "default": 1 }
+      }
+    },
+    "transitionSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ms": { "type": "integer", "minimum": 0, "maximum": 60000, "default": 0 },
+        "easing": { "type": "string", "enum": ["linear", "easeIn", "easeOut", "easeInOut"], "default": "linear" },
+        "wrap": { "type": "number", "minimum": 0, "maximum": 360, "default": 0 }
+      }
+    },
+    "point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "spriteSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["asset"],
+      "properties": {
+        "asset": { "type": "string", "pattern": "^assets/" },
+        "frameW": { "type": "integer", "minimum": 0, "default": 0 },
+        "frameH": { "type": "integer", "minimum": 0, "default": 0 },
+        "frameCount": { "type": "integer", "minimum": 1, "maximum": 512, "default": 1 },
+        "fps": { "type": "number", "minimum": 0.1, "maximum": 60, "default": 8 },
+        "loop": { "type": "boolean", "default": true },
+        "playing": { "type": "boolean", "default": true }
       }
     }
   }

@@ -35,6 +35,8 @@ public static class ConfigPaths
     private const string WidgetDirName = "widget";
     private const string PackagesDirName = "packages";
     private const string ProvidersDirName = "providers";
+    private const string BuiltinDirName = "builtin";
+    private const string BuiltinIconsId = "dp.chrome-icons";
     private const string WidgetsDirName = "widgets";
     private const string WidgetDataDirName = "widget-data";
     private const string WidgetCacheDirName = "widget-cache";
@@ -60,6 +62,12 @@ public static class ConfigPaths
 
     /// <summary>组件包目录：&lt;RootDirectory&gt;\widget\packages（*.zip 与开发目录）。</summary>
     public static string WidgetPackagesDirectory => Path.Combine(WidgetDirectory, PackagesDirName);
+
+    /// <summary>内置组件目录：&lt;RootDirectory&gt;\widget\builtin（随发行部署、只读，不作为可管理组件扫描）。</summary>
+    public static string WidgetBuiltinDirectory => Path.Combine(WidgetDirectory, BuiltinDirName);
+
+    /// <summary>内置图标包目录：&lt;RootDirectory&gt;\widget\builtin\dp.chrome-icons。</summary>
+    public static string BuiltinIconsDirectory => Path.Combine(WidgetBuiltinDirectory, BuiltinIconsId);
 
     /// <summary>provider 目录：&lt;RootDirectory&gt;\widget\providers（共享底座与 native provider 解包目录）。</summary>
     public static string WidgetProvidersDirectory => Path.Combine(WidgetDirectory, ProvidersDirName);

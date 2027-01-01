@@ -77,7 +77,9 @@ public static class WidgetSpecLinter
     {
         if (string.IsNullOrWhiteSpace(icon)) return false;
         string key = icon.Trim();
-        return local.Contains(key) || WidgetLayoutSpec.IsAllowedIcon(key);
+        // 别名内容由内置图标包与 manifest.icons 声明，静态校验只保证语法（标识符）；
+        // 运行期由宿主图标注册表解析，未知别名回退到 chrome.fallback。
+        return WidgetIconRef.IsValid(key);
     }
 
     /// <summary>校验 manifest.icons 映射（R1）：键为合法别名，值为 assets/ 下的图片引用。</summary>
@@ -99,14 +101,23 @@ public static class WidgetSpecLinter
         }
     }
 
-    /// <summary>校验一个图片元素字段组（R1）：type / asset / fit / tint / opacity。</summary>
+    /// <summary>
+    /// 元素视觉字段校验：图片元素（R1）、变换/过渡（R2）、矢量图元与序列帧（R3）。
+    /// 只校验形式与取值范围，颜色令牌与别名是否可解析由运行期决定。
+    /// </summary>
     private static void ValidateElementVisual(WidgetFrameElement el, string eat, List<LintIssue> issues)
     {
         string type = (el.Type ?? "").Trim().ToLowerInvariant();
-        bool typeAllowed = type.Length == 0 || type == "auto" || type == "image";
+        bool typeAllowed = type.Length == 0 || type == "auto" || type == "image" || type == "rect" || type == "ellipse"
+            || type == "line" || type == "polyline" || type == "arc" || type == "sprite";
         if (!typeAllowed)
-            Add(issues, "DP504", $"{eat}.type", $"未知元素类型 '{el.Type}'（R1 允许：空 / auto / image）");
-        if (!typeAllowed) return;
+        {
+            Add(issues, "DP504", $"{eat}.type", $"未知元素类型 '{el.Type}'");
+            return;
+        }
+        bool isImage = type == "image";
+        bool isShape = type is "rect" or "ellipse" or "line" or "polyline" or "arc";
+        bool isSprite = type == "sprite";
 
         bool hasAsset = !string.IsNullOrWhiteSpace(el.Asset);
         if (type == "image" && !hasAsset)
@@ -114,18 +125,114 @@ public static class WidgetSpecLinter
         if (hasAsset && type.Length > 0 && type != "auto" && type != "image")
             Add(issues, "DP505", $"{eat}.asset", "asset 仅用于 image 元素");
         if (hasAsset) ValidateAssetReference(el.Asset, $"{eat}.asset", issues);
+        if (!isImage && (type.Length == 0 || type == "auto") && hasAsset) isImage = true;
 
-        bool isImage = type == "image" || ((type.Length == 0 || type == "auto") && hasAsset);
-        if (!isImage) return;
+        if (isImage)
+        {
+            string fit = (el.Fit ?? "").Trim().ToLowerInvariant();
+            if (fit.Length > 0 && Array.IndexOf(WidgetSpecVocabulary.ImageFits, fit) < 0)
+                Add(issues, "DP506", $"{eat}.fit", $"未知 fit '{el.Fit}'（允许：空 / contain / cover / stretch）");
+            string tint = (el.Tint ?? "").Trim().ToLowerInvariant();
+            if (tint.Length > 0 && Array.IndexOf(WidgetSpecVocabulary.ImageTintTokens, tint) < 0)
+                Add(issues, "DP507", $"{eat}.tint", $"未知 tint 令牌 '{el.Tint}'（允许：空 / text / muted / accent / error）");
+            if (!double.IsFinite(el.Opacity) || el.Opacity < 0 || el.Opacity > 1)
+                Add(issues, "DP508", $"{eat}.opacity", $"opacity={el.Opacity} 超出 [0, 1]");
+        }
 
-        string fit = (el.Fit ?? "").Trim().ToLowerInvariant();
-        if (fit.Length > 0 && Array.IndexOf(WidgetSpecVocabulary.ImageFits, fit) < 0)
-            Add(issues, "DP506", $"{eat}.fit", $"未知 fit '{el.Fit}'（允许：空 / contain / cover / stretch）");
-        string tint = (el.Tint ?? "").Trim().ToLowerInvariant();
-        if (tint.Length > 0 && Array.IndexOf(WidgetSpecVocabulary.ImageTintTokens, tint) < 0)
-            Add(issues, "DP507", $"{eat}.tint", $"未知 tint 令牌 '{el.Tint}'（允许：空 / text / muted / accent / error）");
-        if (double.IsNaN(el.Opacity) || double.IsInfinity(el.Opacity) || el.Opacity < 0 || el.Opacity > 1)
-            Add(issues, "DP508", $"{eat}.opacity", $"opacity={el.Opacity} 超出 [0, 1]");
+        // ---- 变换、过渡与命中（R2）----
+        if (!string.IsNullOrEmpty(el.Key))
+        {
+            string k = el.Key.Trim();
+            if (k.Length == 0 || k.Length > 64 || !WidgetIconRef.IsValid(k) || k.Contains(' '))
+                Add(issues, "DP513", $"{eat}.key", $"key '{el.Key}' 非法（1..64 字符标识符）");
+        }
+        if (el.Hit is { Length: > 0 } hit && hit.Trim().ToLowerInvariant() is not ("rect" or "none"))
+            Add(issues, "DP514", $"{eat}.hit", $"hit '{el.Hit}' 非法（允许：空 / rect / none）");
+        if (el.Pivot != null && (!double.IsFinite(el.Pivot.X) || !double.IsFinite(el.Pivot.Y)
+            || el.Pivot.X < 0 || el.Pivot.X > 1 || el.Pivot.Y < 0 || el.Pivot.Y > 1))
+            Add(issues, "DP511", $"{eat}.pivot", "pivot 坐标必须在 [0, 1]");
+        if (el.Transform != null)
+        {
+            var t = el.Transform;
+            if (!double.IsFinite(t.Rotate) || !double.IsFinite(t.Scale) || !double.IsFinite(t.TranslateX)
+                || !double.IsFinite(t.TranslateY) || !double.IsFinite(t.Opacity)
+                || t.Scale <= 0 || t.Scale > 16 || t.Opacity < 0 || t.Opacity > 1)
+                Add(issues, "DP511", $"{eat}.transform", "transform 数值越界（scale>0 且 ≤16，opacity∈[0,1]，其余有限）");
+        }
+        if (el.Transition != null)
+        {
+            var tr = el.Transition;
+            string easing = (tr.Easing ?? "").Trim();
+            bool easeOk = easing.Length == 0
+                || Array.Exists(WidgetSpecVocabulary.TransitionEasings, e => string.Equals(e, easing, StringComparison.OrdinalIgnoreCase));
+            if (tr.Ms < 0 || tr.Ms > 60000)
+                Add(issues, "DP512", $"{eat}.transition.ms", $"ms={tr.Ms} 超出 [0, 60000]");
+            if (!easeOk)
+                Add(issues, "DP512", $"{eat}.transition.easing", $"未知 easing '{tr.Easing}'");
+            if (!double.IsFinite(tr.Wrap) || tr.Wrap < 0 || tr.Wrap > 360)
+                Add(issues, "DP512", $"{eat}.transition.wrap", $"wrap={tr.Wrap} 超出 [0, 360]");
+        }
+
+        // ---- 矢量图元（R3）----
+        if (isShape)
+        {
+            if (!IsValidColor(el.Fill)) Add(issues, "DP515", $"{eat}.fill", $"颜色 '{el.Fill}' 非法（令牌或 #RRGGBB/#AARRGGBB）");
+            if (!IsValidColor(el.Stroke)) Add(issues, "DP515", $"{eat}.stroke", $"颜色 '{el.Stroke}' 非法（令牌或 #RRGGBB/#AARRGGBB）");
+            if (!double.IsFinite(el.StrokeWidth) || el.StrokeWidth < 0 || el.StrokeWidth > 256)
+                Add(issues, "DP515", $"{eat}.strokeWidth", $"strokeWidth={el.StrokeWidth} 非法");
+            if (!double.IsFinite(el.Radius) || el.Radius < 0 || el.Radius > 4096)
+                Add(issues, "DP515", $"{eat}.radius", $"radius={el.Radius} 非法");
+            if (!double.IsFinite(el.StartAngle) || !double.IsFinite(el.SweepAngle))
+                Add(issues, "DP515", $"{eat}.startAngle", "角度必须为有限数值");
+            if (el.Points != null)
+            {
+                if (el.Points.Count > 256) Add(issues, "DP515", $"{eat}.points", "顶点数不得超过 256");
+                else foreach (var pt in el.Points)
+                {
+                    if (pt == null || !double.IsFinite(pt.X) || !double.IsFinite(pt.Y) || pt.X < 0 || pt.X > 1 || pt.Y < 0 || pt.Y > 1)
+                    { Add(issues, "DP515", $"{eat}.points", "顶点坐标必须在 [0, 1]"); break; }
+                }
+            }
+            if (el.LineCap is { Length: > 0 } cap
+                && Array.FindIndex(WidgetSpecVocabulary.LineCaps, c => string.Equals(c, cap.Trim(), StringComparison.OrdinalIgnoreCase)) < 0)
+                Add(issues, "DP515", $"{eat}.lineCap", $"未知 lineCap '{el.LineCap}'（round / flat / square）");
+        }
+
+        // ---- 序列帧（R3）----
+        if (isSprite)
+        {
+            var sp = el.Sprite;
+            if (sp == null)
+                Add(issues, "DP516", $"{eat}.sprite", "sprite 元素必须声明 sprite 对象");
+            else
+            {
+                if (string.IsNullOrWhiteSpace(sp.Asset))
+                    Add(issues, "DP516", $"{eat}.sprite.asset", "sprite.asset 必填（assets/ 图片）");
+                else ValidateAssetReference(sp.Asset, $"{eat}.sprite.asset", issues);
+                if (sp.FrameCount < 1 || sp.FrameCount > 512)
+                    Add(issues, "DP516", $"{eat}.sprite.frameCount", $"frameCount={sp.FrameCount} 超出 [1, 512]");
+                if (!double.IsFinite(sp.Fps) || sp.Fps < 0.1 || sp.Fps > 60)
+                    Add(issues, "DP516", $"{eat}.sprite.fps", $"fps={sp.Fps} 超出 [0.1, 60]");
+                if (sp.FrameW < 0 || sp.FrameH < 0)
+                    Add(issues, "DP516", $"{eat}.sprite.frameW", "frameW/frameH 不能为负");
+            }
+        }
+    }
+
+    private static readonly string[] ColorTokens = { "text", "muted", "accent", "error", "danger" };
+
+    private static bool IsValidColor(string? color)
+    {
+        if (string.IsNullOrWhiteSpace(color)) return true;
+        string c = color.Trim();
+        foreach (var t in ColorTokens)
+            if (string.Equals(t, c, StringComparison.OrdinalIgnoreCase)) return true;
+        if (c[0] != '#') return false;
+        string hex = c[1..];
+        if (hex.Length != 6 && hex.Length != 8) return false;
+        for (int i = 0; i < hex.Length; i++)
+            if (!Uri.IsHexDigit(hex[i])) return false;
+        return true;
     }
 
     private static void ValidateAssetReference(string? raw, string at, List<LintIssue> issues)
@@ -153,7 +260,11 @@ public static class WidgetSpecLinter
             {
                 if (it?.Elements == null) continue;
                 foreach (var el in it.Elements)
-                    if (el != null) AddRef(el.Asset);
+                {
+                    if (el == null) continue;
+                    AddRef(el.Asset);
+                    if (el.Sprite != null) AddRef(el.Sprite.Asset);
+                }
             }
         }
         return refs.ToList();

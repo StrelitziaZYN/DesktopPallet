@@ -38,8 +38,6 @@ internal static class Fluent2
     /// <summary>插件内容文本字体候选链（按优先级依次探测，取首个已安装字体）。</summary>
     public static readonly string[] TextFontCandidates =
         { "Noto Sans", "Noto Sans SC", "Noto Sans JP", "Segoe UI Variable Text", "Segoe UI" };
-    public const string FontFamilyIcons = "Segoe Fluent Icons";
-    public const string FontFamilyIconsFallback = "Segoe MDL2 Assets";
     public const float FontSizeCaption = 10.5f;
     public const float FontSizeBody = 12f;
     public const float FontSizeBodyStrong = 13f;

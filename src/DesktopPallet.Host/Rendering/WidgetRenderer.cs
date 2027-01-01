@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Numerics;
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
+using DesktopPallet.Host.Framework;
 using DesktopPallet.Host.Interop;
 using Vortice.DCommon;
 using Vortice.Direct2D1;
@@ -39,7 +40,6 @@ internal sealed partial class WidgetRenderer : IDisposable
     private readonly ID2D1DeviceContext _dc;
 
     private IDWriteTextFormat? _labelFormat;
-    private IDWriteTextFormat? _glyphFormat;
     private IDWriteTextFormat? _hintFormat;
     private IDWriteTextFormat? _subFormat;
     private IDWriteTextFormat? _buttonFormat;
@@ -49,9 +49,6 @@ internal sealed partial class WidgetRenderer : IDisposable
     private IDWriteTextFormat? _marqueeFormat;
     private IDWriteTextFormat? _marqueeSubFormat;
     private IDWriteTextFormat? _titleFormat;
-    private IDWriteTextFormat? _titleGlyphFormat;
-    private IDWriteTextFormat? _btnGlyphFormat;
-    private IDWriteTextFormat? _btnGlyphSmallFormat;
     private IDWriteTextFormat? _popLabelFormat;
     private IDWriteTextFormat? _iconBadgeFormat;
     private IDWriteTextFormat? _tooltipFormat;
@@ -98,6 +95,8 @@ internal sealed partial class WidgetRenderer : IDisposable
     private readonly Dictionary<uint, ID2D1SolidColorBrush> _brushes = new();
     /// <summary>圆盘封面的裁剪图层与椭圆遮罩（首次使用时创建，随渲染器释放；几何每帧仅 SetEllipse 更新）。</summary>
     private ID2D1Layer? _discLayer;
+    /// <summary>元素级不透明度图层（R2，按需创建并复用）。</summary>
+    private ID2D1Layer? _elementLayer;
     private ID2D1EllipseGeometry? _discMask;
     private (float X, float Y, float R) _discMaskKey;
     private ID2D1SolidColorBrush Brush(ID2D1DeviceContext dc, Color4 c)
@@ -159,10 +158,31 @@ internal sealed partial class WidgetRenderer : IDisposable
         return -1;
     }
 
-    // 图标字体优先 Segoe Fluent Icons（Win11），缺失时回退 Segoe MDL2 Assets（Win10）；
-    // 文本字体优先 Segoe UI Variable（Fluent 2 字阶），缺失时回退 Segoe UI。
-    private readonly string _iconFont;
+    // 文本字体候选链见 Fluent2.TextFontCandidates（插件缺省 Noto Sans）；图标一律为包内图片资源，不使用图标字体。
     private readonly string _textFont;
+    private IconResolver? _icons;
+    private double _iconDpiScale = 1.0;
+
+    /// <summary>设置图标解析器与当前 DPI 缩放（窗口在布局时调用；渲染器按同一键从位图表取图标）。</summary>
+    public void SetIconResolver(IconResolver? resolver, double dpiScale)
+    {
+        _icons = resolver;
+        _iconDpiScale = dpiScale > 0 ? dpiScale : 1.0;
+    }
+
+    /// <summary>按图标别名绘制单色图标位图（着色在解码时按主题令牌完成）；位图未就绪时返回 false。</summary>
+    private bool DrawIcon(ID2D1DeviceContext dc, string alias, Rect rect, uint tintRgb, bool light, float opacity = 1f)
+    {
+        if (string.IsNullOrWhiteSpace(alias) || rect.Width <= 0.5f || rect.Height <= 0.5f) return false;
+        if (!IconKeys.TryBuild(_icons, alias, _iconDpiScale, light, tintRgb, out string key, out _, out _)) return false;
+        if (!_bitmaps.TryGetValue(key, out var bmp)) return false;
+        float bw = Math.Max(1f, bmp.Size.Width), bh = Math.Max(1f, bmp.Size.Height);
+        float fit = Math.Min(rect.Width / bw, rect.Height / bh);
+        float dw = bw * fit, dh = bh * fit;
+        dc.DrawBitmap(bmp, new Rect(rect.X + (rect.Width - dw) / 2f, rect.Y + (rect.Height - dh) / 2f, dw, dh),
+            Math.Clamp(opacity, 0f, 1f), BmpInterp.Linear, new Rect(0f, 0f, bw, bh));
+        return true;
+    }
 
     private static string ResolveFont(IDWriteFactory factory, params string[] candidates)
     {
@@ -198,7 +218,6 @@ internal sealed partial class WidgetRenderer : IDisposable
         _surface = new GlassSurface(_hwnd, width, height);
         _pool = _surface.Pool;
         _dc = _surface.Dc;
-        _iconFont = ResolveFont(_pool.DWriteFactory, Fluent2.FontFamilyIcons, Fluent2.FontFamilyIconsFallback);
         _textFont = ResolveFont(_pool.DWriteFactory, Fluent2.TextFontCandidates);
         InitInfo = $"{_surface.InitInfo}; chrome=2/5-grid; textFont={_textFont}";
     }
@@ -276,18 +295,12 @@ internal sealed partial class WidgetRenderer : IDisposable
         }
         DisposeTextFormats();
         string textFont = _textFont;
-        string iconFont = _iconFont;
 
         _labelFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeBody * scale);
         _labelFormat.WordWrapping = WordWrapping.Wrap;
         _labelFormat.TextAlignment = TextAlignment.Center;
         _labelFormat.ParagraphAlignment = ParagraphAlignment.Near;
         _labelFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
-
-        _glyphFormat = _pool.DWriteFactory.CreateTextFormat(iconFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Math.Max(8f, iconSizePx * 0.72f));
-        _glyphFormat.WordWrapping = WordWrapping.NoWrap;
-        _glyphFormat.TextAlignment = TextAlignment.Center;
-        _glyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
 
         _hintFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
         _hintFormat.TextAlignment = TextAlignment.Center;
@@ -341,22 +354,6 @@ internal sealed partial class WidgetRenderer : IDisposable
         _titleFormat.ParagraphAlignment = ParagraphAlignment.Center;
         _titleFormat.SetTrimming(new Trimming { Granularity = TrimmingGranularity.Character, Delimiter = 0x2026, DelimiterCount = 1 }, null);
 
-        // 外延区图标字形（标题 / 设置 / 关闭）统一字号，保证视觉高度一致
-        _titleGlyphFormat = _pool.DWriteFactory.CreateTextFormat(iconFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeTitle * scale);
-        _titleGlyphFormat.WordWrapping = WordWrapping.NoWrap;
-        _titleGlyphFormat.TextAlignment = TextAlignment.Center;
-        _titleGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
-
-        _btnGlyphFormat = _pool.DWriteFactory.CreateTextFormat(iconFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, Fluent2.FontSizeTitle * scale);
-        _btnGlyphFormat.WordWrapping = WordWrapping.NoWrap;
-        _btnGlyphFormat.TextAlignment = TextAlignment.Center;
-        _btnGlyphFormat.ParagraphAlignment = ParagraphAlignment.Center;
-
-        _btnGlyphSmallFormat = _pool.DWriteFactory.CreateTextFormat(iconFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 9.5f * scale);
-        _btnGlyphSmallFormat.WordWrapping = WordWrapping.NoWrap;
-        _btnGlyphSmallFormat.TextAlignment = TextAlignment.Center;
-        _btnGlyphSmallFormat.ParagraphAlignment = ParagraphAlignment.Center;
-
         _popLabelFormat = _pool.DWriteFactory.CreateTextFormat(textFont, FontWeight.Normal, FontStyle.Normal, FontStretch.Normal, 11.5f * scale);
         _popLabelFormat.WordWrapping = WordWrapping.NoWrap;
         _popLabelFormat.TextAlignment = TextAlignment.Leading;
@@ -395,7 +392,6 @@ internal sealed partial class WidgetRenderer : IDisposable
         _listRowHeightCache.Clear();
         _labelFormat?.Dispose(); _labelFormat = null;
         _labelHeightCache.Clear();
-        _glyphFormat?.Dispose(); _glyphFormat = null;
         _hintFormat?.Dispose(); _hintFormat = null;
         _subFormat?.Dispose(); _subFormat = null;
         _buttonFormat?.Dispose(); _buttonFormat = null;
@@ -405,9 +401,6 @@ internal sealed partial class WidgetRenderer : IDisposable
         _marqueeFormat?.Dispose(); _marqueeFormat = null;
         _marqueeSubFormat?.Dispose(); _marqueeSubFormat = null;
         _titleFormat?.Dispose(); _titleFormat = null;
-        _titleGlyphFormat?.Dispose(); _titleGlyphFormat = null;
-        _btnGlyphFormat?.Dispose(); _btnGlyphFormat = null;
-        _btnGlyphSmallFormat?.Dispose(); _btnGlyphSmallFormat = null;
         _popLabelFormat?.Dispose(); _popLabelFormat = null;
         _iconBadgeFormat?.Dispose(); _iconBadgeFormat = null;
         _tooltipFormat?.Dispose(); _tooltipFormat = null;
@@ -700,36 +693,6 @@ internal sealed partial class WidgetRenderer : IDisposable
         return height;
     }
 
-    /// <summary>外部组件图标别名 → Segoe MDL2 Assets 字形（支持插件自声明 glyph:XXXX）。</summary>
-    private static string GlyphForIcon(string key)
-    {
-        if (WidgetLayoutSpec.TryResolveGlyph(key, out var glyph)) return glyph;
-        return key.Trim().ToLowerInvariant() switch
-        {
-            "cpu" or "processor" => "\uE950",
-            "mem" or "memory" or "ram" => "\uE964",
-            "time" or "clock" or "uptime" => "\uE823",
-            "disk" or "storage" => "\uEDA2",
-            "net" or "network" or "wifi" => "\uE968",
-            "service" or "gear" or "settings" => "\uE713",
-            "perf" or "monitor" or "chart" or "analytics" => "\uE9D2",
-            "back" or "return" or "backarrow" => "\uE72B",
-            "chevron" or "chevronleft" => "\uE76B",
-            "gpu" or "graphics" or "video" => "\uE950",
-            "battery" or "power" => "\uE83F",
-            "volume" or "sound" or "audio" => "\uE767",
-            "folder" or "directory" => "\uE8B7",
-            "calendar" or "date" => "\uE787",
-            "prev" or "previous" or "prevtrack" => "\uE892",
-            "next" or "nexttrack" => "\uE893",
-            "play" => "\uE768",
-            "pause" => "\uE769",
-            "playpause" => "\uE768",
-            "media" or "music" => "\uE8D6",
-            _ => "\uE8B7",
-        };
-    }
-
     /// <summary>条目是否声明了带命令的元素（元素级交互入口）。</summary>
     private static bool HasElementCommand(List<WidgetSceneElement>? elements)
     {
@@ -781,7 +744,7 @@ internal sealed partial class WidgetRenderer : IDisposable
 
 
 
-    /// <summary>托盘帧绘制上下文：目前仅承载滚动条与外延按钮反馈命令，字形仍走窗口自身格式表。</summary>
+    /// <summary>托盘帧绘制上下文：承载滚动条与外延按钮反馈命令的配色/指针上下文。</summary>
     private static DisplayPaintContext PaintContext(WidgetScene s) => new()
     {
         Scale = Math.Max(0.5f, s.Scale),
@@ -881,6 +844,73 @@ internal sealed partial class WidgetRenderer : IDisposable
                 void DrawElement(WidgetSceneItem item, WidgetSceneElement el, float itemX, float itemY, float itemW, float itemH,
                     int itemIndex, int elIndex)
                 {
+                    // 元素级变换（R2）：绕轴心缩放/旋转 + 位移 + 不透明度；无变换时零开销直通。
+                    bool hasMatrix = el.HasTransform && (Math.Abs(el.RuntimeRotate) > 0.001f
+                        || Math.Abs(el.RuntimeScale - 1f) > 0.001f
+                        || Math.Abs(el.RuntimeTranslateX) > 0.001f
+                        || Math.Abs(el.RuntimeTranslateY) > 0.001f);
+                    float layerOpacity = el.HasTransform ? Math.Clamp(el.RuntimeOpacity, 0f, 1f) : 1f;
+                    if (!hasMatrix && layerOpacity >= 0.999f)
+                    {
+                        DrawElementCore(item, el, itemX, itemY, itemW, itemH, itemIndex, elIndex);
+                        return;
+                    }
+                    var savedTransform = dc.Transform;
+                    if (hasMatrix)
+                    {
+                        float px = itemX + el.PivotX * itemW, py = itemY + el.PivotY * itemH;
+                        var m = Matrix3x2.CreateTranslation(-px, -py);
+                        if (Math.Abs(el.RuntimeScale - 1f) > 0.0001f) m = Matrix3x2.Multiply(m, Matrix3x2.CreateScale(el.RuntimeScale));
+                        if (Math.Abs(el.RuntimeRotate) > 0.0001f) m = Matrix3x2.Multiply(m, Matrix3x2.CreateRotation(el.RuntimeRotate * MathF.PI / 180f));
+                        m = Matrix3x2.Multiply(m, Matrix3x2.CreateTranslation(px + el.RuntimeTranslateX, py + el.RuntimeTranslateY));
+                        dc.Transform = Matrix3x2.Multiply(m, savedTransform);
+                    }
+                    bool layerPushed = false;
+                    if (layerOpacity < 0.999f)
+                    {
+                        try
+                        {
+                            _elementLayer ??= dc.CreateLayer();
+                            var lp = new LayerParameters
+                            {
+                                ContentBounds = new Vortice.RawRectF(-100000f, -100000f, 100000f, 100000f),
+                                GeometricMask = null,
+                                MaskAntialiasMode = AntialiasMode.PerPrimitive,
+                                MaskTransform = Matrix3x2.Identity,
+                                Opacity = layerOpacity,
+                            };
+                            dc.PushLayer(lp, _elementLayer);
+                            layerPushed = true;
+                        }
+                        catch
+                        {
+                            layerPushed = false;
+                        }
+                    }
+                    try
+                    {
+                        DrawElementCore(item, el, itemX, itemY, itemW, itemH, itemIndex, elIndex);
+                    }
+                    finally
+                    {
+                        if (layerPushed) dc.PopLayer();
+                        dc.Transform = savedTransform;
+                    }
+                }
+                void DrawElementCore(WidgetSceneItem item, WidgetSceneElement el, float itemX, float itemY, float itemW, float itemH,
+                    int itemIndex, int elIndex)
+                {
+                    // 序列帧（R3）与矢量图元（R3）：不继承条目文本/图标语义内容。
+                    if (el.IsSprite)
+                    {
+                        DrawSprite(dc, el, itemX, itemY, itemW, itemH, s);
+                        return;
+                    }
+                    if (el.IsShape)
+                    {
+                        DrawShape(dc, el, itemX, itemY, itemW, itemH, s, scale);
+                        return;
+                    }
                     // 图片元素（R1）：按资源位图缓存键绘制包内图片（contain / cover / stretch），不继承条目语义内容。
                     if (el.IsImage)
                     {
@@ -890,7 +920,7 @@ internal sealed partial class WidgetRenderer : IDisposable
                             float bw = abmp.Size.Width, bh = abmp.Size.Height;
                             if (bw > 0.5f && bh > 0.5f && itemW > 0.5f && itemH > 0.5f)
                             {
-                                float alpha = Math.Clamp(el.Opacity, 0f, 1f);
+                                float alpha = Math.Clamp(el.Opacity * (el.HasTransform ? el.RuntimeOpacity : 1f), 0f, 1f);
                                 if (el.Fit == "stretch")
                                 {
                                     dc.DrawBitmap(abmp, new Rect(itemX, itemY, itemW, itemH), alpha,
@@ -975,8 +1005,7 @@ internal sealed partial class WidgetRenderer : IDisposable
                             var rim = Brush(dc, Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 28 : 65)));
                             dc.FillEllipse(circle, bg);
                             dc.DrawEllipse(circle, rim, 1f);
-                            dc.DrawText(GlyphForIcon(elIcon), _glyphFormat!,
-                                new Rect(ix, iy, side, side), textBrush);
+                            DrawIcon(dc, elIcon, new Rect(ix, iy, side, side), IconTints.Primary(s.IsLight), s.IsLight);
                         }
                         dc.PopAxisAlignedClip();
                         return;
@@ -1065,17 +1094,17 @@ internal sealed partial class WidgetRenderer : IDisposable
                         }
                         else if (!string.IsNullOrEmpty(elIcon))
                         {
-                            // 外部组件图标别名：字形与内嵌角标均来自插件 manifest.ui.iconBadges，核心无插件专属分支
+                            // 图标别名 → 图标资源位图（内置图标包或包 icons 映射）；着色为当前文本色。
                             var iconRect = new Rect(iconLeft, contentY, iconDraw, iconDraw);
+                            uint tint = IconTints.Primary(s.IsLight);
                             if (s.IconBadges.TryGetValue(elIcon, out var badge) && !string.IsNullOrEmpty(badge.Text))
                             {
-                                dc.DrawText(!string.IsNullOrEmpty(badge.Glyph) ? badge.Glyph : GlyphForIcon(elIcon),
-                                    _glyphFormat!, iconRect, textBrush);
+                                DrawIcon(dc, string.IsNullOrEmpty(badge.Icon) ? elIcon : badge.Icon, iconRect, tint, s.IsLight);
                                 if (_iconBadgeFormat != null) dc.DrawText(badge.Text, _iconBadgeFormat, iconRect, textBrush);
                             }
                             else
                             {
-                                dc.DrawText(GlyphForIcon(elIcon), _glyphFormat!, iconRect, textBrush);
+                                DrawIcon(dc, elIcon, iconRect, tint, s.IsLight);
                             }
                         }
                         else
@@ -1224,11 +1253,11 @@ internal sealed partial class WidgetRenderer : IDisposable
                         }
                         // 元素交互口径：组件在该元素上声明了 CommandId；或单元素条目（1 格 1 元素）
                         // 本身可交互（带 target / Action / CommandId）——后者的可交互区就是整个合并矩形。
-                        bool elInteractive = !string.IsNullOrWhiteSpace(el.CommandId)
+                        bool elInteractive = !el.HitDisabled && (!string.IsNullOrWhiteSpace(el.CommandId)
                             || (!s.IsExternal)
                             || (elements.Count == 1
                                 && (item.HasTarget || !string.IsNullOrWhiteSpace(item.CommandId)
-                                    || !string.IsNullOrWhiteSpace(item.Action)));
+                                    || !string.IsNullOrWhiteSpace(item.Action))));
                         rects.Add((new System.Drawing.RectangleF(ex, ey, ew, eh), elInteractive, el.CommandId, elIndex));
                     }
                 }
@@ -1397,8 +1426,9 @@ internal sealed partial class WidgetRenderer : IDisposable
             bool showText = tw > 4f * scale;
             float contentW = showText ? iconBox + gap + tw : iconBox;
             float startX = chrome.Title.X + (chrome.Title.Width - contentW) / 2f;
-            string titleGlyph = s.TitleIcon.Length > 0 ? GlyphForIcon(s.TitleIcon) : "\uE8B7";
-            glyphs.Add(() => dc.DrawText(titleGlyph, _titleGlyphFormat!, new Rect(startX, IconTop(chrome.Title), iconBox, iconBox), iconBrush));
+            string titleIcon = s.TitleIcon.Length > 0 ? s.TitleIcon : "folder";
+            glyphs.Add(() => DrawIcon(dc, titleIcon,
+                new Rect(startX, IconTop(chrome.Title), iconBox, iconBox), IconTints.IconDefault(s.IsLight), s.IsLight));
             if (showText)
             {
                 // 留 1px 余量，避免实测宽度与 rect 宽度相等时浮点误差触发末字省略号截断；
@@ -1409,15 +1439,16 @@ internal sealed partial class WidgetRenderer : IDisposable
         }
 
         DrawButtonBg(chrome.Close, TrayButton.Close);
-        glyphs.Add(() => dc.DrawText("\uE711", _btnGlyphFormat!, new Rect(chrome.Close.X, chrome.Close.Y, chrome.Close.Width, chrome.Close.Height), iconBrush));
+        glyphs.Add(() => DrawIcon(dc, "chrome.close", new Rect(chrome.Close.X, chrome.Close.Y, chrome.Close.Width, chrome.Close.Height),
+            IconTints.IconDefault(s.IsLight), s.IsLight));
 
         // 左上角槽位按钮：仅当 widget 通过 frame.Slots 声明了 topLeft 时绘制（图标别名由 widget 指定）
         if (s.TopLeftVisible && s.TopLeftIcon.Length > 0)
         {
             DrawButtonBg(chrome.TopLeft, TrayButton.TopLeft);
-            string g = GlyphForIcon(s.TopLeftIcon);
+            string icon = s.TopLeftIcon;
             var r = chrome.TopLeft;
-            glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(r.X, r.Y, r.Width, r.Height), iconBrush));
+            glyphs.Add(() => DrawIcon(dc, icon, new Rect(r.X, r.Y, r.Width, r.Height), IconTints.IconDefault(s.IsLight), s.IsLight));
         }
 
         // 插件开放区槽位（8 区模型 2 上边 / 5 右下 / 8 左边）：widget 声明后按槽位矩形绘制图标按钮
@@ -1428,9 +1459,8 @@ internal sealed partial class WidgetRenderer : IDisposable
             string icon = kv.Value.Icon ?? "";
             if (icon.Length == 0) continue;
             DrawButtonBg(zoneRect, kv.Key);
-            string g = GlyphForIcon(icon);
             var r = zoneRect;
-            glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(r.X, r.Y, r.Width, r.Height), iconBrush));
+            glyphs.Add(() => DrawIcon(dc, icon, new Rect(r.X, r.Y, r.Width, r.Height), IconTints.IconDefault(s.IsLight), s.IsLight));
         }
 
         // 区 5（右下）宿主通用字号入口：组件通过 frame.FontScale 声明后显示，点击展开字号浮动条。
@@ -1449,11 +1479,10 @@ internal sealed partial class WidgetRenderer : IDisposable
             var btnRect = chrome.TopButtonRects[t];
             if (btnRect.Width <= 1f || btnRect.Height <= 1f) continue;
             DrawButtonBg(btnRect, TrayButton.TopGroupBase + t);
-            string glyphIcon = s.TopButtons[t].Icon ?? "";
-            if (glyphIcon.Length == 0) continue;
-            string g = GlyphForIcon(glyphIcon);
+            string btnIcon = s.TopButtons[t].Icon ?? "";
+            if (btnIcon.Length == 0) continue;
             var r = btnRect;
-            glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(r.X, r.Y, r.Width, r.Height), iconBrush));
+            glyphs.Add(() => DrawIcon(dc, btnIcon, new Rect(r.X, r.Y, r.Width, r.Height), IconTints.IconDefault(s.IsLight), s.IsLight));
         }
 
         // 左外延按行按钮列（frame.ExtensionButtons）：按行锚点 Y - 滚动偏移与内容行对齐，
@@ -1478,9 +1507,9 @@ internal sealed partial class WidgetRenderer : IDisposable
             }
             DrawButtonBg(er, TrayButton.ExtButtonBase + e);
             if (eb.Icon.Length == 0) continue;
-            string g = GlyphForIcon(eb.Icon);
-            var gb = danger ? Brush(dc, Fluent2.C(255, 255, 255)) : iconBrush;
-            glyphs.Add(() => dc.DrawText(g, _btnGlyphFormat!, new Rect(er.X, er.Y, er.Width, er.Height), gb));
+            string extIcon = eb.Icon;
+            uint extTint = danger ? IconTints.White : IconTints.IconDefault(s.IsLight);
+            glyphs.Add(() => DrawIcon(dc, extIcon, new Rect(er.X, er.Y, er.Width, er.Height), extTint, s.IsLight));
         }
 
         DrawButtonBg(chrome.Path, TrayButton.Path);
@@ -1489,11 +1518,16 @@ internal sealed partial class WidgetRenderer : IDisposable
         if (s.SettingsButtonVisible)
         {
             var pathRect = chrome.Path;
-            string settingsGlyph = s.SettingsIcon.Length > 0 ? GlyphForIcon(s.SettingsIcon) : "\uE713";
-            glyphs.Add(() => dc.DrawText(settingsGlyph, _btnGlyphFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f, IconTop(pathRect), iconBox, iconBox), iconBrush));
+            string settingsIcon = s.SettingsIcon.Length > 0 ? s.SettingsIcon : "chrome.settings";
+            glyphs.Add(() => DrawIcon(dc, settingsIcon,
+                new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f, IconTop(pathRect), iconBox, iconBox),
+                IconTints.IconDefault(s.IsLight), s.IsLight));
             if (s.TitleIcon.Length == 0 && s.SettingsIcon.Length == 0)
             {
-                glyphs.Add(() => dc.DrawText("\uE70F", _btnGlyphSmallFormat!, new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(pathRect) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f), iconBrush));
+                // 文件夹托盘的「更改路径」角标（仅内置文件夹托盘语义：标题与设置图标均未由插件声明）
+                glyphs.Add(() => DrawIcon(dc, "chrome.edit",
+                    new Rect(pathRect.X + (pathRect.Width - iconBox) / 2f + iconBox * 0.55f, IconTop(pathRect) + iconBox * 0.55f, iconBox * 0.5f, iconBox * 0.5f),
+                    IconTints.IconDefault(s.IsLight), s.IsLight));
             }
         }
 
@@ -1665,7 +1699,8 @@ internal sealed partial class WidgetRenderer : IDisposable
         _brushes.Clear();
         try { _discMask?.Dispose(); } catch { }
         try { _discLayer?.Dispose(); } catch { }
-        _discMask = null; _discLayer = null;
+        try { _elementLayer?.Dispose(); } catch { }
+        _discMask = null; _discLayer = null; _elementLayer = null;
         ClearIcons();
         _surface.Dispose();
     }

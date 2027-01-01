@@ -80,4 +80,4 @@ dp version
 ## 开发文档
 
 - 写组件：先读 `docs/plugin-spec-v1.md` §3–§5；字段查 `docs/spec-fields.md`；报错查 `docs/errors.md`。
-- 路线与任务：`docs/FRAMEWORK_RESEARCH.md`（平台定位）、`docs/AI_DEV_LOOP_ROUTE.md`（AI 开发闭环 D1/D2）。
+- 架构与不变量：`docs/ARCHITECTURE.md`；内置图标包：`publish/builtin/dp.chrome-icons/`（部署到 `widget/builtin/`）。

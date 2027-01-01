@@ -15,9 +15,10 @@ internal sealed class PackageAssetStore
     private readonly string? _rootDir;
     private readonly HashSet<string> _entries = new(StringComparer.Ordinal);
 
-    private PackageAssetStore(string packagePath, string? zipPath, string? rootDir)
+    private PackageAssetStore(string packagePath, string id, string? zipPath, string? rootDir)
     {
         _packagePath = packagePath;
+        Id = id;
         _zipPath = zipPath;
         _rootDir = rootDir;
         if (_zipPath != null)
@@ -40,11 +41,13 @@ internal sealed class PackageAssetStore
     }
 
     /// <summary>zip 包（.zip）作为资源源。</summary>
-    public static PackageAssetStore ForZip(string zipPath) => new(zipPath, zipPath, null);
+    public static PackageAssetStore ForZip(string zipPath, string id) => new(zipPath, id, zipPath, null);
 
     /// <summary>开发目录（含 manifest.json 与 assets/）作为资源源。</summary>
-    public static PackageAssetStore ForDirectory(string dir) => new(dir, null, dir);
+    public static PackageAssetStore ForDirectory(string dir, string id) => new(dir, id, null, dir);
 
+    /// <summary>资源源标识（包 id；内置图标包为 dp.chrome-icons），用于位图缓存键前缀。</summary>
+    public string Id { get; }
     public string PackagePath => _packagePath;
     public bool IsZip => _zipPath != null;
 

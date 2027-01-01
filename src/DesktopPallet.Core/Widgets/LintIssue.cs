@@ -41,27 +41,27 @@ public static class LintIssueCatalog
         new("DP112", "showDialogSpec 未指向已声明对话框", "令 showDialogSpec 等于某个 dialogs[].id"),
         new("DP113", "规范 v3.0 已移除的旧字段", "删除 ui.primitives / ui.titleCommand / ui.emptyTextHidden / zones / capabilities / entry / isolation；ui 改为静态基础帧（items/slots/topButtons）"),
 
-        new("DP201", "ui.icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP201", "ui.icon 未知", "使用图标别名（内置图标包或清单 icons 声明）"),
         new("DP202", "ui.titleCommandId 非法", "shell.open: 仅支持 https?://、ms-settings:、explorer.exe 或已存在的绝对路径"),
         new("DP203", "ui.items[i] 为空", "删除 null 条目或补全声明"),
-        new("DP204", "ui.items[i].icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP204", "ui.items[i].icon 未知", "使用图标别名（内置图标包或清单 icons 声明）"),
         new("DP205", "ui.items[i].commandId 非法", "shell.open: 目标形式不合法"),
         new("DP206", "ui.items[i].spanCols 越界", "spanCols 取值 [1, 12]"),
         new("DP207", "ui.items[i].spanRows 越界", "spanRows 取值 [1, 16]"),
         new("DP208", "ui.items[i].cellAnchor 未知", "使用规范九宫格锚点（topCenter 等）"),
         new("DP209", "ui.items[i].elements[j] 为空", "删除 null 元素或补全声明"),
-        new("DP210", "元素 icon 未知", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP210", "元素 icon 未知", "使用图标别名（内置图标包或清单 icons 声明）"),
         new("DP211", "元素 cellAnchor 未知", "使用规范九宫格锚点"),
         new("DP212", "元素 units 非法", "units 仅支持 cell 或 px"),
         new("DP213", "元素 commandId 非法", "shell.open: 目标形式不合法"),
         new("DP214", "ui.slots[i] 为空", "删除 null 槽位或补全声明"),
         new("DP215", "ui.slots[i].slot 未知", "允许 topLeft/top/bottomRight/left/right"),
-        new("DP216", "ui.slots[i].icon 非法", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP216", "ui.slots[i].icon 非法", "使用图标别名（内置图标包或清单 icons 声明）"),
         new("DP217", "ui.slots[i].commandId 缺失", "为槽位声明 commandId"),
         new("DP218", "ui.slots[i].commandId 非法", "shell.open: 目标形式不合法"),
         new("DP219", "ui.topButtons 超过 5 个", "顶中按钮组最多声明 5 个按钮"),
         new("DP220", "ui.topButtons[i] 为空", "删除 null 按钮或补全声明"),
-        new("DP221", "ui.topButtons[i].icon 非法", "使用规范图标别名或 glyph:XXXX 形式"),
+        new("DP221", "ui.topButtons[i].icon 非法", "使用图标别名（内置图标包或清单 icons 声明）"),
         new("DP222", "ui.topButtons[i].commandId 缺失", "为按钮声明 commandId"),
         new("DP223", "ui.topButtons[i].commandId 非法", "shell.open: 目标形式不合法"),
 
@@ -92,18 +92,24 @@ public static class LintIssueCatalog
         new("DP415", "list 控件缺少 bind", "list 控件必须声明数据源绑定"),
         new("DP416", "button 控件缺少 action", "button 控件必须声明 action 命令"),
         new("DP417", "toggle/input 控件缺少 key 或 bind", "声明 key 或 bind 其一"),
-        new("DP418", "对话框元素 icon 未知", "使用规范图标别名、清单 icons 中声明的别名，或 glyph:XXXX 形式"),
+        new("DP418", "对话框元素 icon 未知", "使用图标别名（内置图标包或清单 icons 声明）"),
 
         new("DP501", "资源路径非法", "引用 assets/ 下的相对路径（正斜杠、无 ..、无盘符），扩展名在图片白名单内"),
         new("DP502", "资源文件不存在", "在包内 assets/ 下补齐该文件，或修正引用路径"),
         new("DP503", "资源类型不支持", "R1 仅支持 .png/.jpg/.jpeg/.bmp/.webp 图片资源"),
-        new("DP504", "元素 type 未知", "元素 type 仅支持空 / auto / image"),
+        new("DP504", "元素 type 未知", "元素 type 仅支持空 / auto / image / rect / ellipse / line / polyline / arc / sprite"),
         new("DP505", "image 元素缺少 asset", "type=image 时必须声明 asset（assets/ 下的图片路径），非 image 元素不得声明 asset"),
         new("DP506", "图片 fit 取值非法", "fit 仅支持空 / contain / cover / stretch"),
         new("DP507", "图片 tint 令牌未知", "tint 仅支持空 / text / muted / accent / error"),
         new("DP508", "元素 opacity 越界", "opacity 取值 [0, 1]（默认 1）"),
         new("DP509", "包内资源超过配额", "资源数量 ≤128、单文件 ≤8MB、总计 ≤32MB，精简资源"),
         new("DP510", "icons 键非法", "icons 的别名键须满足 ^[A-Za-z0-9][A-Za-z0-9._-]*$"),
+        new("DP511", "变换字段非法", "pivot 在 [0,1]，scale>0，opacity 在 [0,1]，数值有限"),
+        new("DP512", "过渡字段非法", "ms 为 [0,60000] 整数，easing 为 linear/easeIn/easeOut/easeInOut，wrap 为 [0,360]"),
+        new("DP513", "元素 key 非法", "key 须为 1..64 字符的标识符（字母/数字/点/下划线/连字符），且同一帧内唯一"),
+        new("DP514", "命中规则非法", "hit 仅支持空 / rect / none"),
+        new("DP515", "图元字段非法", "颜色为令牌或 #RRGGBB/#AARRGGBB；points 每点 0..1；strokeWidth/radius 有限且非负；角度有限；lineCap 为 round/flat/square"),
+        new("DP516", "序列帧字段非法", "sprite 需声明 asset（assets/ 图片）、frameCount>=1、fps 在 [0.1,60]、frameW/H>=0"),
 
         new("DP601", "provider.kind 未知", "允许 declarative / native / module"),
         new("DP602", "provider.file 缺失", "kind 非 declarative 时必须声明包内实现文件路径"),
@@ -147,7 +153,13 @@ public static class WidgetSpecVocabulary
     public static readonly string[] ProviderKinds = { "declarative", "native", "module" };
 
     /// <summary>元素视觉类型（R1）：空 / auto = 原有语义元素；image = 图片元素。</summary>
-    public static readonly string[] ElementTypes = { "", "auto", "image" };
+    public static readonly string[] ElementTypes = { "", "auto", "image", "rect", "ellipse", "line", "polyline", "arc", "sprite" };
+
+    /// <summary>过渡缓动取值（R2）。</summary>
+    public static readonly string[] TransitionEasings = { "linear", "easeIn", "easeOut", "easeInOut" };
+
+    /// <summary>矢量图元线帽（R3）。</summary>
+    public static readonly string[] LineCaps = { "round", "flat", "square" };
 
     /// <summary>图片元素的适配方式（R1）。</summary>
     public static readonly string[] ImageFits = { "", "contain", "cover", "stretch" };

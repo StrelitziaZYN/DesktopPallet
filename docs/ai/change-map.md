@@ -16,7 +16,7 @@
 | 新增设置字段类型 | `Core/Widgets/WidgetSettingsSpec.cs`（模型）→ `LintIssue.cs`（`SettingTypes`）→ `WidgetSpecLinter.cs`（DP3xx）→ `DeclarativeFrameEngine.BuildSettingsFrame()`（表单出帧） | schema enum、spec、`SpecCheck --write`；注意 `settings.fields[].default` 一律字符串 | `SpecCheck`；`build.sh` |
 | 新增数据源（`items.source`） | `LintIssue.cs`（`ItemSources`）→ `WidgetSpecLinter.cs`（DP217 等）→ `DeclarativeFrameEngine.cs` → 提供数据的 provider | 官方模块加注册（`ModuleRegistry.cs`）；schema enum；spec | 同上 |
 | 改托盘外框/配色/字号/圆角 | `Host/Rendering/Fluent2.cs`（常量与色板）、`TrayChrome.cs`（外框与按钮布局）、`WidgetSceneBuilder.cs`（场景→DisplayList）、`WidgetRenderer.cs` / `WidgetRenderer.Controls.cs`（绘制） | 毛玻璃/高光：`LiquidGlass.cs`、`GlassSurface.cs`、`GlassLight.cs`、`HoverHighlight.cs` | `build.sh` + 用户目视 |
-| 改窗口/拖动/透明命中 | 先读 `docs/ARCHITECTURE.md` §4 与 `docs/DRAG_COMPOSITING_ROUTE.md` §6；改 `Host/Widgets/WidgetWindow.cs`（`_curX/_curY/_curW/_curH`、`SetWindowRgn`、`HTTRANSPARENT`、`GetOtherTargetRects`）、`ResidentHost.cs` | 不变量：全屏透明画布永不整体 `SetWindowPos`；命中/绘制/DisplayList 同源 | `build.sh` + 用户目视 |
+| 改窗口/拖动/透明命中 | 先读 `docs/ARCHITECTURE.md` §4（不变量 2）；改 `Host/Widgets/WidgetWindow.cs`（`_curX/_curY/_curW/_curH`、`SetWindowRgn`、`HTTRANSPARENT`、`GetOtherTargetRects`）、`ResidentHost.cs` | 不变量：全屏透明画布永不整体 `SetWindowPos`；命中/绘制/DisplayList 同源 | `build.sh` + 用户目视 |
 | 改实例管理（增删/挂起恢复） | `Host/Widgets/WidgetManager*.cs`、`Host/Framework/InstanceStore.cs`、`WidgetRegistry.cs` | `Core/WidgetInstanceConfig.cs` 持久化结构；旧配置需可读入 | `build.sh` + 用户目视 |
 | 改对话框（声明式 `dialogs[]` 或宿主自绘） | 校验 `WidgetSpecLinter.cs`（DP4xx）；声明式出帧 `DeclarativeFrameEngine`；宿主对话框全部走统一帧管线：统一入口 `Host/Widgets/DialogWindow.Frame.cs`（`DrawWidgetFrame` / `DrawEditUnified`）、`DialogWindow.Calendar.cs`、`DialogWindow.Manager.cs`、`DialogWindow.About.cs`，经 `WidgetSceneBuilder` + `WidgetRenderer` 绘制与命中 | schema/spec 对话框章节；`DialogWindow` 纯自绘不得引入 GDI 子窗口；对话框面板必须用 `LiquidGlass.DialogPanelAlpha` 不透明基底；不再存在独立对话框渲染器 | `dp lint`；`build.sh`；用户目视 |
 | 改 provider 管道 / 拉起协议 | `Host/Providers/ProviderProtocol.cs`、`ExternalProvider.cs`、`ProviderSdk/ProviderRunner.cs` 三处同步；契约说明 [provider-contract.md](provider-contract.md) | 固定 4 个 op（`init`/`frame`/`invoke`/`shutdown`），响应只写 `frameData`；字段新增须带默认；参考 `publish/widget-v4-templates/_sample-native/` | `build.sh`；宿主 `--list-widgets` 全插件出帧 |
@@ -41,6 +41,6 @@
 ## 3. 上下文预算规则
 
 - 默认上下文包 = `AGENTS.md`（4 KB）+ 本表命中 1 行 + 1–3 个目标文件。超出的文件先 grep 符号名定位，不整读。
-- 禁读全文：`docs/MIGRATION_ROADMAP.md`（38 KB）、`docs/WIDGET_EVO_PLAN.md`（47 KB，仅 §0.0–0.2、§2）、各 `docs/*_ROUTE.md` 历史路线（仅当需求正对应其主题时读结论章节）。
+- 研究类与历史路线文档已清理；不要在仓库中寻找 `*_ROUTE.md` / `MIGRATION_ROADMAP.md` / `WIDGET_EVO_PLAN.md` / `FRAMEWORK_RESEARCH.md`。
 - 历史事实查 `docs/CHANGELOG.md` 或 `git log --oneline -20`，不要翻归档路线。
 - 生成物只读不改：`docs/spec-fields.md`、`docs/errors.md` 由 `SpecCheck --write` 产生。

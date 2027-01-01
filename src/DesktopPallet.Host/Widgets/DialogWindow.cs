@@ -1,3 +1,4 @@
+using DesktopPallet.Host.Framework;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using DesktopPallet.Core;
@@ -303,6 +304,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         // 一个窗口只有一个 DComp 绘制表面（GlassSurface）：同一 hwnd 上第二个 CreateTargetForHwnd
         // 会让第二个表面构造失败（NRE）。所有对话框统一由帧渲染器（WidgetRenderer）整帧绘制与命中。
         _widgetRenderer = new WidgetRenderer(_hwnd, clientW, clientH);
+        _widgetRenderer.SetIconResolver(IconResolver.BuiltinOnly, _dpi / 96.0);
         if (mode == DialogMode.WidgetManager)
             _managerComponent = new WidgetManagerComponent(manager, _dpi / 96.0);
 

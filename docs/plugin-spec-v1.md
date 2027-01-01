@@ -1,17 +1,19 @@
-# DesktopPallet 官方插件规范 v3.0
+# DesktopPallet 官方插件规范 v3.1
 
 > 适用版本：core ABI v4（DesktopPallet V0.3.0 起）。
 > 演进：v1.x 为原语式声明 UI（`ui.primitives`）与 `zones`；v2.0 移除脚本入口（QuickJS）；v2.1 增设 `dialogs[]`；v2.5 增设 provider 载体。
 > **v3.0 为破坏性收敛：单一画面模型 —— `manifest.ui` 与运行期 `WidgetFrame` 同型（静态基础帧）；删除 `ui.primitives` 原语词汇、`zones`、`capabilities`、`entry`、`isolation` 与 `script` 载体。**
+> **v3.1（R1–R3）：资源打包（zip 内 `assets/` + `icons` 别名）、图片元素、元素级变换/过渡/稳定 `key`、矢量图元与序列帧；图标不再使用字形码点，宿主与核心不含任何图标/字体内容。**
 > 规范由 `DesktopPallet.Core.Widgets.WidgetSpecLinter` 实现，`DesktopPallet.exe --lint`、`dp lint` 与组件加载期共用同一套规则；
 > JSON Schema 见 [`docs/schema/widget-manifest.schema.json`](schema/widget-manifest.schema.json)（`$id: widget-manifest-v3.0.json`）。
 
 ## 1. 设计取向
 
 1. **单一画面模型**：一帧画面只有一种定义 —— `WidgetFrame`。`manifest.ui` 是一张**静态基础帧**（与运行期帧同型），宿主原样克隆为首帧；需要动态内容的插件由自带 provider 在 `BuildFrame` 中改写同一张帧。
-2. **声明式 + 自带 provider**：插件在 `manifest.json` 中声明 `ui`（静态帧）/ `settings` / `dialogs` / `texts`；数据来源类能力（文件投影、媒体会话、性能指标等）由插件自带 provider 实现（`manifest.provider`：`native` 独立进程 + IPC 桥，`module` 由共享底座 `provider-host.exe` 指派，`declarative` 走进程内共享引擎）。
-3. **宿主只留舞台**：宿主不认识任何具体能力；只有一张画布、一个渲染器、一套帧模型。官方插件与第三方同构，从 `widgets/` 加载、实现随包分发。
+2. **声明式 + 自带 provider**：插件在 `manifest.json` 中声明 `ui`（静态帧）/ `settings` / `dialogs` / `texts` / `icons`；数据来源类能力（文件投影、媒体会话、性能指标等）由插件自带 provider 实现（`manifest.provider`：`native` 独立进程 + IPC 桥，`module` 由共享底座 `provider-host.exe` 指派，`declarative` 走共享声明式模块 `@declarative`）。
+3. **宿主只留舞台**：宿主与 Core 是纯执行器——不认识任何具体能力，也不内置图标、字体、图片或文案；只有一张画布、一个渲染器、一套帧模型。官方插件与第三方同构，从 `widget/packages/` 加载、视觉资源随 zip 分发。
 4. **零门控**：没有能力位；宿主只做形式校验。规范 v3.0 之后只增不改。
+5. **资源即包内容**：图标/位图/序列帧等素材一律放 zip 的 `assets/`；内置图标包 `widget/builtin/dp.chrome-icons/` 与普通包同构（manifest `icons` + assets），宿主只负责解析与渲染。缺省字体为 Noto Sans（未安装时按 Noto Sans SC/JP → Segoe UI Variable Text → Segoe UI 回退）。
 
 ## 2. 包格式
 
@@ -20,7 +22,8 @@
 └── manifest.json      # 唯一必需入口：清单 + 静态基础帧
 ```
 
-- 打包：`DesktopPallet.exe --pack --dir <发布目录>`（或 `dp pack`）先 lint 后打包；`assets/` 下的图片资源一并进入 zip，数量与大小受 §4.8 配额约束。
+- 打包：`DesktopPallet.exe --pack --dir <发布目录>`（或 `dp pack`）先 lint 后打包；`assets/` 下的资源一并进入 zip，数量与大小受 §4.8 配额约束。
+- 内置图标包：`widget/builtin/dp.chrome-icons/`（发行随附、只读），提供 `chrome.*` 语义键与常用别名；插件可用自身 `icons` 覆盖同名别名。
 - 校验：`DesktopPallet.exe --lint <manifest.json | 插件目录 | .zip>`，通过输出 `lint ok: …`，否则逐条列出错误并返回非零退出码。
 - 不做签名/信任校验：`widgets/` 目录即授权；运行期由契约与 `--lint` 形式校验约束行为。
 - provider 声明（可选）：`"provider": { "kind": "native", "file": "provider.exe" }`；`--pack` 把实现文件与 `manifest.json` 一并打进 zip。
@@ -52,7 +55,7 @@
 ```jsonc
 "ui": {
   "title": "系统资源",              // 默认标题；空则取 name；实例有显示名时优先实例显示名
-  "icon": "perf",                  // 标题图标别名或 glyph:XXXX（可选）
+  "icon": "perf",                  // 标题图标别名（内置图标包或本清单 icons；可选）
   "status": "单击查看详情",          // 默认状态栏文案（可选）
   "emptyText": "系统指标暂不可用",   // 空列表占位文案（可选）
   "titleCommandId": "openFolder",  // 点击标题回传的命令 id（可选）
@@ -60,7 +63,7 @@
   "items": [ /* 静态条目（WidgetFrameItem） */ ],
   "slots": [ /* 外延槽位（WidgetFrameSlot） */ ],
   "topButtons": [ /* 顶中按钮组（WidgetFrameSlot，最多 5 项） */ ],
-  "iconBadges": { "gpu": { "glyph": "E950", "textKey": "perf.gpu.label" } }
+  "iconBadges": { "gpu": { "icon": "perf", "textKey": "perf.gpu.label" } }
 }
 ```
 
@@ -69,7 +72,7 @@
 | 字段 | 类型 | 说明 |
 | --- | --- | --- |
 | `title` | string | 默认标题；空则取 `name`；实例有显示名时优先实例显示名 |
-| `icon` | string | 标题图标别名（§7）或 `glyph:XXXX`；空时回退 `manifest.icon` |
+| `icon` | string | 标题图标别名（§7）；空时回退 `manifest.icon` |
 | `status` | string | 状态栏文案（可选）；插件可用临时状态覆盖约 3 秒 |
 | `emptyText` | string | 空列表占位文案（可选） |
 | `titleCommandId` | string | 点击标题栏回传的命令 id（框架中立）；`shell.open:` 目标须合法 |
@@ -95,7 +98,7 @@
 | `text` | string | 主文本 |
 | `subText` | string | 副文本 |
 | `valueSuffix` | string | 数值常驻单位后缀（与 `subText` 同行显示） |
-| `icon` | string | 图标别名或 `glyph:XXXX`；空串表示无图标 |
+| `icon` | string | 图标别名（内置图标包或本清单 `icons`）；空串表示无图标 |
 | `value` | number | 0..1 进度；`-1` 不显示进度条 |
 | `commandId` | string | 点击回传的命令 id |
 | `tooltip` | string | 悬停提示 |
@@ -140,11 +143,25 @@
 | `control` | string | 通用控件语义：`toggle` / `button` / `status` / `radio` / `input` / `date` / `label` / `dropdown` |
 | `options` | array | `dropdown` 候选项 |
 | `valueSuffix` | string | 值字段常驻后缀 |
-| `type` | string | 元素视觉类型（R1）：空/`auto` 原有语义元素；`image` 图片元素（声明 `asset` 时缺省亦按图片解释） |
+| `type` | string | 元素视觉类型：空/`auto` 语义元素；`image` 图片（R1）；`rect`/`ellipse`/`line`/`polyline`/`arc` 矢量图元（R3）；`sprite` 序列帧（R3） |
 | `asset` | string | 图片元素引用的包内资源（`assets/...`，R1：`.png/.jpg/.jpeg/.bmp/.webp`） |
 | `fit` | string | 图片适配：空/`contain` 等比完整可见、`cover` 等比裁切填满、`stretch` 拉伸填满 |
 | `tint` | string | 图片着色令牌：空/`text`/`muted`/`accent`/`error`，按宿主主题语义色正片叠底并随主题刷新 |
 | `opacity` | number | 元素不透明度 0..1（默认 1） |
+| `key` | string | 元素稳定标识（R2）：跨帧对齐同一元素用于过渡/序列帧；省略时按 `i<条目>:e<元素>` 索引路径 |
+| `pivot` | object | 变换轴心 `{ "x", "y" }`（归一化 0..1，默认 0.5/0.5） |
+| `transform` | object | 元素级变换（R2）：`rotate`（度，顺时针）/ `scale` / `translateX` / `translateY`（逻辑像素）/ `opacity` |
+| `transition` | object | 帧间过渡（R2）：`ms` / `easing`（linear/easeIn/easeOut/easeInOut）/ `wrap`（角度周期，通常 360） |
+| `hit` | string | 命中规则：空/`rect` 按布局矩形；`none` 不参与命中与悬停（命中不随旋转变形） |
+| `fill` | string | 图元填充色（R3）：空不填充；`text`/`muted`/`accent`/`error`/`danger` 或 `#RRGGBB` / `#AARRGGBB` |
+| `stroke` | string | 图元描边色（R3），取值同 `fill` |
+| `strokeWidth` | number | 描边宽度（逻辑像素，默认 1） |
+| `radius` | number | 圆角半径（`rect` 图元，逻辑像素，默认 0） |
+| `points` | array | 折线/多边形顶点 `[{ "x", "y" }]`（归一化 0..1，相对元素矩形，最多 256 点） |
+| `startAngle` | number | 圆弧起始角（度，0 = 3 点钟方向，顺时针为正） |
+| `sweepAngle` | number | 圆弧扫过角（度，顺时针为正；360 为整圆） |
+| `lineCap` | string | 线帽：`round`（默认）/ `flat` / `square` |
+| `sprite` | object | 序列帧（R3，`type: "sprite"` 必填）：`asset` / `frameW` / `frameH` / `frameCount` / `fps` / `loop` / `playing` |
 
 ### 4.4 外延槽位与顶中按钮（WidgetFrameSlot）
 
@@ -167,8 +184,8 @@
   { "icon": "next", "commandId": "media.next", "tooltip": "下一首" }
 ],
 "slots": [
-  { "slot": "left", "icon": "glyph:E76B", "commandId": "media.cycle:prev", "tooltip": "上一个媒体源" },
-  { "slot": "right", "icon": "glyph:E76C", "commandId": "media.cycle:next", "tooltip": "下一个媒体源" }
+  { "slot": "left", "icon": "chevronLeft", "commandId": "media.cycle:prev", "tooltip": "上一个媒体源" },
+  { "slot": "right", "icon": "chevronRight", "commandId": "media.cycle:next", "tooltip": "下一个媒体源" }
 ]
 ```
 
@@ -179,7 +196,7 @@
 - `extensionButtons`（`WidgetFrameExtensionButton`）：`slot` / `row` / `anchorY` / `icon` / `commandId` / `tooltip` / `tone`。左外延区按行按钮，`row >= 0` 时按内容行自动对齐，`tone: "danger"` 为红底提醒态。
 - `anim`（`WidgetAnimDef`）：`type`（`rotate` / `marquee` / `pulse`）、`speed`（每拍推进量；rotate 默认 0.6 度/拍，其余默认 1/240 相位/拍）、`running`（`false` 相位冻结）。
 - `textStyles`（`WidgetTextStyle`）：`start` / `length`（`text` 的 UTF-16 下标与长度）、`fontScale`、`bold`、`italic`、`code`、`strike`。
-- `iconBadges`（`WidgetIconBadgeSpec`）：`glyph`（Segoe MDL2 十六进制码点，如 `E950` 或 `glyph:E950`）、`textKey`（`texts` 键，优先于 `text`）、`text`（直接文本）。
+- `iconBadges`（`WidgetIconBadgeSpec`）：`icon`（图标别名，空串仅显示文字）、`textKey`（`texts` 键，优先于 `text`）、`text`（直接文本）。
 
 ### 4.6 标准单元格与布局声明
 
@@ -199,6 +216,25 @@
 - 资源约束：单包最多 128 个资源文件、单文件 ≤ 8 MB、总量 ≤ 32 MB；路径必须以 `assets/` 开头、使用正斜杠，不得包含 `..`、
   空段或盘符；`--lint` 校验引用是否存在、扩展名、配额与路径形式。
 - 变体约定：宿主按 DPI 优先选取 `name@2x.ext` / `name@3x.ext`，按主题选取 `name.dark.ext` / `name.light.ext`（可组合为 `name.dark@2x.ext`），缺失时回退基础文件。
+
+## 4.9 变换、过渡与稳定标识（R2）
+
+- 元素可声明 `key`（同帧内唯一）、`pivot`、`transform` 与 `transition`。变换顺序固定：平移到轴心 → 缩放 → 旋转 → 平移回轴心并叠加位移 → 不透明度。
+- 过渡：同一 `key` 的 `transform` 目标值变化且 `transition.ms > 0` 时，宿主在 `ms` 毫秒内从**当前插值位置**过渡到新目标；新帧到达时从当前值重新瞄准。`wrap: 360` 表示旋转按最短路径跨 0°。首帧直接到位，无入场动画。
+- 节拍：过渡进行中宿主以 16ms 节拍重绘；全部收敛、窗口隐藏或无可过渡元素时停表；无过渡时回退到 `intervalMs` 轮询并按帧签名跳过绘制。除过渡外，`hit: "none"` 使元素不参与命中与悬停。
+- 典型用法（模拟钟）：三根指针各是一个 `image` 元素，`pivot` 设在针轴处，provider 每 250ms 只改 `transform.rotate`，`transition: { ms: 1000, easing: "linear", wrap: 360 }`，即得平滑扫秒；无需新增管道 op。
+
+```jsonc
+{ "key": "sec", "type": "image", "asset": "assets/hand_s.png", "x": 0.47, "y": 0.30, "w": 0.06, "h": 0.20, "units": "cell",
+  "pivot": { "x": 0.5, "y": 0.9 }, "hit": "none",
+  "transform": { "rotate": 27.6 }, "transition": { "ms": 250, "easing": "linear", "wrap": 360 } }
+```
+
+## 4.10 矢量图元与序列帧（R3）
+
+- 图元元素：`type` 为 `rect` / `ellipse` / `line` / `polyline` / `arc`；`fill` / `stroke` / `strokeWidth` / `radius` / `points` / `startAngle` / `sweepAngle` / `lineCap`。坐标归一化到元素矩形（`points` 为 0..1），颜色取主题令牌或十六进制；`arc` 为非整圆且声明 `fill` 时按扇形填充。
+- 序列帧：`type: "sprite"` + `sprite { asset, frameW, frameH, frameCount, fps, loop, playing }`；图集按帧格切分（`frameW/H <= 0` 时横向等分 / 用全高），宿主按时间与 fps 切帧，隐藏或 `playing: false` 时停在首帧；图片配合 `fit`（contain/cover/stretch）。
+- 图元与序列帧同样支持 R2 的变换/过渡/命中字段和 `opacity`。
 
 ## 5. 设置与文本
 
@@ -246,11 +282,13 @@
 
 > `--lint` 对 `shell.open:` 的 target 做形式校验；未匹配任何处理的命令由 provider 记录 `widget-invoke-unknown` 并返回 `handled=false`。
 
-## 7. 图标别名
+## 7. 图标与资源（R1b）
 
-`back`、`chevron`、`cpu`、`mem`、`gpu`、`disk`、`net`、`time`、`volume`、`battery`、`perf`、`settings`、`service`、`gear`、`folder`、`prev`、`next`、`play`、`pause`、`playpause`、`media`。
-
-另支持插件自声明 `glyph:E8B7`（4–6 位十六进制 Segoe MDL2 码点）。未知别名会被 lint 拒绝（`DP201`/`DP204`/`DP216`/`DP221` 等）。
+- 图标一律是**别名**，语法为 `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`；`glyph:XXXX` 与核心内置别名表已删除。别名由运行期图标注册表解析：优先插件清单 `icons`，其次内置图标包 `dp.chrome-icons`，未知别名回退 `chrome.fallback`；lint 只校验别名语法与 `icons` 的映射路径。
+- 内置图标包提供（均在 `assets/icons/*.png`，含 `@2x`/`@3x` 变体，单色透明蒙版由宿主按主题着色）：`chrome.back/close/settings/edit/browse/save/calendar/chevronDown/chevronLeft/chevronRight/fallback`，以及 `back`、`chevron`、`chevronLeft`、`chevronRight`、`chevronDown`、`close`、`edit`、`save`、`folder`、`browse`、`calendar`、`settings`、`gear`、`service`、`cpu`、`mem`、`gpu`、`disk`、`net`、`time`、`volume`、`battery`、`perf`、`media`、`play`、`pause`、`playpause`、`prev`、`next`、`copy`、`paste`、`add`、`delete`、`refresh`、`note`。
+- 插件自有素材：`icons: { "<alias>": "assets/icons/x.png" }` 或图片元素/序列帧的 `asset` 直接引用 `assets/...`。单包配额：≤128 文件、单文件 ≤8 MB、总量 ≤32 MB。
+- 变体：DPI 选 `name@2x.png` / `name@3x.png`，主题选 `name.dark.png` / `name.light.png`（可组合 `name.dark@2x.png`），缺失逐级回退基础文件。
+- 图标着色令牌：`text`（主文本）、`muted`（次要）、`accent`（强调）、`error`（错误），图片元素用 `tint` 字段声明；宿主按当前主题色正片叠底。
 
 ## 8. 第一方插件示例
 
@@ -267,8 +305,8 @@
     { "icon": "next", "commandId": "media.next", "tooltip": "下一首" }
   ],
   "slots": [
-    { "slot": "left", "icon": "glyph:E76B", "commandId": "media.cycle:prev", "tooltip": "上一个媒体源" },
-    { "slot": "right", "icon": "glyph:E76C", "commandId": "media.cycle:next", "tooltip": "下一个媒体源" }
+    { "slot": "left", "icon": "chevronLeft", "commandId": "media.cycle:prev", "tooltip": "上一个媒体源" },
+    { "slot": "right", "icon": "chevronRight", "commandId": "media.cycle:next", "tooltip": "下一个媒体源" }
   ]
 }
 ```
@@ -299,7 +337,7 @@ provider 的 `BuildFrame` 枚举文件夹并按 `showHidden` 过滤隐藏项（�
   "title": "系统资源", "icon": "perf",
   "status": "单击查看详情 · 设置内可排序/开关",
   "emptyText": "系统指标暂不可用",
-  "iconBadges": { "gpu": { "glyph": "E950", "textKey": "perf.gpu.label" } }
+  "iconBadges": { "gpu": { "icon": "perf", "textKey": "perf.gpu.label" } }
 },
 "settings": { "fields": [
   { "key": "perfItems", "type": "perfItems", "label": "监控项",
@@ -318,9 +356,10 @@ provider 的 `BuildFrame` 由 `PerfPresenter` 输出指标条目，并按 `order
    - `items[].elements[]`：元素非空（`DP209`）、`icon` 合法（`DP210`）、`cellAnchor` 合法（`DP211`）、`units ∈ {cell, px}`（`DP212`）、`commandId` 合法（`DP213`）。
    - `slots[]`：槽位非空（`DP214`）、`slot` 为开放槽位（`DP215`）、`icon` 合法（`DP216`）、`commandId` 必填（`DP217`）且目标合法（`DP218`）。
    - `topButtons[]`：最多 5 项（`DP219`）、按钮非空（`DP220`）、`icon` 合法（`DP221`）、`commandId` 必填（`DP222`）且目标合法（`DP223`）。
-3. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text, folder, sourcedItems, perfItems}`；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`，`optionsSource` 须为点分标识符；`sourcedItems`/`perfItems` 必须声明 `orderField` 与 `enabledField`。
-4. `dialogs`：`id` 合法且唯一；`columns ∈ [1,12]`、`rows ∈ [1,16]`；`elements` 至少一项；逐元素校验 `type`、`col/row >= 0`、`span` 范围与不越出功能格、`bind` 白名单、`list` 必填 `bind`、`button` 必填 `action`、`toggle/input` 需 `key` 或 `bind`、`icon` 合法。`showDialogSpec` 非空时必须指向已声明 id。
-5. `--pack` 复用同一套校验；非法清单不落位成包。
+3. R2/R3 元素校验：`DP511` 变换字段（pivot/scale/opacity 越界）、`DP512` 过渡字段（ms/easing/wrap）、`DP513` key 非法、`DP514` hit 非法、`DP515` 图元字段（颜色/点/宽度/角度/线帽）、`DP516` 序列帧字段（asset/frameCount/fps/frameW/H）；资源引用同样审计是否存在与配额（`DP501`–`DP510`）。
+4. `settings`：`key` 非空且唯一；`type ∈ {toggle, select, multiSelect, number, text, folder, sourcedItems, perfItems}`；`label` 非空；`select` 必须有 `options`；`multiSelect` 需 `options` 或 `optionsSource`，`optionsSource` 须为点分标识符；`sourcedItems`/`perfItems` 必须声明 `orderField` 与 `enabledField`。
+5. `dialogs`：`id` 合法且唯一；`columns ∈ [1,12]`、`rows ∈ [1,16]`；`elements` 至少一项；逐元素校验 `type`、`col/row >= 0`、`span` 范围与不越出功能格、`bind` 白名单、`list` 必填 `bind`、`button` 必填 `action`、`toggle/input` 需 `key` 或 `bind`、`icon` 合法。`showDialogSpec` 非空时必须指向已声明 id。
+6. `--pack` 复用同一套校验；非法清单不落位成包。
 
 ## 10. JSON Schema
 

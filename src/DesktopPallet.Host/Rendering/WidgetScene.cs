@@ -120,6 +120,55 @@ internal sealed class WidgetSceneElement
     /// <summary>是否图片元素（type=image 或声明了 asset 的 auto 元素）。</summary>
     public bool IsImage => string.Equals(Type, "image", StringComparison.Ordinal)
         || (Type.Length == 0 && Asset.Length > 0);
+
+    // ---- 变换、过渡与稳定标识（R2）----
+    /// <summary>元素稳定标识（运行时；为空时由构建器按索引路径补齐）。</summary>
+    public string Key { get; init; } = "";
+    /// <summary>元素是否声明了变换/过渡（调度器只跟踪这类元素）。</summary>
+    public bool HasTransform { get; init; }
+    public float PivotX { get; init; } = 0.5f;
+    public float PivotY { get; init; } = 0.5f;
+    public float Rotate { get; init; }
+    public float Scale { get; init; } = 1f;
+    public float TranslateX { get; init; }
+    public float TranslateY { get; init; }
+    public float TransformOpacity { get; init; } = 1f;
+    public int TransitionMs { get; init; }
+    public string Easing { get; init; } = "linear";
+    public float Wrap { get; init; }
+    public bool HitDisabled { get; init; }
+    /// <summary>过渡调度器写入的本帧插值结果（渲染器读取）。</summary>
+    public float RuntimeRotate { get; set; }
+    public float RuntimeScale { get; set; } = 1f;
+    public float RuntimeTranslateX { get; set; }
+    public float RuntimeTranslateY { get; set; }
+    public float RuntimeOpacity { get; set; } = 1f;
+
+    // ---- 矢量图元（R3）----
+    public string Fill { get; init; } = "";
+    public string Stroke { get; init; } = "";
+    public float StrokeWidth { get; init; } = 1f;
+    public float Radius { get; init; }
+    public List<WidgetPoint>? Points { get; init; }
+    public float StartAngle { get; init; }
+    public float SweepAngle { get; init; }
+    public string LineCap { get; init; } = "round";
+    /// <summary>是否矢量图元元素（rect / ellipse / line / polyline / arc）。</summary>
+    public bool IsShape => Type is "rect" or "ellipse" or "line" or "polyline" or "arc";
+
+    // ---- 序列帧（R3）----
+    /// <summary>是否序列帧元素（type=sprite）。</summary>
+    public bool IsSprite => string.Equals(Type, "sprite", StringComparison.Ordinal);
+    public string SpriteAsset { get; init; } = "";
+    public int SpriteFrameW { get; init; }
+    public int SpriteFrameH { get; init; }
+    public int SpriteFrameCount { get; init; } = 1;
+    public float SpriteFps { get; init; } = 8f;
+    public bool SpriteLoop { get; init; } = true;
+    public bool SpritePlaying { get; init; } = true;
+    /// <summary>窗口解析后的序列帧位图缓存键与实际资源路径（与图片元素同一套变体/缓存规则）。</summary>
+    public string SpriteKey { get; set; } = "";
+    public string SpriteResolvedAsset { get; set; } = "";
     /// <summary>窗口解析后的位图缓存键（含包、变体、主题与着色；空 = 未解析/失败）。</summary>
     public string AssetKey { get; set; } = "";
     /// <summary>窗口解析后的实际包内资源路径（含 DPI/主题变体；空 = 未解析/失败）。</summary>
@@ -318,6 +367,21 @@ internal sealed class WidgetScene
 
     /// <summary>是否存在仍在运行的动画（决定宿主是否需要开启动画定时器）。</summary>
     public bool HasActiveAnimations => AnimClock.AnyRunning(Animations);
+
+    /// <summary>是否存在正在播放的序列帧元素（决定宿主是否需要开启时钟定时器）。</summary>
+    public bool HasActiveSprites
+    {
+        get
+        {
+            foreach (var it in Items)
+            {
+                if (it.Elements == null) continue;
+                foreach (var el in it.Elements)
+                    if (el.IsSprite && el.SpritePlaying && el.SpriteFrameCount > 1) return true;
+            }
+            return false;
+        }
+    }
 
     public List<WidgetSceneItem> Items { get; set; } = new();
 

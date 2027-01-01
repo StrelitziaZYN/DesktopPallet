@@ -363,7 +363,7 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
             Icon = "calendar",
             Status = Manifest.Text("shiji.settingsStatus", "开始日期与周期 · 保存生效"),
             ShowSettingsButton = true,
-            SettingsButtonIcon = "glyph:E713",
+            SettingsButtonIcon = "settings",
             SettingsButtonCommandId = "",
             SettingsButtonInteractive = false,
             Sequence = ++_seq,
@@ -371,9 +371,9 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
         // 区 1 左上返回 / 区 2 上中新增 / 区 5 右下保存 / 区 7 左下静态设置图标（不参与命中与交互）
         frame.Slots.Add(new WidgetFrameSlot { Slot = "topLeft", Icon = "back", CommandId = "back",
             Tooltip = Manifest.Text("shiji.back", "返回（放弃未保存修改）") });
-        frame.Slots.Add(new WidgetFrameSlot { Slot = "top", Icon = "glyph:E710", CommandId = "shiji.add",
+        frame.Slots.Add(new WidgetFrameSlot { Slot = "top", Icon = "add", CommandId = "shiji.add",
             Tooltip = Manifest.Text("shiji.add", "增加倒计时日") });
-        frame.Slots.Add(new WidgetFrameSlot { Slot = "bottomRight", Icon = "glyph:E74E", CommandId = "save",
+        frame.Slots.Add(new WidgetFrameSlot { Slot = "bottomRight", Icon = "save", CommandId = "save",
             Tooltip = Manifest.Text("shiji.save", "保存并返回") });
 
         var sorted = SortedDraft();
@@ -463,7 +463,7 @@ internal sealed class ShijiProvider : DeclarativeFrameEngine, IWidgetCommandProv
             {
                 Slot = "left",
                 Row = i,
-                Icon = "glyph:E74D",
+                Icon = "copy",
                 CommandId = "shiji.del:" + it.Id,
                 Tooltip = armed
                     ? Manifest.Text("shiji.delConfirm", "再次点击删除")

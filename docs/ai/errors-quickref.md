@@ -29,7 +29,7 @@
 
 1. **`DP111` ui 缺失**：`manifest.ui` 必填（与 `WidgetFrame` 同型的静态基础帧；空对象 `{}` 合法）。
 2. **`DP113` 已移除字段**：`zones` / `capabilities` / `entry` / `isolation` / `ui.primitives` / `ui.titleCommand` / `ui.emptyTextHidden` 均为 v2.x 旧词汇；改 `ui.items`、`ui.slots`、`ui.topButtons`、`ui.titleCommandId`，隐藏态文案移到 provider `BuildFrame` 写 `frame.EmptyText`。
-3. **`DP201` / `DP204` / `DP216` / `DP221`**：图标须为规范别名或 `glyph:XXXX`。
+3. **`DP201` / `DP204` / `DP216` / `DP221`**：图标须为合法别名（字母/数字/点/下划线/连字符）；`glyph:` 已删除；别名由内置图标包或清单 `icons` 提供。
 4. **`DP206` / `DP207` / `DP208`**：条目 `spanCols ∈ [1,12]`、`spanRows ∈ [1,16]`、`cellAnchor` 为九宫格规范取值。
 5. **`DP215` / `DP217`**：`slots[].slot` 须为开放槽位（`topLeft/top/bottomRight/left/right`），且 `commandId` 必填并满足 `shell.open:` 目标形式。
 6. **`DP413`**：对话框元素满足 `col + spanCols <= columns` 且 `row + spanRows <= rows`，`col/row >= 0`。
