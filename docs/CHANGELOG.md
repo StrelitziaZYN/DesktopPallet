@@ -18,7 +18,7 @@
 ### V0.7.0（2027-01-01）
 
 - **R1 包内资源与图片元素**：`assets/` 资源统一打包（`manifest.icons`、图片元素 `type: "image"` + `asset`/`fit`/`tint`/`opacity`）；`PackageAssetStore` 对 zip 与开发目录同构；WIC 通用解码与主题着色；DP501–DP510 校验/配额；插件缺省字体改为 **Noto Sans**（候选链 Noto Sans SC/JP → Segoe UI）。
-- **R1b 内置图标包与纯执行器**：新增 `publish/builtin/dp.chrome-icons`（`chrome.*` 与常用别名 + 单色蒙版 PNG，含 `@2x`/`@3x`，由 `tools/gen-chrome-icons.py` 生成）；`IconRegistry` 解析别名（插件 `icons` 优先、内置回退、未知回退 `chrome.fallback`）；核心删除 `AllowedIcons`/`TryResolveGlyph`，宿主删除 `GlyphForIcon` 与图标字体全部字形码位，对话框/外延/控件/官方插件全部改为别名；`iconBadges.glyph` 改为 `icon`。
+- **R1b 内置图标包与纯执行器**：新增 `publish/builtin/dp.chrome-icons`（`chrome.*` 与常用别名 + 单色蒙版 PNG，含 `@2x`/`@3x`，由 `tools/gen-chrome-icons.py` 从随仓库保存的 Material Symbols Outlined 子集（Google，Apache-2.0，与 Noto Sans 配套）离线栅格化生成）；`IconRegistry` 解析别名（插件 `icons` 优先、内置回退、未知回退 `chrome.fallback`）；核心删除 `AllowedIcons`/`TryResolveGlyph`，宿主删除 `GlyphForIcon` 与图标字体全部字形码位，对话框/外延/控件/官方插件全部改为别名；`iconBadges.glyph` 改为 `icon`。
 - **R2 变换、过渡与稳定 key**：元素 `key`/`pivot`/`transform`/`transition`/`hit`；`TransitionScheduler` 按 key 跨帧插值（新目标从当前值重新瞄准、`wrap` 取最短路径、首帧直达）；16ms 过渡节拍、收敛/隐藏停表；命中不随旋转变形；矢量/文本/图片/控件统一走元素级矩阵与不透明度层。
 - **R3 矢量图元与序列帧**：图元 `rect`/`ellipse`/`line`/`polyline`/`arc`（`fill`/`stroke`/`strokeWidth`/`radius`/`points`/`startAngle`/`sweepAngle`/`lineCap`）；序列帧 `type: "sprite"` + `sprite { asset, frameW, frameH, frameCount, fps, loop, playing }`；DP511–DP516 校验；schema/spec/SpecCheck（88 码/9 枚举）同步。
 - **文档清理**：删除 10 份研究/历史路线文档（`FRAMEWORK_RESEARCH`、`MIGRATION_ROADMAP`、`WIDGET_EVO_PLAN`、`SIMPLIFY_ROUTE`、`*_ROUTE`、`OPTIMIZATION_CHECKLIST`、`OUTREACH_FRAMEWORK`），结论收敛到 `ARCHITECTURE.md`、`plugin-spec-v1.md` 与 `CHANGELOG.md`。

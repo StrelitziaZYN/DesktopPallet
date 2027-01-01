@@ -58,7 +58,7 @@
 
 `publish/widget-v4-templates/` 为 v4 模板（`_template`；`_sample-native` 仅保留源码与 manifest），不参与构建、未进入产线清单；脚本样例与编译产物不入库。
 
-`publish/builtin/dp.chrome-icons/` 是**内置图标包**源（manifest `icons` + `assets/icons/*.png`，含 `@2x`/`@3x` 单色蒙版；由 `tools/gen-chrome-icons.py` 生成）。发行时原样部署到 `widget/builtin/dp.chrome-icons/`，不作为可管理组件扫描；宿主与核心不含任何图标、字体、位图或文案内容。
+`publish/builtin/dp.chrome-icons/` 是**内置图标包**源（manifest `icons` + `assets/icons/*.png`，含 `@2x`/`@3x` 单色蒙版；由 `tools/gen-chrome-icons.py` 从 `tools/fonts/MaterialSymbolsOutlined-subset.ttf`（Google Material Symbols Outlined，Apache-2.0，与 Noto Sans 风格配套）离线栅格化生成，字体仅作生成源、不随运行期分发）。发行时原样部署到 `widget/builtin/dp.chrome-icons/`，不作为可管理组件扫描；宿主与核心不含任何图标、字体、位图或文案内容。
 
 ## 4. 关键不变量（改动前先读）
 

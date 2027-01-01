@@ -1,0 +1,13 @@
+Material Symbols Outlined (subset) — Apache License 2.0
+Copyright 2024 Google LLC
+
+Source: Google Fonts CSS API, family "Material Symbols Outlined",
+axes opsz=20..48, wght=400, FILL=0, GRAD=0, icon_names=<33 names>.
+Subset TTF: MaterialSymbolsOutlined-subset.ttf (8,696 bytes).
+Upstream: https://github.com/google/material-design-icons
+License: LICENSE-Apache-2.0.txt (verbatim Apache-2.0 text).
+
+Only the 33 monochrome glyphs listed in tools/gen-chrome-icons.py are used;
+they are rasterized into publish/builtin/dp.chrome-icons/assets/icons/*.png.
+The font file is kept in tools/ solely for reproducible asset generation and
+is not shipped with the runtime.

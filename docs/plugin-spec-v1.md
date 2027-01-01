@@ -23,7 +23,7 @@
 ```
 
 - 打包：`DesktopPallet.exe --pack --dir <发布目录>`（或 `dp pack`）先 lint 后打包；`assets/` 下的资源一并进入 zip，数量与大小受 §4.8 配额约束。
-- 内置图标包：`widget/builtin/dp.chrome-icons/`（发行随附、只读），提供 `chrome.*` 语义键与常用别名；插件可用自身 `icons` 覆盖同名别名。
+- 内置图标包：`widget/builtin/dp.chrome-icons/`（发行随附、只读），提供 `chrome.*` 语义键与常用别名；图标素材为 Material Symbols Outlined（Google，Apache-2.0，与 Noto Sans 视觉体系配套）栅格化的单色蒙版 PNG（`tools/gen-chrome-icons.py` 离线生成、子集字体与许可证在 `tools/fonts/`），运行期不依赖图标字体；插件可用自身 `icons` 覆盖同名别名。
 - 校验：`DesktopPallet.exe --lint <manifest.json | 插件目录 | .zip>`，通过输出 `lint ok: …`，否则逐条列出错误并返回非零退出码。
 - 不做签名/信任校验：`widgets/` 目录即授权；运行期由契约与 `--lint` 形式校验约束行为。
 - provider 声明（可选）：`"provider": { "kind": "native", "file": "provider.exe" }`；`--pack` 把实现文件与 `manifest.json` 一并打进 zip。
