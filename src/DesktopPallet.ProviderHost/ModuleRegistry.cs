@@ -3,6 +3,7 @@ using DesktopPallet.Core.Widgets;
 using DesktopPallet.Host.Framework;
 using DesktopPallet.ProviderProtocol;
 using DesktopPallet.ProviderSdk;
+using DesktopPallet.ProviderHost.Pages;
 using DesktopPallet.Providers.Clipboard;
 using DesktopPallet.Providers.FocusTimer;
 using DesktopPallet.Providers.FolderTray;
@@ -29,6 +30,11 @@ internal static class ModuleRegistry
         new("dp.focus-timer", static init => new FocusTimerProvider(init)),
         new("dp.notes", static init => new NotesProvider(init)),
         new("dp.shiji", static init => new ShijiProvider(init)),
+        // 设置页插件（manifest.kind = settings、tab = "config"，module 载体）：组件管理 / 主题管理 / 关于。
+        // 页面内容与交互全部在模块内，宿主设置对话框只提供标签组与通用输入转发。
+        new("dp.page.widgets", static init => new WidgetsPageProvider(init)),
+        new("dp.page.theme", static init => new ThemePageProvider(init)),
+        new("dp.page.about", static init => new AboutPageProvider(init)),
         // 通用声明式承载：manifest 未声明 provider（或 kind=declarative）的插件由引擎按清单直接出帧，
         // 与带业务模块的插件走同一条进程外管道；宿主不再保留引擎副本。
         new(ProviderHostContract.DeclarativeModuleId, static init => new DeclarativeFrameEngine(

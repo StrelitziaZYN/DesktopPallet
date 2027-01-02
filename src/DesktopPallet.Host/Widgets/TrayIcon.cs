@@ -6,7 +6,7 @@ namespace DesktopPallet.Host.Widgets;
 
 /// <summary>
 /// 应用级单托盘（任务栏通知区域）图标：
-/// 左键单击 / 右键打开菜单；菜单项：组件管理（含新增托盘实例）、开机启动（勾选）、主题（深色/浅色/跟随系统）、调试日志（勾选）、关于、退出。
+/// 左键单击 / 右键打开菜单；菜单项：设置（组件管理 / 主题管理 / 关于）、开机启动（勾选）、主题（深色/浅色/跟随系统）、调试日志（勾选）、退出。
 /// </summary>
 internal sealed class TrayIcon : IDisposable
 {
@@ -18,13 +18,12 @@ internal sealed class TrayIcon : IDisposable
     private volatile bool _reloadTimerPending;
     private const uint TrayId = 1;
     private const int CmdBoot = 101;
-    private const int CmdWidgetManager = 102;
+    private const int CmdSettings = 102;
     private const int CmdExit = 103;
     private const int CmdThemeDark = 104;
     private const int CmdThemeLight = 105;
     private const int CmdThemeSystem = 106;
     private const int CmdToggleDebug = 107;
-    private const int CmdAbout = 108;
     private const uint MF_DISABLED = 0x00000002;
     private const uint MF_GRAYED = 0x00000001;
 
@@ -38,8 +37,8 @@ internal sealed class TrayIcon : IDisposable
     private bool _added;
     private readonly string _tip;
 
-    /// <summary>打开组件管理界面（组件开关、增加托盘、实例管理）。</summary>
-    public event Action? WidgetManagerRequested;
+    /// <summary>打开「设置」界面（组件管理 / 主题管理 / 关于，按 manifest.tab = "config" 合并为标签页）。</summary>
+    public event Action? SettingsRequested;
     /// <summary>开机启动勾选切换（参数为切换后的目标状态）。</summary>
     public event Action<bool>? BootToggleRequested;
     /// <summary>主题切换：system / dark / light。</summary>
@@ -52,8 +51,6 @@ internal sealed class TrayIcon : IDisposable
     public event Action? ShellRestarted;
     /// <summary>调试日志开关切换请求（勾选态由 ConfigPaths.HostLogEnabled 决定）。</summary>
     public event Action? DebugLogToggleRequested;
-    /// <summary>右键菜单「关于」请求（宿主展示版本与项目信息）。</summary>
-    public event Action? AboutRequested;
 
     /// <summary>当前“开机启动”勾选状态（由宿主在显示菜单前同步）。</summary>
     public bool BootEnabled { get; set; }
@@ -234,7 +231,7 @@ internal sealed class TrayIcon : IDisposable
         string theme = ThemeModes.Normalize(ThemeMode);
         uint checkedFlag = Win32.MF_CHECKED;
 
-        Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdWidgetManager, "组件管理…");
+        Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdSettings, "设置");
         Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
         Win32.AppendMenuW(menu, Win32.MF_STRING | (BootEnabled ? checkedFlag : 0), (UIntPtr)CmdBoot, "开机启动");
         Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
@@ -246,7 +243,6 @@ internal sealed class TrayIcon : IDisposable
         Win32.AppendMenuW(menu, Win32.MF_STRING | (ConfigPaths.HostLogEnabled ? checkedFlag : 0),
             (UIntPtr)CmdToggleDebug, "调试日志");
         Win32.AppendMenuW(menu, Win32.MF_SEPARATOR, UIntPtr.Zero, null);
-        Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdAbout, "关于");
         Win32.AppendMenuW(menu, Win32.MF_STRING, (UIntPtr)CmdExit, "退出");
 
         Win32.GetCursorPos(out var pt);
@@ -259,13 +255,12 @@ internal sealed class TrayIcon : IDisposable
 
         switch (cmd)
         {
-            case CmdWidgetManager: WidgetManagerRequested?.Invoke(); break;
+            case CmdSettings: SettingsRequested?.Invoke(); break;
             case CmdBoot: BootToggleRequested?.Invoke(!BootEnabled); break;
             case CmdThemeDark: ThemeRequested?.Invoke(ThemeModes.Dark); break;
             case CmdThemeLight: ThemeRequested?.Invoke(ThemeModes.Light); break;
             case CmdThemeSystem: ThemeRequested?.Invoke(ThemeModes.System); break;
             case CmdToggleDebug: DebugLogToggleRequested?.Invoke(); break;
-            case CmdAbout: AboutRequested?.Invoke(); break;
             case CmdExit: ExitRequested?.Invoke(); break;
         }
     }

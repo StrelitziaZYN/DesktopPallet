@@ -20,7 +20,7 @@ namespace DesktopPallet.Host.Framework;
 ///   2. manifest.MinCoreAbi &lt;= 当前 ABI
 ///   3. 通过 WidgetSpecLinter（ui 必填、entry 必须为空、字段合法）
 /// </summary>
-internal sealed class WidgetRegistry : IDisposable
+internal sealed partial class WidgetRegistry : IDisposable
 {
     private sealed class PackageTemplate
     {
@@ -41,10 +41,45 @@ internal sealed class WidgetRegistry : IDisposable
 
     private readonly Dictionary<string, PackageTemplate> _templates = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _errors = new();
+    private readonly List<SettingsTabPlugin> _settingsPlugins = new();
     private readonly WidgetHostContext _hostContext;
     private readonly Action<string> _log;
     private readonly string _widgetsRoot;
     private bool _disposed;
+
+    /// <summary>设置页插件（manifest.tab 非空）：来自 widget/builtin（内置页面包）与 widget/packages（第三方设置插件）。</summary>
+    public sealed record SettingsTabPlugin(WidgetPackageManifest Manifest, string? ModuleId, string? ProviderExePath, PackageAssetStore? Assets);
+
+    /// <summary>设置页插件清单的最小字段集（AOT 安全：走源生成，不用反射序列化）。</summary>
+    private sealed class SettingsManifestDto
+    {
+        public string? Id { get; set; } = "";
+        public string? Name { get; set; } = "";
+        public string? Kind { get; set; } = "";
+        public string? Tab { get; set; } = "";
+        public string? Version { get; set; } = "1.0.0";
+        public int MinCoreAbi { get; set; } = WidgetAbi.Version;
+        public int Columns { get; set; } = 3;
+        public int Rows { get; set; } = 2;
+        public int IntervalMs { get; set; } = 2000;
+        public string? Title { get; set; } = "";
+        public string? Icon { get; set; } = "";
+        public string? Description { get; set; }
+        public string? Author { get; set; }
+        public bool ShowSettingsButton { get; set; } = true;
+        public WidgetProviderSpec? Provider { get; set; }
+        public Dictionary<string, string>? Texts { get; set; }
+    }
+
+    [System.Text.Json.Serialization.JsonSourceGenerationOptions(
+        PropertyNamingPolicy = System.Text.Json.Serialization.JsonKnownNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = System.Text.Json.JsonCommentHandling.Skip,
+        AllowTrailingCommas = true)]
+    [System.Text.Json.Serialization.JsonSerializable(typeof(SettingsManifestDto))]
+    private partial class SettingsManifestJsonContext : System.Text.Json.Serialization.JsonSerializerContext
+    {
+    }
 
     /// <summary>
     /// 共享底座 provider-host.exe 的路径（widget\providers\ 下）。module 与声明式载体都依赖它；
@@ -64,6 +99,15 @@ internal sealed class WidgetRegistry : IDisposable
         ProviderHostPath = File.Exists(hostExe) ? hostExe : null;
         // 内置图标包优先加载（R1b）：宿主与核心不含图标内容，缺失时仅记录错误并按占位降级。
         IconRegistry.Instance.EnsureLoaded(_log);
+    }
+
+    /// <summary>诊断用：把 DiscoverSettingsTab 的发现结果写入宿主日志（--list-widgets 时调用，便于核对设置页插件识别）。</summary>
+    public void LogSettingsTabDiscovery(string tab)
+    {
+        var tabs = DiscoverSettingsTab(tab);
+        _log($"settings-tabs: {tabs.Count} plugin(s) for tab='{tab}'");
+        foreach (var t in tabs)
+            _log($"  - {t.Manifest.Id} name='{t.Manifest.Name}' kind='{t.Manifest.Kind}' module={t.ModuleId ?? ""} exe={t.ProviderExePath ?? ""}");
     }
 
     /// <summary>扫描 widget\packages\ 下的 .zip 包与声明式开发目录并登记（不执行任何脚本）。</summary>
@@ -199,6 +243,118 @@ internal sealed class WidgetRegistry : IDisposable
             _errors.Add($"{dirName}: {ex.Message}");
             _log($"dev widget {dirName} load error: {ex.Message}");
         }
+    }
+
+    /// <summary>
+    /// 扫描设置页插件：widget/builtin 下的内置页面包（目录或 zip，kind = "settings" 或声明 tab）与
+    /// widget/packages 中 manifest.tab 非空的已安装插件。返回 tab = 指定组的清单，按订单/ id 排序。
+    /// </summary>
+    public IReadOnlyList<SettingsTabPlugin> DiscoverSettingsTab(string tab)
+    {
+        _settingsPlugins.Clear();
+        string builtinDir = ConfigPaths.WidgetBuiltinDirectory;
+        if (Directory.Exists(builtinDir))
+        {
+            foreach (var dir in Directory.EnumerateDirectories(builtinDir).OrderBy(d => d, StringComparer.OrdinalIgnoreCase))
+            {
+                string manifestPath = Path.Combine(dir, "manifest.json");
+                if (!File.Exists(manifestPath)) continue;
+                TryAddSettingsTab(dir, manifestPath, null);
+            }
+            foreach (var zip in Directory.EnumerateFiles(builtinDir, "*" + WidgetPackageReader.Extension).OrderBy(p => p, StringComparer.OrdinalIgnoreCase))
+                TryAddSettingsTab(zip, zip, zip);
+        }
+        var seen = new HashSet<string>(_settingsPlugins.Select(p => p.Manifest.Id), StringComparer.OrdinalIgnoreCase);
+        foreach (var kv in _templates)
+        {
+            var m = kv.Value.Manifest;
+            if (!string.Equals((m.Tab ?? "").Trim(), tab, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!seen.Add(m.Id)) continue; // 同 id 已由 widget/builtin 提供时不重复登记
+            _settingsPlugins.Add(new SettingsTabPlugin(m, kv.Value.ModuleId, kv.Value.ProviderExePath, kv.Value.Assets));
+        }
+        return _settingsPlugins
+            .Where(p => string.Equals((p.Manifest.Tab ?? "").Trim(), tab, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(p => p.Manifest.Id, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+    }
+
+    private void TryAddSettingsTab(string path, string manifestJsonPath, string? zipPath)
+    {
+        try
+        {
+            string json = zipPath != null ? ReadZipEntryAsText(zipPath, "manifest.json") : File.ReadAllText(manifestJsonPath);
+            if (json.Length == 0) return;
+            var dto = System.Text.Json.JsonSerializer.Deserialize(json, SettingsManifestJsonContext.Default.SettingsManifestDto);
+            if (dto == null || string.IsNullOrWhiteSpace(dto.Id)) return;
+            string id = dto.Id!;
+            string name = string.IsNullOrWhiteSpace(dto.Name) ? id : dto.Name!;
+            string tab = (dto.Tab ?? "").Trim();
+            bool isSettingsKind = string.Equals((dto.Kind ?? "").Trim(), "settings", StringComparison.OrdinalIgnoreCase);
+            if (tab.Length == 0 && !isSettingsKind) return;
+            if (dto.MinCoreAbi > WidgetAbi.Version) { _log($"settings {id} rejected: minCoreAbi {dto.MinCoreAbi}"); return; }
+            var manifest = new WidgetPackageManifest
+            {
+                Id = id,
+                Name = name,
+                Kind = dto.Kind ?? "",
+                Tab = tab,
+                Version = string.IsNullOrWhiteSpace(dto.Version) ? "1.0.0" : dto.Version!,
+                MinCoreAbi = dto.MinCoreAbi,
+                Columns = dto.Columns,
+                Rows = dto.Rows,
+                IntervalMs = dto.IntervalMs,
+                Ui = new WidgetFrame { Title = string.IsNullOrWhiteSpace(dto.Title) ? name : dto.Title!, Icon = dto.Icon ?? "", ShowSettingsButton = dto.ShowSettingsButton },
+                Provider = dto.Provider,
+                Texts = dto.Texts,
+                Description = dto.Description ?? "",
+                Author = dto.Author ?? "",
+            };
+            var provider = ResolveProvider(manifest, manifest.Id,
+                rel => zipPath != null ? ReadZipEntry(zipPath, rel) : (File.Exists(Path.Combine(path, rel)) ? File.ReadAllBytes(Path.Combine(path, rel)) : null));
+            if (provider.Rejected) return;
+            if (_settingsPlugins.Any(p => string.Equals(p.Manifest.Id, manifest.Id, StringComparison.OrdinalIgnoreCase))) return;
+            _settingsPlugins.Add(new SettingsTabPlugin(manifest, provider.ModuleId, provider.ExePath,
+                zipPath != null ? PackageAssetStore.ForZip(zipPath, manifest.Id) : PackageAssetStore.ForDirectory(path, manifest.Id)));
+            _log($"settings tab plugin: {manifest.Id} tab='{tab}' kind='{manifest.Kind}' from {manifestJsonPath}");
+        }
+        catch (Exception ex)
+        {
+            _log($"settings tab load error {manifestJsonPath}: {ex.Message}");
+        }
+    }
+
+    private static string ReadZipEntryAsText(string zipPath, string entry)
+    {
+        using var fs = File.OpenRead(zipPath);
+        using var za = new ZipArchive(fs, ZipArchiveMode.Read);
+        var e = za.GetEntry(entry);
+        if (e == null) return "";
+        using var s = e.Open();
+        using var r = new StreamReader(s, System.Text.Encoding.UTF8);
+        return r.ReadToEnd();
+    }
+
+    /// <summary>为设置页插件创建进程外 provider（模块载体或声明式走 provider-host，native 走包内实现）。</summary>
+    public ExternalProvider? CreateSettingsProvider(SettingsTabPlugin plugin, string instanceId, Action<string> log, Action<string>? onLog = null)
+    {
+        if (plugin.ModuleId == null && plugin.ProviderExePath == null)
+        {
+            _log($"settings {plugin.Manifest.Id}: no provider carrier resolved");
+            return null;
+        }
+        if (plugin.ModuleId != null && ProviderHostPath == null)
+        {
+            _log($"settings {plugin.Manifest.Id}: provider-host.exe missing");
+            return null;
+        }
+        string exe = plugin.ModuleId != null ? ProviderHostPath! : plugin.ProviderExePath!;
+        string tier = TierOf(plugin.ModuleId, plugin.ProviderExePath);
+        var ext = new ExternalProvider(exe,
+            JsonSerializer.Serialize(plugin.Manifest, PackageJsonContext.Default.WidgetPackageManifest),
+            "{}", plugin.Manifest.Version, tier, _hostContext.DpiScale, _hostContext.Theme, log,
+            instanceId: instanceId, moduleId: plugin.ModuleId ?? "");
+        onLog?.Invoke($"settings provider started: {plugin.Manifest.Id} ({tier})");
+        return ext;
     }
 
     /// <summary>为一个配置实例创建进程外 provider 桥（每实例独立进程/存储文件）。</summary>

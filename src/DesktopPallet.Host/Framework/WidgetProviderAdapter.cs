@@ -45,7 +45,9 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
     /// <summary>桥/宿主请求舞台级效果（EffectRequested 的唯一触发入口）。</summary>
     public void RequestEffect(WidgetEffect effect) => EffectRequested?.Invoke(effect);
 
-    public WidgetFrame GetFrame() => _provider.GetFrame(new ProviderContext
+    public WidgetFrame GetFrame() => GetFrame("");
+
+    public WidgetFrame GetFrame(string hostState) => _provider.GetFrame(new ProviderContext
     {
         InstanceId = Descriptor.Id,
         Columns = _columns,
@@ -53,6 +55,7 @@ internal sealed class WidgetProviderAdapter : IWidgetComponent
         DpiScale = DpiScale,
         Theme = Theme,
         ConfigJson = "",
+        HostState = hostState ?? "",
     });
 
     public WidgetResult Invoke(WidgetCommand command) =>

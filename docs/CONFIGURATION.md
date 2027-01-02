@@ -27,6 +27,8 @@
   "schemaVersion": 2,
   "startWithWindows": true,
   "themeMode": "system",         // system | dark | light
+  "iconPackId": "dp.fluent-ui-icons",        // 当前图标包（theme/icons/*.zip 的 manifest.id）
+  "backgroundPackId": "dp.pure-color",       // 当前背景包（theme/backgrounds/*.zip 的 manifest.id）
   "widgets": [
     {
       "id": "…",                 // 32 位十六进制

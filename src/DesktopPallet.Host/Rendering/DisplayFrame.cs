@@ -92,6 +92,9 @@ internal static partial class DisplayPainter
 {
     private static Rect ToRect(RectangleF r) => new(r.X, r.Y, r.Width, r.Height);
 
+    /// <summary>按透明度系数缩放颜色的 alpha 通道（用于滚动条淡入淡出等过渡绘制）。</summary>
+    private static Color4 ColorWithAlpha(Color4 c, float alpha) => new(c.R, c.G, c.B, c.A * alpha);
+
     /// <summary>
     /// 唯一的结构化 D2D 输出入口：按层顺序执行帧命令表。
     /// 面板玻璃基底（RenderFrame.DrawPanel）由调用方在本方法之前绘制。
@@ -140,11 +143,13 @@ internal static partial class DisplayPainter
                         case DisplayPaintKind.Scrollbar:
                         case DisplayPaintKind.ScrollbarV:
                         {
+                            float alpha = Math.Clamp(p.AlphaScale, 0f, 1f);
+                            if (alpha <= 0.01f) break;
                             float trackW = p.Radius;
                             float thumbH = p.StrokeWidth;
                             float r = trackW / 2f;
-                            using var trackBrush = rt.CreateSolidColorBrush(p.Color);
-                            using var thumbBrush = rt.CreateSolidColorBrush(p.Secondary);
+                            using var trackBrush = rt.CreateSolidColorBrush(ColorWithAlpha(p.Color, alpha));
+                            using var thumbBrush = rt.CreateSolidColorBrush(ColorWithAlpha(p.Secondary, alpha));
                             rt.FillRoundedRectangle(new RoundedRectangle(p.Rect, r, r), trackBrush);
                             var thumbRect = new RectangleF(p.Rect.X,
                                 p.Rect.Y + (p.Rect.Height - thumbH) * Math.Clamp(p.Value, 0f, 1f),

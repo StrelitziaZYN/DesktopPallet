@@ -11,9 +11,16 @@
 | `z` | patch | UI 小改动、修复问题 |
 
 - 提交标题不写版本号，版本交给 tag；历史 tag 不改写，产品展示名与 tag 解耦。
-- 当前版本为 `V0.6.1`（资源打包 + 图标包 + 变换过渡 + 矢量图元/序列帧 + 纯执行器宿主 + GPL-3.0）。
+- 当前版本为 `V0.6.2`（主题包管理 + 设置中心标签页 + 逐格/整页双路径滚动 + 托盘 tooltip 修复）。
 
 ## 更新日志
+
+### V0.6.2（2027-01-02）
+
+- **主题管理（图标包 / 背景包）**：新增 `theme-spec-v1.md` 与 `ThemePackages.cs`，主题包为 `<Root>/theme/icons`、`theme/backgrounds` 下的 zip（`manifest.kind` 声明用途，背景支持 `fit`/`align`/`opacity`/`dim` 与 `light`/`dark` 明暗变体）；`ThemePackageService` 扫描/选择/热更新，配置新增 `IconPackId`/`BackgroundPackId`（默认 `dp.fluent-ui-icons`/`dp.fluent-ui-background`）；`ThemeBackgroundBinder` + `WidgetRenderer.DrawSceneBackground` 把背景图按圆角面板裁剪绘制在基底与描边之间，按“基底 alpha=(A−p)/(1−p)、背景 alpha=p”合成保持面板整体不透明度；托盘与对话框共用；`IconResolver` 改为「插件自有图标 → 当前图标包 → 内置包 `dp.chrome-icons` → fallback」；随附 6 个主题包（fluent icons/background、chrome-icons(Material Symbols)、liquid-glass、pure-color 黑/白明暗变体，背景 opacity 0.90），`tools/gen-theme-packs.py` 生成。
+- **管理中心统一为「设置」对话框标签页**：任务栏右键菜单合并为「设置」；`manifest.tab = "config"`（新字段 + DP114 校验）的插件由宿主底部区 6 标签组展示、点击时懒加载 `ExternalProvider`（`WidgetRegistry.DiscoverSettingsTab` 扫 `widget/builtin` 与 `widget/packages`）；三页改为独立插件包 `publish/builtin/dp.page.{widgets,theme,about}`（`kind:"settings"`、`tab:"config"`、`provider.kind:"module"`、`minRuntimeVersion:"1.1.0"`），页面内容与交互全部在 `ProviderHost/Modules/Pages/`，宿主只保留通用外壳（`DialogWindow.Settings.cs`、`PageServices`/`PageContracts`）；取帧与命令全部后台线程异步往返（`WM_SETTINGS_REFRESH` + `_settingsEpoch` 丢弃迟到帧），消除切换标签卡顿；`ProviderHostContract.RuntimeVersion` 1.1.0、`ProviderSdk` 新增 `IProviderAttachments` 与 `ProviderContext.HostState`。
+- **通用滚动机制：两条路径（整页 / 逐格）**：`WidgetFrame.ScrollTarget`（只增不改）由组件声明——`"page"`/缺省为整页（全部单元格）滚动，`"cell"` 为逐格（每个占用单元格）独立滚动；逐格按“内容高度超出所占单元格显示上限（`SpanRows × CellH`）”判定可滚动条目，滚轮只作用于指针所在的可滚动条目，键盘上下/翻页同步；滚动条绘制在对话框右外延区中部（多条横向并排、满高），仅滚动动画期间可见、不常驻不交互（`WidgetScene.Scrollbars` 增 `Opacity`/`Interactive`，`DisplayList` 增 `ScrollbarVisual`）；渲染器按 `ItemScrolls` 逐条目偏移平移与裁剪（条目矩形按网格落位、元素 `ey = ry + uY − 偏移`），`PickElementRect` 命中带为条目矩形 ∩ 显示区；`WidgetRenderer` 标签格式统一 `WordWrapping.Character`（居中/左对齐一致按字符换行，修复长文件名换行不一致），`MeasureLabelHeight` 与绘制同源；逐格动画目标/偏移在帧内容变化（如关闭实例）后正确保留与夹紧，命令完成后主动重取帧并沿用上一帧避免空帧清空滚动状态。
+- **托盘与界面修复**：`NOTIFYICONDATAW` 补 `CharSet.Unicode`、`Shell_NotifyIconW` 补 `ExactSpelling`（修复 NativeAOT 下任务栏悬浮提示只显示首字母「D」）；关于页顶部改用应用标识 `dp.app`（蓝色底文件夹原色图标，`dp.chrome-icons` 增加 `publish/builtin/dp.chrome-icons/assets/icons/dp.app.png`）；`TrayIcon.AddIcon` 置 `NOTIFYICON_VERSION_4` 刷新 `szTip`；外延图标按按钮区 80% 居中缩小（`TrayChrome.ExtIconRatio`）。
 
 ### V0.6.1（2027-01-01）
 

@@ -240,10 +240,14 @@ internal sealed class WidgetScene
     public bool IsExternal { get; set; }
     /// <summary>不绘制面板基底/边框（透明背景清单窗口，如组件管理）；内容/外延 chrome 照常绘制。</summary>
     public bool NoPanel { get; set; }
+    /// <summary>面板背景层（背景包）：null 表示无背景（仅 Liquid Glass 面板）。</summary>
+    public WidgetBackgroundSpec? Background { get; set; }
     /// <summary>面板基底不透明度：0 表示沿用托盘默认（LiquidGlass.PanelAlpha）；对话框等不允许透出桌面的窗口传 LiquidGlass.DialogPanelAlpha。</summary>
     public byte PanelAlpha { get; set; }
     /// <summary>外部组件标题栏命令；为空时标题按钮不做交互。</summary>
     public string TitleCommandId { get; set; } = "";
+    /// <summary>底部外延标题区的标签页（非空时渲染器改为绘制标签组，取代单标题胶囊）。</summary>
+    public List<WidgetSceneTitleTab> TitleTabs { get; } = new();
     /// <summary>区 7 左下角设置入口是否显示（插件 manifest.ui.showSettingsButton 声明）。</summary>
     public bool SettingsButtonVisible { get; set; } = true;
     /// <summary>区 7 左下入口图标与命令覆盖（frame.SettingsButtonIcon/CommandId）。</summary>
@@ -334,6 +338,12 @@ internal sealed class WidgetScene
     public bool ContentScroll { get; set; }
     /// <summary>内容总高（物理像素，来自组件声明 ContentHeight，0 表示未声明）。</summary>
     public float ContentHeight { get; set; }
+    /// <summary>
+    /// 按单元格（合并条目）独立滚动状态，按网格条目索引（placement.Index）取值。
+    /// 由设置页宿主在绘制前按「内容高度是否超出所占单元格显示上限（SpanRows × CellH）」计算并写入；
+    /// 渲染器在内容滚动模式下逐条目读取偏移做纵向平移与裁剪。
+    /// </summary>
+    public Dictionary<int, WidgetSceneCellScroll> ItemScrolls { get; set; } = new();
     /// <summary>本帧由内容帧声明、由渲染器按统一外观绘制的纵向滚动条（如组件管理左右两栏各自的滚动条）。</summary>
     public List<WidgetScrollbarSpec> Scrollbars { get; set; } = new();
     public int HoverIndex { get; set; } = -1;
@@ -415,6 +425,47 @@ internal sealed class WidgetScene
     }
 }
 
+/// <summary>底部外延标题区的标签页（管理中心：组件管理 / 主题管理 / 关于）。</summary>
+internal sealed class WidgetSceneTitleTab
+{
+    public string Label { get; init; } = "";
+    public bool Active { get; init; }
+    public string CommandId { get; init; } = "";
+}
+
+/// <summary>面板背景渲染参数（来自背景包 manifest.background；位图已按缓存键注入渲染器）。</summary>
+internal sealed class WidgetBackgroundSpec
+{
+    /// <summary>渲染器位图表键（asset:{storeId}:{resolved}:none）。</summary>
+    public string Key { get; init; } = "";
+    /// <summary>cover | contain | stretch | tile。</summary>
+    public string Fit { get; init; } = "cover";
+    /// <summary>九宫格对齐关键字。</summary>
+    public string Align { get; init; } = "center";
+    /// <summary>背景图不透明度 0..1。</summary>
+    public float Opacity { get; init; } = 1f;
+    /// <summary>遮罩强度 0..1（背景之上叠面板基底色）。</summary>
+    public float Dim { get; init; } = 0.35f;
+}
+
+/// <summary>
+/// 单个合并单元格条目的独立滚动状态（通用机制：内容超出所占单元格显示上限时由宿主写入）。
+/// 渲染器按 Offset 对该条目的元素做纵向平移并按条目矩形裁剪，滚动条几何由宿主按同一条目计算。
+/// </summary>
+public sealed class WidgetSceneCellScroll
+{
+    /// <summary>条目在网格中的 placement 索引（与 WidgetScene.Items 下标一致）。</summary>
+    public int Index { get; init; }
+    /// <summary>内容总高（物理像素，绝对值 = 从条目顶部起算的纵向内容长度）。</summary>
+    public float ContentHeight { get; init; }
+    /// <summary>条目所占单元格的显示上限（SpanRows × CellH，物理像素）。</summary>
+    public float ViewHeight { get; init; }
+    /// <summary>可滚动范围 = max(0, ContentHeight - ViewHeight)。</summary>
+    public float MaxScroll => Math.Max(0f, ContentHeight - ViewHeight);
+    /// <summary>当前纵向滚动偏移（物理像素，0 = 顶部），[0, MaxScroll]。</summary>
+    public float Offset { get; set; }
+}
+
 /// <summary>
 /// 内容帧声明的纵向滚动条（框架中立）：轨道定位于声明者给定的区域，渲染器用与外延滚动条同一套
 /// 外观（轨道 + 滑块）绘制并登记命中，实际滚动由声明者通过回调完成。
@@ -434,4 +485,8 @@ public sealed class WidgetScrollbarSpec
     public float Value { get; init; }
     /// <summary>指针悬停/按下时的强调态（由窗口在计算场景前写入）。</summary>
     public bool Active { get; set; }
+    /// <summary>不透明度 0..1：1 = 完全显示，0 = 完全隐藏（非交互滚动条在滚动动画期间的淡入淡出）。</summary>
+    public float Opacity { get; set; } = 1f;
+    /// <summary>是否登记命中条目（可拖动/悬停）；false = 仅视觉、不参与命中（设置页按单元格滚动条）。</summary>
+    public bool Interactive { get; set; } = true;
 }

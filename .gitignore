@@ -50,3 +50,14 @@ publish/builtin/dp.chrome-icons/*
 publish/builtin/dp.chrome-icons/assets/*
 !publish/builtin/dp.chrome-icons/assets/icons/
 !publish/builtin/dp.chrome-icons/assets/icons/*
+
+# 内置设置页面包（tab=config，发布时部署到 widget/builtin/dp.page.*）
+!publish/builtin/dp.page.widgets/
+publish/builtin/dp.page.widgets/*
+!publish/builtin/dp.page.widgets/manifest.json
+!publish/builtin/dp.page.theme/
+publish/builtin/dp.page.theme/*
+!publish/builtin/dp.page.theme/manifest.json
+!publish/builtin/dp.page.about/
+publish/builtin/dp.page.about/*
+!publish/builtin/dp.page.about/manifest.json

@@ -15,7 +15,7 @@ namespace DesktopPallet.ProviderSdk;
     /// 扩展设置类型由插件 provider 覆写 <see cref="BuildSettingsFrame"/> 自行追加行）。
     /// 引擎不认识任何具体业务能力，也不再有原语词汇、数据源分支或业务钩子。
     /// </summary>
-public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, IDisposable
+public class DeclarativeFrameEngine : IWidgetProvider, IWidgetCommandProvider, IProviderAttachments, IDisposable
 {
     private const int ScopeEntryLimit = 2000;
 

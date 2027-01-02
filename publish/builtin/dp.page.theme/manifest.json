@@ -1,0 +1,24 @@
+{
+  "id": "dp.page.theme",
+  "name": "主题管理",
+  "description": "管理中心页面包（主题管理）：左侧图标包、右侧背景包，支持预览缩略图、点击「使用」立即生效、F5 重新扫描 theme 目录。",
+  "author": "DesktopPallet",
+  "version": "1.0.0",
+  "kind": "settings",
+  "icon": "settings",
+  "minCoreAbi": 4,
+  "columns": 8,
+  "rows": 3,
+  "intervalMs": 1000,
+  "ui": {
+    "title": "主题管理",
+    "icon": "settings",
+    "showSettingsButton": false
+  },
+  "provider": {
+    "kind": "module",
+    "file": "provider.exe",
+    "minRuntimeVersion": "1.1.0"
+  },
+  "tab": "config"
+}

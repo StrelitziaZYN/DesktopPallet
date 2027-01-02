@@ -86,18 +86,26 @@ internal sealed class IconResolver
 {
     private readonly PackageAssetStore? _ownStore;
     private readonly IReadOnlyDictionary<string, string>? _ownIcons;
+    /// <summary>当前图标包（theme/icons/*.zip，kind=icons）；null 表示仅用内置图标包。</summary>
+    private readonly Host.Services.ThemePackSnapshot? _pack;
 
-    public IconResolver(PackageAssetStore? ownStore = null, IReadOnlyDictionary<string, string>? ownIcons = null)
+    public IconResolver(PackageAssetStore? ownStore = null, IReadOnlyDictionary<string, string>? ownIcons = null,
+        Host.Services.ThemePackSnapshot? pack = null)
     {
         _ownStore = ownStore;
         _ownIcons = ownIcons;
+        _pack = pack;
     }
 
     /// <summary>没有插件包上下文的窗口（内置文件夹托盘、对话框）只使用内置图标包。</summary>
     public static IconResolver BuiltinOnly { get; } = new();
 
-    public static IconResolver For(IWidgetComponent? component)
-        => component == null ? BuiltinOnly : new IconResolver(component.Assets, component.PackageIcons);
+    public static IconResolver For(IWidgetComponent? component, Host.Services.ThemePackSnapshot? iconPack = null)
+        => component == null ? WithIconPack(iconPack) : new IconResolver(component.Assets, component.PackageIcons, iconPack);
+
+    /// <summary>对话框/内置托盘使用的解析器：当前图标包 → 内置图标包 → chrome.fallback。</summary>
+    public static IconResolver WithIconPack(Host.Services.ThemePackSnapshot? iconPack)
+        => iconPack == null ? BuiltinOnly : new IconResolver(null, null, iconPack);
 
     public bool TryResolve(string alias, out IconAsset asset)
     {
@@ -108,6 +116,16 @@ internal sealed class IconResolver
             && _ownStore.Exists(normalized))
         {
             asset = new IconAsset(_ownStore, normalized);
+            return true;
+        }
+        // 主题图标层：当前图标包（dp.app 原色应用标识不覆盖）。
+        if (key.Length > 0 && _pack != null
+            && !string.Equals(key, IconRegistry.AppIconAlias, StringComparison.OrdinalIgnoreCase)
+            && _pack.Icons.TryGetValue(key, out var packAsset)
+            && WidgetAssetRef.TryNormalize(packAsset, out string packNormalized, out _)
+            && _pack.Store.Exists(packNormalized))
+        {
+            asset = new IconAsset(_pack.Store, packNormalized);
             return true;
         }
         if (key.Length > 0 && IconRegistry.Instance.TryGet(key, out asset)) return true;

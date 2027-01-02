@@ -1,0 +1,24 @@
+{
+  "id": "dp.page.widgets",
+  "name": "组件管理",
+  "description": "管理中心页面包（组件管理）：左侧列出已检测到的组件（启用开关、增加托盘），右侧列出正在运行的实例（关闭/启动、清除缓存），左右栏各自滚动。",
+  "author": "DesktopPallet",
+  "version": "1.0.0",
+  "kind": "settings",
+  "icon": "settings",
+  "minCoreAbi": 4,
+  "columns": 8,
+  "rows": 3,
+  "intervalMs": 1000,
+  "ui": {
+    "title": "组件管理",
+    "icon": "settings",
+    "showSettingsButton": false
+  },
+  "provider": {
+    "kind": "module",
+    "file": "provider.exe",
+    "minRuntimeVersion": "1.1.0"
+  },
+  "tab": "config"
+}

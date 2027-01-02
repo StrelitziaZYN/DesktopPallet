@@ -12,6 +12,7 @@ namespace DesktopPallet.Core.Widgets;
 public static class WidgetSpecLinter
 {
     private static readonly Regex IdPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.Compiled);
+    private static readonly Regex TabPattern = new(@"^[a-z0-9][a-z0-9._-]{0,63}$", RegexOptions.Compiled);
     private static readonly Regex IconKeyPattern = new(@"^[A-Za-z0-9][A-Za-z0-9._-]*$", RegexOptions.Compiled);
     private static readonly Regex OptionSourcePattern = new(WidgetSpecVocabulary.OptionSourcePattern, RegexOptions.Compiled);
     private static readonly Regex VersionPattern = new(@"^\d+\.\d+(\.\d+)?([-+][0-9A-Za-z.-]+)?$", RegexOptions.Compiled);
@@ -39,6 +40,8 @@ public static class WidgetSpecLinter
         if (m.Columns < 1 || m.Columns > 12) Add(issues, "DP107", "columns", $"{m.Columns} 超出 [1, 12]");
         if (m.Rows < 1 || m.Rows > 16) Add(issues, "DP108", "rows", $"{m.Rows} 超出 [1, 16]");
         if (m.IntervalMs < 0) Add(issues, "DP109", "intervalMs", "不能为负");
+        if (!string.IsNullOrWhiteSpace(m.Tab) && !TabPattern.IsMatch(m.Tab.Trim()))
+            Add(issues, "DP114", "tab", $"'{m.Tab}' 只允许小写字母/数字/点/下划线/连字符");
         if (m.Ui == null)
             Add(issues, "DP111", "ui", "manifest 必须声明 ui（静态基础帧）");
         else

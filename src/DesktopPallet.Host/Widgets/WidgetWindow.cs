@@ -131,6 +131,8 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
     private readonly string _folderPath;
     private readonly IWidgetComponent? _external;
     private IconResolver _icons = IconResolver.BuiltinOnly;
+    /// <summary>当前已注入渲染器的背景位图缓存键（背景包切换/主题翻转时用于移除旧位图）。</summary>
+    private string _backgroundKey = "";
     /// <summary>元素级变换过渡调度器（R2）：按稳定 key 维护插值状态；收敛后停表。</summary>
     private readonly TransitionScheduler _transitions = new();
     private bool _transitionTimerOn;
@@ -608,6 +610,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             // 图片元素的主题变体与着色令牌随主题变化：重建场景资源键并按新键请求位图。
             UpdateLayout();
             RequestVisibleIcons();
+            _renderDirty = true;
             RenderNow("theme");
         }
     }
@@ -821,8 +824,10 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         int total = items.Count;
         // 组件声明了可滚动内容（ScrollMode=content 且 ContentHeight>0）时，走「功能区内容滚动」：
         // 宿主在功能区内平移内容，并把外延区滚动条映射到同一偏移。否则沿用原「网格整格行」滚动。
+        // 滚动模式声明 ScrollTarget = "cell"（逐格）仅在设置页/对话框的逐格滚动路径生效，托盘仍按整页处理。
         float declaredContentH = _externalFrame?.ScrollMode.Equals("content", StringComparison.OrdinalIgnoreCase) == true
-            && _externalFrame?.ContentHeight > 0
+            && _externalFrame.ContentHeight > 0
+            && !string.Equals(_externalFrame.ScrollTarget, "cell", StringComparison.OrdinalIgnoreCase)
             ? (float)_externalFrame.ContentHeight : 0f;
         _scene.ContentScroll = declaredContentH > 0f;
         // 内容滚动：以与绘制同源的实测排版高度为准（含字号倍率与换行撑高），
@@ -873,10 +878,25 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
         _diag.SnapToGrid = _metrics.SnapToGrid;
         _diag.GridOriginX = _metrics.GridOriginX;
         _diag.GridOriginY = _metrics.GridOriginY;
-        _icons = IconResolver.For(_external);
+        _icons = IconResolver.For(_external, ThemePackageService.Shared.ActiveIcon);
         _renderer?.SetIconResolver(_icons, _dpiScale);
         PreloadIcons();
         SyncSpinTimer();
+    }
+
+    /// <summary>
+    /// 主题包（图标包 / 背景包）切换后的原地刷新：重建图标解析器并重新预载图标、重绘背景；
+    /// 不重建窗口、不移动位置、不触碰外延八区几何与命中。
+    /// </summary>
+    public void RefreshThemePacks()
+    {
+        if (_disposed) return;
+        _icons = IconResolver.For(_external, ThemePackageService.Shared.ActiveIcon);
+        _renderer?.SetIconResolver(_icons, _dpiScale);
+        PreloadIcons();
+        _renderDirty = true;
+        _sigDirty = true;
+        RenderNow("theme-pack");
     }
 
     /// <summary>场景中存在仍在运行的动画（组件声明）时启用低频重绘（33ms ≈ 30fps），否则停表。</summary>
@@ -1251,6 +1271,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
             // 局部交换链按需增长（DPI/网格度量变化或拖大托盘时）；重建后强制补一帧，避免空白帧。
             if (_renderer.EnsureCanvas(_curW + TrayPad * 2, _curH + TrayPad * 2))
                 _renderDirty = true;
+            ThemeBackgroundBinder.Apply(_scene, _renderer, _dpiScale, _isLight, ref _backgroundKey);
             // 局部窗口 + 静态圆角区域：平移时区域随窗口由 DWM 原子携带，缩放时仅尺寸变化重建区域。
             // 滚动动画期间保留中间偏移（结束后精确停在整格目标）；静止时保证整格对齐
             _scene.ScrollOffset = _scrollAnimating

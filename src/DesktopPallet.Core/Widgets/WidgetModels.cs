@@ -107,6 +107,14 @@ public sealed class WidgetFrame
     /// </summary>
     public string ScrollMode { get; set; } = "";
     public double ContentHeight { get; set; }
+    /// <summary>
+    /// 滚动模式声明（框架中立，可选，只增不改）：区分两条滚动路径——
+    /// "page"（缺省）= 整页（全部单元格）滚动：内容在整块功能区（含全部单元格）内整体平移，一条外延滚动条；
+    /// "cell" = 逐格（每个占用单元格）滚动：每个合并条目各含一份纵向内容坐标，内容高度是否超出所占单元格
+    /// 显示上限（SpanRows × CellH）由宿主逐条目判定，分别计算滚动进度与外延滚动条位置，鼠标滚轮控制指针所在条目。
+    /// 逐格模式下每个可滚动条目的滚动条位于对话框右外延区、仅滚动动画期间淡入淡出、不常驻不参与命中。
+    /// </summary>
+    public string ScrollTarget { get; set; } = "";
     /// <summary>本帧声明的纵向滚动条（通用声明，可选）：宿主按内容帧给定几何以统一外观绘制并登记命中。</summary>
     public List<WidgetFrameScrollbar> Scrollbars { get; set; } = new();
 
@@ -142,6 +150,7 @@ public sealed class WidgetFrame
             SettingsButtonInteractive = SettingsButtonInteractive,
             ScrollMode = ScrollMode,
             ContentHeight = ContentHeight,
+            ScrollTarget = ScrollTarget,
             Sequence = Sequence,
             FontScale = FontScale?.Clone(),
         };

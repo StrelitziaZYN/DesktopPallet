@@ -37,7 +37,8 @@
 | `description` | string | 否 | 一句话说明（组件管理列表展示） |
 | `author` | string | 否 | 作者 / 来源 |
 | `version` | string | 是 | `x.y.z`（可带 `-pre` / `+build`） |
-| `kind` | string | 否 | 旧版内置映射键（如 `folder-tray` / `media-control`）；新插件可省略 |
+| `kind` | string | 否 | 旧版内置映射键（如 `folder-tray` / `media-control`）；`settings` = 设置页插件；新插件可省略 |
+| `tab` | string | 否 | 标签页分组（v3.2 增量，可选）：声明同一个值（如 `config`）的插件归入同一组设置页签；空/省略表示普通组件 |
 | `icon` | string | 否 | 标题图标别名（见 §7），`ui.icon` 为空时的回退 |
 | `minCoreAbi` | int | 是 | 最低 ABI，取值 `[1, 4]` |
 | `columns` / `rows` | int | 是 | 建议初始尺寸（格）：`columns ∈ [1,12]`，`rows ∈ [1,16]` |
@@ -82,6 +83,7 @@
 | `settingsButtonInteractive` | boolean | 左下角入口是否参与命中（默认 `true`） |
 | `scrollMode` | string | 滚动模式：空 / `content` / `none` |
 | `contentHeight` | number | 可滚动内容总高（物理像素，0 由宿主自然排布） |
+| `scrollTarget` | string | 滚动路径：空 / `page` = 整页（全部单元格）滚动；`cell` = 逐格（每个占用单元格）滚动：内容高度超出所占单元格显示上限（`spanRows × CellH`）的条目各自独立滚动，分别计算滚动进度与外延滚动条位置 |
 | `fontScale` | object | 字号调节声明（§4.5） |
 | `scrollbars` | array | 纵向滚动条声明（§4.5） |
 | `extensionButtons` | array | 左外延区按行按钮（§4.5） |
@@ -451,3 +453,14 @@ internal interface IWidgetProvider
 - 共享声明式引擎 `DeclarativeFrameEngine` 位于 ProviderSdk：`GetFrame` 默认返回 `manifest.ui` 克隆帧；插件 provider 重写 `BuildFrame` 改写帧、重写 `BuildSettingsFrame` 追加扩展设置行、重写 `Invoke` 处理交互。
 
 四条铁律：① 宿主核心与契约文档不出现任何具体业务能力名；② 官方插件不享有内核特权，与第三方同从 `widgets/` 加载；③ 新增功能 = 改插件或写新插件，不改宿主；④ 接口只增不改，开放分发、无审核、无审计、无 consent 门控，仅保留 `--lint` 规范校验。
+
+## 14. 设置页标签组（`tab` 声明）
+
+- 托盘右键菜单「设置」打开宿主的设置对话框（`DialogMode.Settings`，8×3 格）；对话框收集 `tab = "config"` 的插件，按 `id` 字典序在底部外延区（区 6）并排显示为标签页，标签文本取 `name`。
+- **发现范围（`WidgetRegistry.DiscoverSettingsTab`）**：`widget/builtin/` 下的内置页面包（目录 `manifest.json` 或 `.zip`，`kind = "settings"` 或声明 `tab`）＋ `widget/packages/` 中 `manifest.tab` 非空的已安装插件；同 id 以 `widget/builtin` 优先。内置页不进入组件管理列表。
+- **懒加载**：只有首次点击某个标签时才为该插件创建 provider 进程（`module`/`declarative` 走 `provider-host.exe`，`native` 走包内 `provider.exe`，同一管道契约）；切到别的标签后进程保留，关闭对话框时统一释放；不预启动任何页面进程。
+- **帧**：标签内容就是该插件帧（8×3 格），与托盘组件同一管线（`WidgetSceneBuilder` → `WidgetRenderer`）；`title` / `icon` 在设置对话框内不绘制（区 6 由标签组占据）；图片元素既可用包内 `asset`，也可用随帧附件 `key`（`IProviderAttachments`，如主题预览缩略图）。
+- **输入转发**：点击元素命令原样回传当前 provider；滚轮 / 滚动条拖动 / 键盘以 `PageCommands` 命令 + `PageCommandArgs` JSON 下发（`@wheel` / `@scroll` / `@key` / `@dblclick` / `@activate`）；切换到某标签时下发一次 `@activate`，供插件重新扫描数据源（如主题管理重扫 `theme/`）。左右方向键切换标签页。
+- **数据与动作**：宿主服务快照（应用版本、主题模式、舞台度量、组件与实例、主题包）经 `ProviderContext.hostState`（`PageHostState` JSON）随帧下发；插件以 `ProviderEffect`（`PageEffects.*`：`widgets.toggle` / `widgets.addInstance` / `widgets.closeInstance` / `widgets.startInstance` / `widgets.clearInstance` / `theme.select` / `theme.rescan`）请求宿主动作，由宿主 `PageServices.DispatchEffect` 分发并刷新快照。
+- **内置设置插件**：`widget/builtin/dp.page.widgets`（组件管理）、`dp.page.theme`（主题管理）、`dp.page.about`（关于），manifest `kind = "settings"`、`tab = "config"`、`provider.kind = "module"`、`minRuntimeVersion = "1.1.0"`，provider 模块在 `ProviderHost/Modules/Pages/`。
+- **构建/校验**：`tab` 非空时须符合 `[a-z0-9][a-z0-9._-]{0,63}`（`DP114`）；`provider-host` 运行时版本 1.1.0。诊断：`DesktopPallet.exe --list-widgets` 会在 `host.log` 写出 `settings-tabs:` 发现结果。

@@ -20,6 +20,7 @@
 | `DP111` | ui 缺失 | manifest 必须提供 ui（与 WidgetFrame 同型的静态基础帧） |
 | `DP112` | showDialogSpec 未指向已声明对话框 | 令 showDialogSpec 等于某个 dialogs[].id |
 | `DP113` | 规范 v3.0 已移除的旧字段 | 删除 ui.primitives / ui.titleCommand / ui.emptyTextHidden / zones / capabilities / entry / isolation；ui 改为静态基础帧（items/slots/topButtons） |
+| `DP114` | tab 非法 | tab 声明须为 [a-z0-9._-] 形式的标识符，或省略 |
 
 ## ui 与内容原语（DP2xx）
 

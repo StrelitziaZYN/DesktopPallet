@@ -59,17 +59,16 @@ internal sealed class HostActions
         }
     }
 
-    /// <summary>任务栏菜单「组件管理…」。</summary>
+    /// <summary>任务栏菜单「设置」：统一由设置对话框（tab = "config" 标签页）打开。</summary>
     public void OpenWidgetManager()
     {
         try
         {
-            DialogWindow.Open(DialogMode.WidgetManager, null,
-                quitOnDestroy: false, onSaved: null, manager: AsManagerView());
+            DialogWindow.OpenSettings();
         }
         catch (Exception ex)
         {
-            Log("widget-manager-fail: " + ex.Message);
+            Log("settings-open-fail: " + ex.Message);
         }
     }
 

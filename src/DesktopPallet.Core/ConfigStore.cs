@@ -35,6 +35,9 @@ public static class ConfigPaths
     private const string WidgetDirName = "widget";
     private const string PackagesDirName = "packages";
     private const string ProvidersDirName = "providers";
+    private const string ThemeDirName = "theme";
+    private const string ThemeIconsDirName = "icons";
+    private const string ThemeBackgroundsDirName = "backgrounds";
     private const string BuiltinDirName = "builtin";
     private const string BuiltinIconsId = "dp.chrome-icons";
     private const string WidgetsDirName = "widgets";
@@ -62,6 +65,15 @@ public static class ConfigPaths
 
     /// <summary>组件包目录：&lt;RootDirectory&gt;\widget\packages（*.zip 与开发目录）。</summary>
     public static string WidgetPackagesDirectory => Path.Combine(WidgetDirectory, PackagesDirName);
+
+    /// <summary>主题素材根目录：&lt;RootDirectory&gt;\theme（与 widget 同级；图标包与背景包全部在内）。</summary>
+    public static string ThemeDirectory => Path.Combine(RootDirectory, ThemeDirName);
+
+    /// <summary>图标包目录：&lt;RootDirectory&gt;\theme\icons（*.zip，manifest.kind = icons）。</summary>
+    public static string ThemeIconsDirectory => Path.Combine(ThemeDirectory, ThemeIconsDirName);
+
+    /// <summary>背景包目录：&lt;RootDirectory&gt;\theme\backgrounds（*.zip，manifest.kind = background）。</summary>
+    public static string ThemeBackgroundsDirectory => Path.Combine(ThemeDirectory, ThemeBackgroundsDirName);
 
     /// <summary>内置组件目录：&lt;RootDirectory&gt;\widget\builtin（随发行部署、只读，不作为可管理组件扫描）。</summary>
     public static string WidgetBuiltinDirectory => Path.Combine(WidgetDirectory, BuiltinDirName);

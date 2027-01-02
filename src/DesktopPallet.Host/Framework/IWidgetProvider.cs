@@ -38,4 +38,10 @@ public sealed class ProviderContext
     public double DpiScale { get; init; } = 1.0;
     public string Theme { get; init; } = "";
     public string ConfigJson { get; init; } = "";
+    /// <summary>
+    /// 宿主服务快照（只增不改，可空；当前仅页面包 kind=page 使用）：
+    /// 宿主按需提供的只读服务数据 JSON（应用信息 / 度量 / 组件与实例 / 主题包），schema 见 <c>PageHostState</c>。
+    /// 组件帧的常规轮询恒为空串。
+    /// </summary>
+    public string HostState { get; init; } = "";
 }

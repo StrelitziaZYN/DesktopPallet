@@ -47,6 +47,9 @@ internal static class TrayButton
     /// <summary>上外延区按钮组：TopGroupBase + 组内序号（与 8 区编号错开）。</summary>
     public const int TopGroupBase = 100;
     public const int TopGroupMax = 5;
+    /// <summary>底部外延标题区标签组（设置对话框）：HubTabBase + 标签序号。</summary>
+    public const int HubTabBase = 600;
+    public const int HubTabMax = 8;
     /// <summary>宿主通用字号入口（区 5，由 frame.FontScale 声明启用）：点击展开字号浮动条，非插件槽位。</summary>
     public const int FontScale = 300;
     /// <summary>左外延按行按钮列（由 frame.ExtensionButtons 声明）：ExtButtonBase + 行序号。</summary>
@@ -108,7 +111,12 @@ internal static class TrayChrome
 {
     // 底部工具区图标（标题 / 设置）共用的图标盒与间距系数。
     // 布局计算与绘制必须引用同一组常量，否则可用文字宽会被多减/少减，导致文件名被截断。
+    // 图标盒 = 按钮边长（btn = 32 × scale）的 80%：外延区图标统一占按钮区域的 80%，不占满按钮。
     public const float IconBoxFactor = 20f;
+    /// <summary>外延区图标相对按钮边长（32 × scale）的比例（80%）。</summary>
+    public const float ExtIconRatio = 0.8f;
+    /// <summary>外延图标盒边长（物理像素）：按钮边长的 80%。</summary>
+    public static float ExtIconBox(float btn) => btn * ExtIconRatio;
     public const float IconGapFactor = 6f;
     public const float TitlePadFactor = 7f;
 
@@ -142,7 +150,7 @@ internal static class TrayChrome
         // 阴影框与触发区共用同一个 titleRect，宽度严格按内容自适应：
         //   图标盒 + 间距 + 实测文字宽 + 左右内边距，使完整文件名可见且框贴合内容。
         // 仅当托盘过窄（超出 maxTitleW）时才收窄，由绘制端以省略号截断。
-        float iconBox = IconBoxFactor * s;
+        float iconBox = ExtIconBox(btn);
         float gap = IconGapFactor * s;
         float padX = TitlePadFactor * s;
         float sideReserve = 4f * s + btn + 6f * s;

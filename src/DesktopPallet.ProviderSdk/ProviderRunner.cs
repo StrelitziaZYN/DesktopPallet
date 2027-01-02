@@ -15,6 +15,15 @@ public interface IProviderEvents
 }
 
 /// <summary>
+/// 可选扩展契约：provider 可在 frame 响应中随帧回传二进制附件（键 + 原始字节），
+/// 宿主按 key 存入该实例的附件表并供图片元素引用（页面包的缩略图等）。
+/// </summary>
+public interface IProviderAttachments
+{
+    void CollectAttachments(List<ProviderAttachment> outAttachments);
+}
+
+/// <summary>
 /// 进程外 provider 的管道服务端：只负责协议帧与生命周期，不认识任何具体业务能力。
 /// provider 实现由包内 Program 构造并注入工厂。
 /// </summary>
@@ -110,11 +119,11 @@ public static class ProviderRunner
                         var frame = provider.GetFrame(ctx);
                         // 帧以紧凑对象直嵌 WidgetFrame 字段（一次序列化），不再另写 JSON 文本副本。
                         resp.FrameData = frame;
-                        // 通用二进制附件（如内存封面字节）随帧回传宿主。
-                        if (provider is DeclarativeFrameEngine engine)
+                        // 通用二进制附件（如内存封面字节、页面缩略图）随帧回传宿主。
+                        if (provider is IProviderAttachments attachmentSource)
                         {
                             var attachments = new List<ProviderAttachment>();
-                            engine.CollectAttachments(attachments);
+                            attachmentSource.CollectAttachments(attachments);
                             if (attachments.Count > 0) resp.Attachments = attachments;
                         }
                         break;

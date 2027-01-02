@@ -44,6 +44,10 @@ internal sealed class Catalog
             ? r.GetPackageManifests()
             : Array.Empty<WidgetPackageManifest>();
 
+    /// <summary>已装组件注册表（设置对话框按 manifest.tab 懒加载插件实例时使用；未注入时为 null）。</summary>
+    public WidgetRegistry? Registry
+        => _registryRef != null && _registryRef.TryGetTarget(out var r) ? r : null;
+
     /// <summary>由 Program 在创建组件注册表后注入，供 Catalog 提供已装组件快照。</summary>
     public void SetRegistry(WidgetRegistry registry)
     {

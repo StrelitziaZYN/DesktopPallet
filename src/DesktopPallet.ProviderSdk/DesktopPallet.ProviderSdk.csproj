@@ -17,6 +17,7 @@
   <!-- 契约与管道协议与宿主共享同一份源码，避免第二套实现 -->
   <ItemGroup>
     <Compile Include="..\DesktopPallet.Host\Framework\IWidgetProvider.cs" Link="Contract\IWidgetProvider.cs" />
+    <Compile Include="..\DesktopPallet.Host\Framework\PageContracts.cs" Link="Contract\PageContracts.cs" />
     <Compile Include="..\DesktopPallet.Host\Providers\ProviderProtocol.cs" Link="Protocol\ProviderProtocol.cs" />
     <!-- 通用声明式引擎、实例存储与 JSON 转义：宿主与各 provider 共用的唯一实现 -->
     <Compile Include="..\DesktopPallet.Host\Framework\InstanceStore.cs" Link="Shared\InstanceStore.cs" />

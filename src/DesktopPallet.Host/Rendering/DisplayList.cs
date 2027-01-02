@@ -18,8 +18,10 @@ internal enum DisplayEntryKind
     ListRow,
     /// <summary>托盘内容条目（画布坐标，与 WidgetWindow.HitTestItem 同源）。</summary>
     TrayItem,
-    /// <summary>托盘右侧滚动条命中带（含横向容差）。</summary>
+    /// <summary>托盘右侧滚动条命中带（含横向容差）。ScrollbarVisual 仅为纯视觉效果、不参与命中。</summary>
     Scrollbar,
+    /// <summary>纯视觉滚动条（如设置页按单元格滚动时外延淡入淡出的非交互滚动条），只绘制不登记命中。</summary>
+    ScrollbarVisual,
     /// <summary>纯视觉特效条目（格级透镜等），只承载悬浮动画身份，不参与命中。</summary>
     Overlay,
 }
@@ -69,6 +71,10 @@ internal static class DisplayIds
     public const int TrayScrollbar = 700000;
     /// <summary>组件管理左/右两栏纵向滚动条命中带 Id（+ 栏索引）。</summary>
     public const int ManagerScrollbarBase = 710000;
+    /// <summary>设置对话框页面内容滚动条命中带 Id（宿主按内容总高统一映射）。</summary>
+    public const int SettingsPageScrollbar = 720000;
+    /// <summary>设置对话框按栏滚动条命中带基准 Id（+ 栏序号：0 左栏 / 1 右栏）。</summary>
+    public const int SettingsColumnScrollbarBase = 730000;
     /// <summary>字符串键（跨格透镜等）自动分配的起始 Id。</summary>
     public const int SyntheticBase = 1000000;
 }
@@ -166,7 +172,7 @@ internal sealed class DisplayList
         for (int i = _entries.Count - 1; i >= 0; i--)
         {
             var e = _entries[i];
-            if (e.Kind == DisplayEntryKind.Overlay) continue;
+            if (e.Kind == DisplayEntryKind.Overlay || e.Kind == DisplayEntryKind.ScrollbarVisual) continue;
             if (!e.State.Enabled || !e.Contains(x, y)) continue;
             if (kind.HasValue && e.Kind != kind.Value) continue;
             if (e.Id < minId || e.Id > maxId) continue;

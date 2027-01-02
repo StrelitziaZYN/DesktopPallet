@@ -72,6 +72,20 @@ internal sealed partial class DialogWindow
         ms.Items = items;
         WidgetSceneBuilder.ApplyGrid(ms, items);
         WidgetSceneBuilder.ApplyScrollbars(ms, frame, 0f, 0f);
+        // 滚动两条路径由组件声明模式（frame.ScrollTarget）决定：
+        // - "cell"（逐格）：内容高度超出所占单元格显示上限的条目各自独立滚动（见 SetupSettingsPerCellScroll），
+        //   不走全局整页滚动，避免全页偏移/滚动条与逐条目滚动叠加；
+        // - "page" 或缺省（整页）：ScrollMode=content 且 ContentHeight>0 时内容在整块功能区内整体平移
+        //   （宿主统一管理偏移与滚动条映射），否则沿用逐项静态布局。
+        bool perCell = string.Equals(frame.ScrollTarget, "cell", StringComparison.OrdinalIgnoreCase);
+        float declaredContentH = !perCell && string.Equals(frame.ScrollMode, "content", StringComparison.OrdinalIgnoreCase)
+            && frame.ContentHeight > 0 ? (float)frame.ContentHeight : 0f;
+        ms.ContentScroll = declaredContentH > 0f;
+        // 内容总高以帧声明 ContentHeight 为准（绝对定位行已按内容坐标布局）；ListRowHeight 清单流由渲染器实测。
+        float measured = ms.ContentScroll ? renderer.MeasureContentHeight(ms, Math.Max(0.5f, ms.Scale)) : 0f;
+        ms.ContentHeight = ms.ContentScroll ? Math.Max(declaredContentH, measured) : 0f;
+        ms.MaxScroll = ms.ContentScroll ? Math.Max(0f, ms.ContentHeight - ms.GridHeight) : 0f;
+        if (!ms.ContentScroll) { ms.ScrollOffset = 0f; ms.MaxScroll = 0f; }
         ms.PointerX = _state.PointerX;
         ms.PointerY = _state.PointerY;
         ms.HoverIndex = -1;
@@ -86,6 +100,8 @@ internal sealed partial class DialogWindow
         ms.HoverButton = _closeHover ? TrayButton.Close : TrayButton.None;
         ms.PressedButton = _closePressed ? TrayButton.Close : TrayButton.None;
         setup?.Invoke(ms);
+        DesktopPallet.Host.Services.ThemeBackgroundBinder.Apply(ms, renderer,
+            Math.Max(1.0, _dpi / 96.0), ms.IsLight, ref _dialogBackgroundKey);
         WarmUpDialogIcons(ms);
         renderer.Draw(ms);
     }
@@ -93,20 +109,26 @@ internal sealed partial class DialogWindow
     /// <summary>对话框图标位图缓存（键 = 资源变体 + 着色；图标为包内小图，同步解码一次后跨对话框复用）。</summary>
     private static readonly Dictionary<string, IconBitmap?> DialogIconCache = new(StringComparer.Ordinal);
 
+    /// <summary>对话框图标解析器：当前图标包 → 内置图标包 dp.chrome-icons → chrome.fallback。</summary>
+    private static IconResolver DialogIconResolver()
+        => IconResolver.WithIconPack(DesktopPallet.Host.Services.ThemePackageService.Shared.ActiveIcon);
+
     /// <summary>
-    /// 对话框帧图标预热（R1b）：内置图标包按当前主题/DPI 同步解码并按渲染器同一缓存键注入，
+    /// 对话框帧图标预热（R1b）：当前图标包/内置图标包按当前主题/DPI 同步解码并按渲染器同一缓存键注入，
     /// 避免异步加载导致对话框首帧缺图标。渲染器仍只按别名取位图，不认识任何图标内容。
     /// </summary>
     private void WarmUpDialogIcons(WidgetScene s)
     {
         var renderer = _widgetRenderer;
         if (renderer == null) return;
+        var resolver = DialogIconResolver();
+        renderer.SetIconResolver(resolver, Math.Max(1.0, _dpi / 96.0));
         bool light = s.IsLight;
         double dpi = Math.Max(1.0, _dpi / 96.0);
         void Load(string? alias, uint tint)
         {
             if (string.IsNullOrWhiteSpace(alias)) return;
-            if (!IconKeys.TryBuild(IconResolver.BuiltinOnly, alias, dpi, light, tint, out string key, out var asset, out string resolved)) return;
+            if (!IconKeys.TryBuild(resolver, alias, dpi, light, tint, out string key, out var asset, out string resolved)) return;
             if (renderer.HasBitmap(key)) return;
             IconBitmap? bmp;
             lock (DialogIconCache)

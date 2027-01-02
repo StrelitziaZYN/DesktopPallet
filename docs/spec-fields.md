@@ -14,7 +14,8 @@
 | `description` | string | 否 |  |  |
 | `author` | string | 否 |  |  |
 | `version` | string | 是 | pattern `^\d+\.\d+(\.\d+)?([-+][0-9A-Za-z.-]+)?$` |  |
-| `kind` | string | 否 |  | 旧版内置映射键（folder-tray / media-control 等） |
+| `kind` | string | 否 |  | 包类型：旧版内置映射键（folder-tray / media-control 等）；settings = 设置页插件（声明 tab = config 后归入设置对话框标签页，不进入组件管理列表） |
+| `tab` | string | 否 | pattern `^[a-z0-9][a-z0-9._-]{0,63}$` | 标签页分组（v3.2 增量，可选）：声明同一个值（如 "config"）的插件在设置对话框（托盘菜单「设置」）中并排显示为标签页；点击标签时才懒加载该插件的实例并取其帧。空/省略表示普通组件 |
 | `icon` | iconAlias | 否 |  |  |
 | `minCoreAbi` | integer | 是 | min 1；max 4 |  |
 | `provider` | object | 否 |  | widget-evo / EV-20：插件自带 provider 声明；省略走默认声明式路径，官方与第三方同构 |
@@ -96,6 +97,7 @@
 | `settingsButtonInteractive` | boolean |  |  | 左下角入口是否参与命中（默认 true） |
 | `scrollMode` | string |  |  | 滚动模式：空 / content / none |
 | `contentHeight` | number |  |  | 可滚动内容总高（物理像素，0 由宿主自然排布） |
+| `scrollTarget` | string |  |  | 滚动路径：空 / page = 整页（全部单元格）滚动；cell = 逐格（每个占用单元格）滚动（内容超出所占单元格显示上限的条目独立滚动与滚动条） |
 | `fontScale` | fontScale |  |  |  |
 | `scrollbars` | array<scrollbar> |  |  |  |
 | `extensionButtons` | array<extensionButton> |  |  |  |

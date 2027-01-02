@@ -47,7 +47,7 @@ internal static class Program
                     return PackCommand.Run(rest, stdout, stderr);
                 case "version":
                 case "--version":
-                    stdout.WriteLine("dp 0.6.1 (DesktopPallet CLI, manifest spec v3.1, ABI v" + WidgetAbi.Version + ")");
+                    stdout.WriteLine("dp 0.6.2 (DesktopPallet CLI, manifest spec v3.1, ABI v" + WidgetAbi.Version + ")");
                     return Cli.ExitOk;
                 default:
                     return Cli.Usage(stderr, rest.Contains("--json"), command, $"未知命令 '{command}'（运行 dp --help 查看用法）");

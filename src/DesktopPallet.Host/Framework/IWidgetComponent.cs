@@ -11,6 +11,8 @@ internal interface IWidgetComponent : IDisposable
 {
     WidgetDescriptor Descriptor { get; }
     WidgetFrame GetFrame();
+    /// <summary>带宿主服务快照的取帧（只增不改默认转发 GetFrame；设置页 kind=settings 插件用 hostState 读取宿主状态）。</summary>
+    WidgetFrame GetFrame(string hostState) => GetFrame();
     WidgetResult Invoke(WidgetCommand command);
 
     /// <summary>需要由宿主 UI 处理的效果（如 pickFolder：弹文件夹选择/更改路径对话框）。</summary>

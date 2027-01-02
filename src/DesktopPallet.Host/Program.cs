@@ -132,6 +132,7 @@ internal static class Program
                 // 诊断：列出同目录 widgets/ 下发现并加载的所有外部组件，验证"放入即加载"。
                 // 与运行期共用 HostActions.ListWidgets 唯一实现（CLI 不再另写一遍取帧逻辑）。
                 HostActions.ListWidgets(Console.WriteLine, CreateRegistry, AppendHostLog);
+                CreateRegistry().LogSettingsTabDiscovery("config");
                 return 0;
             }
 

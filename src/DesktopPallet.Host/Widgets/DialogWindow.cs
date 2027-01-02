@@ -25,6 +25,8 @@ internal enum DialogMode
     Calendar,
     /// <summary>关于：内置声明式内容帧，沿用八区外延布局，仅右上关闭。</summary>
     About,
+    /// <summary>设置：收集 manifest.tab = "config" 的插件为底部标签页，点击标签时懒加载对应插件实例出帧。</summary>
+    Settings,
 }
 
 /// <summary>插件通用文本输入对话框参数（框架中立，不含插件语义）。</summary>
@@ -88,7 +90,17 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
     private readonly WidgetManagerScene _managerScene = new();
     // 统一渲染管线：组件管理模式由内置声明式组件产出内容帧，经托盘渲染器（WidgetRenderer）整帧绘制与命中。
     private WidgetRenderer? _widgetRenderer;
+    private string _dialogBackgroundKey = "";
     private WidgetManagerComponent? _managerComponent;
+    // 设置对话框（DialogMode.Settings）：按 manifest.tab 分组的插件页签与按需创建的 provider（懒加载，切走保留，关窗释放）。
+    private readonly List<WidgetPackageManifest> _tabManifests = new();
+    private readonly List<WidgetRegistry.SettingsTabPlugin> _tabPlugins = new();
+    private readonly Dictionary<string, DesktopPallet.Host.Providers.ExternalProvider> _tabProviders = new();
+    private int _activeTab;
+    private int _tabHover = -1;
+    private int _tabPressed = -1;
+    private int _tabHoverItem = -1;
+    // 设置页签活动实例：切走保留、关窗释放（切换页签时才创建，见 DialogWindow.Settings.cs）。
     private readonly WidgetScene _widgetScene = new();
     private readonly List<WidgetManagerItem> _managerItems = new();
     private readonly List<WidgetManagerInstance> _managerInstances = new();
@@ -220,14 +232,14 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         // 8 区外延模型：窗口 = 整数个标准格的功能区 + 四边各 2/5 格外延；无标题栏。
         int clientW = mode switch
         {
-            DialogMode.WidgetManager => ExtWindowLayout.FrameWidth(_metrics, ExtWindowLayout.ManagerCells.Cols),
+            DialogMode.WidgetManager or DialogMode.Settings => ExtWindowLayout.FrameWidth(_metrics, ExtWindowLayout.ManagerCells.Cols),
             DialogMode.Calendar => ExtWindowLayout.FrameWidth(_metrics, 4),
             DialogMode.About => ExtWindowLayout.FrameWidth(_metrics, 5),
             _ => ExtWindowLayout.FrameWidth(_metrics, ExtWindowLayout.CreateTrayCells.Cols),
         };
         int clientH = mode switch
         {
-            DialogMode.WidgetManager => ExtWindowLayout.FrameHeight(_metrics, ExtWindowLayout.ManagerCells.Rows),
+            DialogMode.WidgetManager or DialogMode.Settings => ExtWindowLayout.FrameHeight(_metrics, ExtWindowLayout.ManagerCells.Rows),
             DialogMode.Calendar => ExtWindowLayout.FrameHeight(_metrics, 2),
             DialogMode.About => ExtWindowLayout.FrameHeight(_metrics, 3),
             _ => ExtWindowLayout.FrameHeight(_metrics, ExtWindowLayout.CreateTrayCells.Rows),
@@ -256,7 +268,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             }
         }
 
-        string title = mode is DialogMode.Calendar or DialogMode.About
+        string title = mode is DialogMode.Calendar or DialogMode.About or DialogMode.Settings
             ? ""
             : mode == DialogMode.ProviderInput && inputOptions != null
             ? inputOptions.Title
@@ -271,8 +283,8 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             ? inputOptions.Label : FolderText("folder.label", "Folder");
         _state.Placeholder = mode == DialogMode.ProviderInput && inputOptions != null
             ? inputOptions.Placeholder : FolderText("folder.placeholder", "Enter folder path");
-        if (mode is DialogMode.ProviderInput or DialogMode.Calendar or DialogMode.About) _state.ShowBrowse = false;
-        if (mode != DialogMode.WidgetManager)
+        if (mode is DialogMode.ProviderInput or DialogMode.Calendar or DialogMode.About or DialogMode.Settings) _state.ShowBrowse = false;
+        if (mode is not (DialogMode.WidgetManager or DialogMode.Settings))
         {
             // 更改路径（文件夹插件设置）不再显示提示行；仅创建托盘保留引导文案。
             if (mode == DialogMode.CreateTray)
@@ -307,6 +319,11 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         _widgetRenderer.SetIconResolver(IconResolver.BuiltinOnly, _dpi / 96.0);
         if (mode == DialogMode.WidgetManager)
             _managerComponent = new WidgetManagerComponent(manager, _dpi / 96.0);
+        if (mode == DialogMode.Settings)
+        {
+            // 按 manifest.tab = "config" 收集设置页插件作为底部标签页；首次画某个标签时才创建其 provider。
+            ReloadSettingsTabs();
+        }
 
         string initial = mode == DialogMode.ProviderInput && inputOptions != null
             ? inputOptions.Initial : "";
@@ -336,6 +353,12 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             ReloadManager(0);
             Win32.SetTimer(_hwnd, (UIntPtr)ManagerTimerId, ManagerTimerIntervalMs, IntPtr.Zero);
             Win32.SetFocus(_hwnd);
+        }
+        else if (mode == DialogMode.Settings)
+        {
+            Win32.SetTimer(_hwnd, (UIntPtr)ManagerTimerId, ManagerTimerIntervalMs, IntPtr.Zero);
+            Win32.SetFocus(_hwnd);
+            RequestActiveTabFrame(force: true);
         }
         else
         {
@@ -376,6 +399,17 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             _closeHover = false;
             Invalidate();
         }
+        if (_mode == DialogMode.Settings)
+        {
+            if (_tabHover != -1 || _tabPressed != -1 || _tabHoverItem != -1)
+            {
+                _tabHover = -1;
+                _tabPressed = -1;
+                _tabHoverItem = -1;
+                Invalidate();
+            }
+            return;
+        }
         if (_mode == DialogMode.WidgetManager)
         {
             if (_managerHover != -1 || _managerInstanceHover != -1
@@ -404,6 +438,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         Win32.ShowWindow(_hwnd, Win32.SW_SHOW);
         Win32.SetForegroundWindow(_hwnd);
         Win32.SetFocus(_hwnd);
+        if (_mode == DialogMode.Settings) return;
         _editFocused = true;
         _caretVisible = true;
         SyncCaretTimer(true);
@@ -738,6 +773,10 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     {
                         DrawManagerUnified();
                     }
+                    else if (_mode == DialogMode.Settings)
+                    {
+                        DrawSettingsUnified();
+                    }
                     else if (_mode == DialogMode.About)
                     {
                         DrawAboutUnified();
@@ -794,6 +833,11 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 {
                     _closeHover = closeHover;
                     Invalidate();
+                }
+                if (_mode == DialogMode.Settings)
+                {
+                    SettingsMouseMove(x, y, hWnd, closeHover);
+                    return IntPtr.Zero;
                 }
                 if (_mode == DialogMode.Calendar)
                 {
@@ -854,6 +898,11 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     _closePressed = true;
                     Win32.SetCapture(_hwnd);
                     Invalidate();
+                    return IntPtr.Zero;
+                }
+                if (_mode == DialogMode.Settings)
+                {
+                    SettingsLButtonDown(x, y);
                     return IntPtr.Zero;
                 }
                 if (_mode == DialogMode.Calendar)
@@ -949,6 +998,12 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     if (CloseRect.Contains(cx, cy)) Win32.PostMessageW(_hwnd, Win32.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
                     return IntPtr.Zero;
                 }
+                if (_mode == DialogMode.Settings)
+                {
+                    var (x, y) = ClientXY(lParam);
+                    SettingsLButtonUp(x, y);
+                    return IntPtr.Zero;
+                }
                 if (_mode == DialogMode.Calendar)
                 {
                     string calPressed = _calendarPressed;
@@ -1006,6 +1061,11 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     OnManagerKeyDown(vk);
                     return IntPtr.Zero;
                 }
+                if (_mode == DialogMode.Settings)
+                {
+                    SettingsKeyDown(vk);
+                    return IntPtr.Zero;
+                }
                 if (_mode is DialogMode.Calendar or DialogMode.About)
                 {
                     if (vk == Win32.VK_ESCAPE)
@@ -1018,14 +1078,14 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             case Win32.WM_CHAR:
             case Win32.WM_IME_CHAR:
             {
-                if (_mode is DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About) break;
+                if (_mode is DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About or DialogMode.Settings) break;
                 int code = (int)wParam.ToInt64();
                 if (code >= 32 && code != 127) InsertEditText(((char)code).ToString());
                 return IntPtr.Zero;
             }
             case Win32.WM_SETFOCUS:
             {
-                if (_mode is not (DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About))
+                if (_mode is not (DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About or DialogMode.Settings))
                 {
                     _editFocused = true;
                     _caretVisible = true;
@@ -1036,7 +1096,7 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             }
             case Win32.WM_KILLFOCUS:
             {
-                if (_mode is not (DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About))
+                if (_mode is not (DialogMode.WidgetManager or DialogMode.Calendar or DialogMode.About or DialogMode.Settings))
                 {
                     _editFocused = false;
                     _caretVisible = false;
@@ -1047,6 +1107,22 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
             }
             case Win32.WM_MOUSEWHEEL:
             {
+                if (_mode == DialogMode.Settings)
+                {
+                    long wp = wParam.ToInt64();
+                    int delta = (short)((wp >> 16) & 0xFFFF);
+                    if (delta != 0)
+                    {
+                        var pt = new Win32.POINT
+                        {
+                            X = (short)(lParam.ToInt64() & 0xFFFF),
+                            Y = (short)((lParam.ToInt64() >> 16) & 0xFFFF),
+                        };
+                        Win32.ScreenToClient(_hwnd, ref pt);
+                        SettingsWheel(pt.X, pt.Y, delta);
+                    }
+                    return IntPtr.Zero;
+                }
                 if (_mode == DialogMode.WidgetManager)
                 {
                     long wp = wParam.ToInt64();
@@ -1103,11 +1179,25 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     RefreshManagerLive();
                     return IntPtr.Zero;
                 }
+                if (_mode == DialogMode.Settings && wParam.ToInt64() == ManagerTimerId)
+                {
+                    Invalidate();
+                    return IntPtr.Zero;
+                }
+                if (_mode == DialogMode.Settings && wParam.ToInt64() == SettingsScrollTimerId)
+                {
+                    OnSettingsScrollTick();
+                    return IntPtr.Zero;
+                }
                 break;
             case Win32.WM_ACTIVATE:
                 if (_mode == DialogMode.WidgetManager && (wParam.ToInt64() & 0xFFFF) != 0)
                 {
                     RefreshManagerLive();
+                }
+                else if (_mode == DialogMode.Settings && (wParam.ToInt64() & 0xFFFF) != 0)
+                {
+                    RefreshActiveTab();
                 }
                 break;
             case Win32.WM_CAPTURECHANGED:
@@ -1131,9 +1221,17 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                     _managerScrollDragId = 0;
                     Invalidate();
                 }
+                if (_tabPressed != -1)
+                {
+                    _tabPressed = -1;
+                    Invalidate();
+                }
                 return IntPtr.Zero;
             case Win32.WM_APP_SUBMIT:
                 Submit();
+                return IntPtr.Zero;
+            case WM_SETTINGS_REFRESH:
+                OnSettingsRefreshMessage((int)wParam.ToInt64());
                 return IntPtr.Zero;
             case Win32.WM_CLOSE:
                 Win32.DestroyWindow(_hwnd);
@@ -1143,9 +1241,13 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 return IntPtr.Zero;
             case Win32.WM_DESTROY:
                 SyncHoverTimer(false);
-                if (_mode == DialogMode.WidgetManager)
+                if (_mode is DialogMode.WidgetManager or DialogMode.Settings)
                 {
                     try { Win32.KillTimer(_hwnd, (UIntPtr)ManagerTimerId); } catch { }
+                }
+                if (_mode == DialogMode.Settings)
+                {
+                    try { Win32.KillTimer(_hwnd, (UIntPtr)SettingsScrollTimerId); } catch { }
                 }
                 Cleanup();
                 return IntPtr.Zero;
@@ -1438,6 +1540,19 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
         if (ReferenceEquals(Current, this)) Current = null;
         if (ReferenceEquals(_lastEditWindow, this)) _lastEditWindow = null;
         SyncCaretTimer(false);
+        try
+        {
+            _settingsEpoch++;
+            lock (_settingsProviderGate)
+            {
+                foreach (var c in _tabProviders.Values) { try { c.Dispose(); } catch { } }
+                _tabProviders.Clear();
+            }
+            _tabFrames.Clear();
+            _lastTabFrames.Clear();
+            _tabFrameLoading.Clear();
+        }
+        catch { }
         try { _widgetRenderer?.Dispose(); } catch { }
         if (_quitOnDestroy) Win32.PostQuitMessage(0);
     }

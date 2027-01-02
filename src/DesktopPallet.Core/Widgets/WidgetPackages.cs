@@ -57,6 +57,13 @@ public sealed class WidgetPackageManifest
     /// 只按 kind 选择加载路径（declarative 进程内 / native|script 独立进程 + IPC 桥）。
     /// </summary>
     public WidgetProviderSpec? Provider { get; set; }
+
+    /// <summary>
+    /// 标签页分组声明（v3.2 增量，可选）：声明同一个值（如 "config"）的插件会被宿主识别为同一组设置页签，
+    /// 由宿主的「设置」对话框以标签页形式并排展示，点击标签时才按需创建该插件的实例并加载其帧。
+    /// 空串表示普通组件（不参与任何标签组）。
+    /// </summary>
+    public string Tab { get; set; } = "";
 }
 
 /// <summary>插件自带 provider 的声明（无审核、无能力位门控，仅做形式校验）。</summary>

@@ -91,6 +91,10 @@ public sealed class AppConfig
     public bool HasCreatedWidget { get; set; }
     /// <summary>界面主题：system（跟随系统）/ dark / light。</summary>
     public string ThemeMode { get; set; } = ThemeModes.System;
+    /// <summary>当前图标包 id（theme/icons/ 下的 zip）；默认 Fluent UI 图标包。</summary>
+    public string IconPackId { get; set; } = ThemePacks.DefaultIconPackId;
+    /// <summary>当前背景包 id（theme/backgrounds/ 下的 zip）；默认 Fluent UI 背景包。</summary>
+    public string BackgroundPackId { get; set; } = ThemePacks.DefaultBackgroundPackId;
     public List<WidgetConfig> Widgets { get; set; } = new();
 
     public AppConfig Normalize()
@@ -101,6 +105,12 @@ public sealed class AppConfig
             w.Normalize();
         }
         ThemeMode = ThemeModes.Normalize(ThemeMode);
+        if (string.IsNullOrWhiteSpace(IconPackId)) IconPackId = ThemePacks.DefaultIconPackId;
+        if (string.IsNullOrWhiteSpace(BackgroundPackId)) BackgroundPackId = ThemePacks.DefaultBackgroundPackId;
+        // 旧的两个独立纯色包合并为 dp.pure-color（明暗双变体），旧配置自动迁移到合并包。
+        if (string.Equals(BackgroundPackId, "dp.pure-white", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(BackgroundPackId, "dp.pure-black", StringComparison.OrdinalIgnoreCase))
+            BackgroundPackId = ThemePacks.PureColorBackgroundPackId;
         // schema 1 → 2：旧配置没有 Kind/WidgetId 字段，默认值已使其成为 folder 托盘；
         // 这里只负责把版本号推进到当前值，随下一次保存落盘。
         if (SchemaVersion < CurrentSchemaVersion) SchemaVersion = CurrentSchemaVersion;

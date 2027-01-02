@@ -59,10 +59,11 @@ internal sealed class ResidentHost : IDisposable
             Log = WriteLog,
             Reload = Reload,
         };
+        PageServices.Configure(_actions, WriteLog);
         try
         {
             _tray = new TrayIcon("Desktop Pallet");
-            _tray.WidgetManagerRequested += ShowWidgetManager;
+            _tray.SettingsRequested += ShowSettings;
             _tray.BootToggleRequested += OnBootToggleRequested;
             _tray.ThemeRequested += OnThemeRequested;
             _tray.ExitRequested += () => Win32.PostQuitMessage(0);
@@ -70,11 +71,22 @@ internal sealed class ResidentHost : IDisposable
             _tray.ShellNotify += OnShellNotify;
             _tray.ShellRestarted += OnShellRestarted;
             _tray.DebugLogToggleRequested += OnDebugLogToggleRequested;
-            _tray.AboutRequested += ShowAbout;
         }
         catch (Exception ex)
         {
             WriteLog("tray-init: " + ex.Message);
+        }
+
+        // 主题包服务：启动扫描 theme/icons 与 theme/backgrounds 并按配置解析当前包；
+        // 对话框内切换主题包后经 Changed 事件原地刷新全部托盘与已打开对话框。
+        try
+        {
+            ThemePackageService.Shared.Changed += OnThemePacksChanged;
+            ThemePackageService.Shared.Initialize();
+        }
+        catch (Exception ex)
+        {
+            WriteLog("theme-init: " + ex.Message);
         }
 
         MigrateFolderTraysToWidget();
@@ -267,7 +279,28 @@ internal sealed class ResidentHost : IDisposable
     }
 
     /// <summary>任务栏菜单「组件管理…」：统一由 HostActions 打开，视图来自动作门面。</summary>
-    private void ShowWidgetManager() => _actions.OpenWidgetManager();
+    private void ShowWidgetManager() => DialogWindow.OpenSettings();
+
+    /// <summary>任务栏菜单「设置」：打开设置对话框（组件管理 / 主题管理 / 关于 标签页）。</summary>
+    private void ShowSettings() => DialogWindow.OpenSettings();
+
+    /// <summary>主题包选择变化（主题管理插件「使用」）：原地刷新全部托盘实例与已打开对话框。</summary>
+    private void OnThemePacksChanged()
+    {
+        try
+        {
+            foreach (var win in _windows.Values.ToArray())
+            {
+                try { win.RefreshThemePacks(); } catch { }
+            }
+            DialogWindow.NotifyThemePacksChanged();
+            WriteLog($"theme-packs: icons={ThemePackageService.Shared.ActiveIconId}; background={ThemePackageService.Shared.ActiveBackgroundId}");
+        }
+        catch (Exception ex)
+        {
+            WriteLog("theme-pack-apply-fail: " + ex.Message);
+        }
+    }
 
     /// <summary>组件管理右侧实例列表：列出该组件的全部配置实例（含已关闭）及其运行状态与占用资源。</summary>
     private IReadOnlyList<WidgetManagerInstance> LoadManagerInstances(string widgetId)
@@ -720,6 +753,9 @@ internal sealed class ResidentHost : IDisposable
         try
         {
             var config = _store.Load();
+            bool themePacksChanged = false;
+            try { themePacksChanged = ThemePackageService.Shared.SyncFromConfig(config); }
+            catch (Exception ex) { WriteLog("theme-sync: " + ex.Message); }
             if (_tray != null)
             {
                 _tray.BootEnabled = config.StartWithWindows;
@@ -786,6 +822,7 @@ internal sealed class ResidentHost : IDisposable
                         if (!structural && !metricsChanged)
                         {
                             existing.SetThemePreference(config.ThemeMode);
+                            if (themePacksChanged) existing.RefreshThemePacks();
                             existing.MoveTo(w.X, w.Y);
                             continue;
                         }
@@ -953,7 +990,6 @@ internal sealed class ResidentHost : IDisposable
     private void OnChangePathRequested(string id) => _actions.OpenDialog(DialogMode.ChangePath, id);
 
     /// <summary>任务栏右键菜单「关于」：打开内置声明式关于对话框（与组件管理同源渲染）。</summary>
-    private void ShowAbout() => DialogWindow.Open(DialogMode.About, null, quitOnDestroy: false, onSaved: null);
 
     /// <summary>任务栏右键菜单「调试日志」：即时切换运行状态并持久化标记，重启后沿用。</summary>
     private void OnDebugLogToggleRequested()

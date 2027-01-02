@@ -1,0 +1,33 @@
+{
+  "id": "dp.page.about",
+  "name": "关于",
+  "description": "管理中心页面包（关于）：应用标识、名称、版本、简介与作者、项目地址、开源协议。",
+  "author": "DesktopPallet",
+  "version": "1.0.0",
+  "kind": "settings",
+  "icon": "service",
+  "minCoreAbi": 4,
+  "columns": 8,
+  "rows": 3,
+  "intervalMs": 1000,
+  "ui": {
+    "title": "关于",
+    "icon": "service",
+    "showSettingsButton": false
+  },
+  "texts": {
+    "about.tagline": "桌面托盘与效率插件平台",
+    "about.authorLabel": "作者",
+    "about.author": "StrelitziaZYN",
+    "about.repoLabel": "项目地址",
+    "about.repo": "github.com/StrelitziaZYN/DesktopPallet",
+    "about.licenseLabel": "开源协议",
+    "about.license": "GPL-3.0"
+  },
+  "provider": {
+    "kind": "module",
+    "file": "provider.exe",
+    "minRuntimeVersion": "1.1.0"
+  },
+  "tab": "config"
+}

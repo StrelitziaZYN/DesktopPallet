@@ -32,7 +32,32 @@ internal static class LiquidGlass
     public static void DrawPanel(ID2D1DeviceContext dc, RectangleF rect, float radius, float scale,
         bool light, byte accentR, byte accentG, byte accentB, byte alpha = PanelAlpha)
     {
-        DrawGlassPanel(dc, rect, radius, scale, light, accentR, accentG, accentB, alpha);
+        DrawPanelBase(dc, rect, radius, light, alpha);
+        DrawPanelStroke(dc, rect, radius, light);
+    }
+
+    /// <summary>仅绘制面板基底填充（背景包图层需夹在基底与描边之间；与描边共用同一圆角半径）。</summary>
+    public static void DrawPanelBase(ID2D1DeviceContext dc, RectangleF rect, float radius, bool light, byte alpha = PanelAlpha)
+    {
+        float w = rect.Width, h = rect.Height;
+        if (w <= 2f || h <= 2f) return;
+        float r = Math.Max(1f, radius);
+        var rr = new RoundedRectangle(rect, r, r);
+        using var b = dc.CreateSolidColorBrush(light
+            ? Fluent2.C(255, 255, 255, alpha)
+            : Fluent2.C(36, 40, 54, alpha));
+        dc.FillRoundedRectangle(rr, b);
+    }
+
+    /// <summary>仅绘制面板 1px 细边框（与基底同心同半径）。</summary>
+    public static void DrawPanelStroke(ID2D1DeviceContext dc, RectangleF rect, float radius, bool light)
+    {
+        float w = rect.Width, h = rect.Height;
+        if (w <= 2f || h <= 2f) return;
+        float r = Math.Max(1f, radius);
+        var rr = new RoundedRectangle(rect, r, r);
+        using var stroke = dc.CreateSolidColorBrush(Fluent2.StrokeDefault(light));
+        dc.DrawRoundedRectangle(rr, stroke, Fluent2.StrokeThin);
     }
 
     /// <summary>Liquid Glass 玻璃面板（ID2D1RenderTarget 版本，与 <see cref="DrawPanel"/> 完全一致）。</summary>

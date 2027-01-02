@@ -40,6 +40,7 @@ public static class LintIssueCatalog
         new("DP111", "ui 缺失", "manifest 必须提供 ui（与 WidgetFrame 同型的静态基础帧）"),
         new("DP112", "showDialogSpec 未指向已声明对话框", "令 showDialogSpec 等于某个 dialogs[].id"),
         new("DP113", "规范 v3.0 已移除的旧字段", "删除 ui.primitives / ui.titleCommand / ui.emptyTextHidden / zones / capabilities / entry / isolation；ui 改为静态基础帧（items/slots/topButtons）"),
+        new("DP114", "tab 非法", "tab 声明须为 [a-z0-9._-] 形式的标识符，或省略"),
 
         new("DP201", "ui.icon 未知", "使用图标别名（内置图标包或清单 icons 声明）"),
         new("DP202", "ui.titleCommandId 非法", "shell.open: 仅支持 https?://、ms-settings:、explorer.exe 或已存在的绝对路径"),

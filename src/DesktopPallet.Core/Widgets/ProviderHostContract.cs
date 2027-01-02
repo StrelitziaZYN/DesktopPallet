@@ -6,8 +6,11 @@ namespace DesktopPallet.Core.Widgets;
 /// </summary>
 public static class ProviderHostContract
 {
-    /// <summary>provider-host 运行时版本（三段式），与 manifest.provider.minRuntimeVersion 比对。</summary>
-    public const string RuntimeVersion = "1.0.0";
+    /// <summary>
+    /// provider-host 运行时版本（三段式），与 manifest.provider.minRuntimeVersion 比对。
+    /// 1.1.0：新增内置页面模块（kind=page）与宿主服务上下文（ProviderContext.hostState）。
+    /// </summary>
+    public const string RuntimeVersion = "1.1.0";
 
     /// <summary>
     /// 声明式插件的通用承载模块 id：manifest 未声明 provider（或 kind=declarative）时，
