@@ -15,6 +15,7 @@ internal readonly record struct IconAsset(PackageAssetStore Store, string Asset)
 internal sealed class IconRegistry
 {
     public const string FallbackAlias = "chrome.fallback";
+    public const string AppIconAlias = "dp.app";
 
     public static IconRegistry Instance { get; } = new();
 
@@ -119,6 +120,13 @@ internal sealed class IconResolver
 /// <summary>图标着色取值（与渲染器画刷颜色同源；0 = 不着色）。</summary>
 internal static class IconTints
 {
+    /// <summary>原色应用标识（不经主题着色，与 app.ico / 任务栏托盘图标同源）。</summary>
+    public static bool IsColorIcon(string? alias)
+        => string.Equals((alias ?? "").Trim(), IconRegistry.AppIconAlias, StringComparison.OrdinalIgnoreCase);
+
+    public static uint ForAlias(string? alias, uint defaultTint)
+        => IsColorIcon(alias) ? 0u : defaultTint;
+
     public static uint Primary(bool light) => light ? 0x1B1B1Bu : 0xFFFFFFu;
     public static uint IconDefault(bool light) => light ? 0x2B313Cu : 0xE6EAF2u;
     public static uint Secondary(bool light) => light ? 0x5B616Bu : 0xA9B0BCu;

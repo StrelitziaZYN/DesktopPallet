@@ -1,7 +1,7 @@
 {
   "id": "dp.chrome-icons",
   "name": "内置图标集",
-  "description": "宿主与插件共用的单色透明蒙版图标集：由宿主按主题与 DPI 解析并着色。位于 widget/builtin/，不作为可管理组件加载。",
+  "description": "宿主与插件共用的图标集：单色透明蒙版由宿主按主题与 DPI 解析并着色，dp.app 为原色应用标识。位于 widget/builtin/，不作为可管理组件加载。",
   "author": "DesktopPallet",
   "version": "1.0.0",
   "kind": "icon-set",
@@ -15,6 +15,7 @@
     "showSettingsButton": false
   },
   "icons": {
+    "dp.app": "assets/icons/dp.app.png",
     "chrome.back": "assets/icons/back.png",
     "chrome.close": "assets/icons/close.png",
     "chrome.settings": "assets/icons/settings.png",

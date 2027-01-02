@@ -1,5 +1,6 @@
 using DesktopPallet.Core;
 using DesktopPallet.Core.Widgets;
+using DesktopPallet.Host.Framework;
 using DesktopPallet.Host.Rendering;
 
 namespace DesktopPallet.Host.Widgets;
@@ -41,7 +42,7 @@ internal sealed partial class DialogWindow
                         new WidgetFrameElement
                         {
                             Units = "cell", X = 0.42f, Y = 0.07f, W = 0.16f, H = 0.18f,
-                            IconOnly = true, Icon = "service", CellAnchor = "center",
+                            IconOnly = true, Icon = IconRegistry.AppIconAlias, CellAnchor = "center",
                         },
                         Label(0.06f, 0.28f, 0.88f, 0.14f, "DesktopPallet", 1.9, "center"),
                         Label(0.06f, 0.42f, 0.88f, 0.07f, "V0.6.1", 0.85, "center", accent: true),

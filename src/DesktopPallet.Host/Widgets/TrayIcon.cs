@@ -95,14 +95,26 @@ internal sealed class TrayIcon : IDisposable
             cbSize = (uint)Marshal.SizeOf<Win32.NOTIFYICONDATAW>(),
             hWnd = _hwnd,
             uID = TrayId,
-            uFlags = Win32.NIF_MESSAGE | Win32.NIF_ICON | Win32.NIF_TIP,
+            uFlags = Win32.NIF_MESSAGE | Win32.NIF_ICON | Win32.NIF_TIP | Win32.NIF_SHOWTIP,
             uCallbackMessage = WM_TRAY,
             hIcon = Win32.LoadAppIcon(16),
+            uVersion = Win32.NOTIFYICON_VERSION_4,
         };
         int n = Math.Min(_tip.Length, 127);
         for (int i = 0; i < n; i++) data.szTip[i] = _tip[i];
         data.szTip[n] = '\0';
         _added = Win32.Shell_NotifyIconW(Win32.NIM_ADD, ref data);
+        if (!_added) return;
+        // 现代通知区需显式切换 v4 并刷新 szTip，否则隐藏图标浮层可能退化为应用名首字母提示
+        var version = new Win32.NOTIFYICONDATAW
+        {
+            cbSize = data.cbSize,
+            hWnd = _hwnd,
+            uID = TrayId,
+            uVersion = Win32.NOTIFYICON_VERSION_4,
+        };
+        Win32.Shell_NotifyIconW(Win32.NIM_SETVERSION, ref version);
+        Win32.Shell_NotifyIconW(Win32.NIM_MODIFY, ref data);
     }
 
     /// <summary>Shell 重启恢复重试：新 explorer 尚未就绪导致首次 NIM_ADD 失败时补加图标。</summary>
@@ -143,7 +155,7 @@ internal sealed class TrayIcon : IDisposable
         {
             // 资源管理器重启后重新注册图标（Shell_NotifyIconW 同步到 Explorer，无超时）
             Program.AppendHostLog("taskbar-created: AddIcon begin");
-            _added = false;
+            RemoveIcon();
             AddIcon();
             Program.AppendHostLog($"taskbar-created: AddIcon end ok={_added}");
             // 桌面层父窗口（Progman/WorkerW）随 explorer 重建，托盘子窗口已被销毁，需由宿主重建

@@ -98,6 +98,8 @@ internal static unsafe class Win32
     public const uint NIF_TIP = 0x00000004;
     public const uint NIF_STATE = 0x00000008;
     public const uint NIF_INFO = 0x00000010;
+    public const uint NIF_SHOWTIP = 0x00000080;
+    public const uint NOTIFYICON_VERSION_4 = 4;
 
     // ---- menus ----
     public const uint MF_STRING = 0x00000000;

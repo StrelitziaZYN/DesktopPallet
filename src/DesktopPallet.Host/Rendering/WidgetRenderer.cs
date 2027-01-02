@@ -999,13 +999,18 @@ internal sealed partial class WidgetRenderer : IDisposable
                         dc.PushAxisAlignedClip(new Vortice.RawRectF(itemX, itemY, itemX + itemW, itemY + itemH), AntialiasMode.Aliased);
                         if (side > 2f && !string.IsNullOrEmpty(elIcon))
                         {
-                            var center = new System.Numerics.Vector2(ix + side / 2f, iy + side / 2f);
-                            var circle = new Ellipse(center, side / 2f, side / 2f);
-                            var bg = Brush(dc, Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 215 : 55)));
-                            var rim = Brush(dc, Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 28 : 65)));
-                            dc.FillEllipse(circle, bg);
-                            dc.DrawEllipse(circle, rim, 1f);
-                            DrawIcon(dc, elIcon, new Rect(ix, iy, side, side), IconTints.Primary(s.IsLight), s.IsLight);
+                            // 原色应用标识直接铺满方形，不套单色图标的圆形白底衬
+                            if (!IconTints.IsColorIcon(elIcon))
+                            {
+                                var center = new System.Numerics.Vector2(ix + side / 2f, iy + side / 2f);
+                                var circle = new Ellipse(center, side / 2f, side / 2f);
+                                var bg = Brush(dc, Fluent2.C(255, 255, 255, (byte)(s.IsLight ? 215 : 55)));
+                                var rim = Brush(dc, Fluent2.C(0, 0, 0, (byte)(s.IsLight ? 28 : 65)));
+                                dc.FillEllipse(circle, bg);
+                                dc.DrawEllipse(circle, rim, 1f);
+                            }
+                            DrawIcon(dc, elIcon, new Rect(ix, iy, side, side),
+                                IconTints.ForAlias(elIcon, IconTints.Primary(s.IsLight)), s.IsLight);
                         }
                         dc.PopAxisAlignedClip();
                         return;

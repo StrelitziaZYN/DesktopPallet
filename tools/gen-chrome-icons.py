@@ -78,6 +78,10 @@ def main():
     for name in GLYPHS:
         for suffix, size in SIZES:
             render(name, size).save(OUT / f"{name}{suffix}.png")
+    # 应用标识为原色 PNG（不经着色），与 app.ico / 任务栏托盘图标同源
+    app_icon = ROOT / "preview" / "desktop-pallet-icon.png"
+    if app_icon.exists():
+        (OUT / "dp.app.png").write_bytes(app_icon.read_bytes())
     print(f"generated {len(GLYPHS) * len(SIZES)} icons from Material Symbols Outlined -> {OUT}")
 
 

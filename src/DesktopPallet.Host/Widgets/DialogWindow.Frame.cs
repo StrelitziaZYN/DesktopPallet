@@ -114,7 +114,7 @@ internal sealed partial class DialogWindow
                 if (!DialogIconCache.TryGetValue(key, out bmp))
                 {
                     byte[]? bytes = asset.Store.Read(resolved);
-                    bmp = IconLoader.DecodeAssetSync(bytes, 128, tint, out _);
+                    bmp = IconLoader.DecodeAssetSync(bytes, IconTints.IsColorIcon(alias) ? 256 : 128, tint, out _);
                     DialogIconCache[key] = bmp;
                 }
             }
@@ -125,6 +125,7 @@ internal sealed partial class DialogWindow
         Load("chrome.edit", iconDefault);
         Load("chrome.settings", iconDefault);
         Load("chrome.fallback", iconDefault);
+        Load(IconRegistry.AppIconAlias, 0);
         Load("folder", iconDefault);
         Load("chrome.calendar", secondary);
         Load("chrome.chevronDown", secondary);
@@ -148,7 +149,9 @@ internal sealed partial class DialogWindow
                 else if (ctrl == "dropdown") Load("chrome.chevronDown", secondary);
                 if (string.IsNullOrEmpty(el.Icon)) continue;
                 bool ghost = ctrl == "button" && string.Equals((el.Tone ?? "").Trim(), "ghost", StringComparison.OrdinalIgnoreCase);
-                Load(el.Icon, ctrl == "button" && !ghost ? iconDefault : primary);
+                Load(el.Icon, el.IconOnly
+                    ? IconTints.ForAlias(el.Icon, primary)
+                    : (ctrl == "button" && !ghost ? iconDefault : primary));
             }
         }
     }
