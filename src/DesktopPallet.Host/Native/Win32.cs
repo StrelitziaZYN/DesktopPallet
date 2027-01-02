@@ -216,7 +216,7 @@ internal static unsafe class Win32
         public uint biClrImportant;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
     public struct NOTIFYICONDATAW
     {
         public uint cbSize;
@@ -546,7 +546,7 @@ internal static unsafe class Win32
     public static extern IntPtr GetModuleHandleW(string? moduleName);
 
     // ---- shell32 ----
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     public static extern bool Shell_NotifyIconW(uint message, ref NOTIFYICONDATAW data);
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
