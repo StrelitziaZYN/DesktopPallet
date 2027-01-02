@@ -14,11 +14,6 @@ namespace DesktopPallet.ProviderHost.Pages;
 /// </summary>
 internal sealed class ThemePageProvider : PageProviderBase
 {
-    public const float RowH = 68f;
-    public const float HeaderH = 30f;
-    public const float PadX = 14f;
-    public const int RightCol = 4;
-
     private const string CmdUsePrefix = "thm:use:";
     private const string PreviewKeyPrefix = "thm:preview:";
 
@@ -56,10 +51,10 @@ internal sealed class ThemePageProvider : PageProviderBase
             SpanCols = RightCol, SpanRows = 3, GridCol = 0, GridRow = 0,
             Elements = new List<WidgetFrameElement>(),
         };
-        BuildHeader(left.Elements, "图标管理", icons.Count, "个");
+        BuildListHeader(left.Elements, "图标管理", icons.Count, 280f, "个");
         if (icons.Count == 0)
         {
-            left.Elements.Add(EmptyHint("未检测到图标包（theme/icons）"));
+            left.Elements.Add(EmptyHint("未检测到图标包（theme/icons）", 300f));
         }
         else
         {
@@ -75,10 +70,10 @@ internal sealed class ThemePageProvider : PageProviderBase
             SpanCols = 8 - RightCol, SpanRows = 3, GridCol = RightCol, GridRow = 0,
             Elements = new List<WidgetFrameElement>(),
         };
-        BuildHeader(right.Elements, "背景管理", backgrounds.Count, "个");
+        BuildListHeader(right.Elements, "背景管理", backgrounds.Count, 280f, "个");
         if (backgrounds.Count == 0)
         {
-            right.Elements.Add(EmptyHint("未检测到背景包（theme/backgrounds）"));
+            right.Elements.Add(EmptyHint("未检测到背景包（theme/backgrounds）", 300f));
         }
         else
         {
@@ -91,26 +86,10 @@ internal sealed class ThemePageProvider : PageProviderBase
         return frame;
     }
 
-    private static WidgetFrameElement EmptyHint(string text) => new()
-    {
-        Units = "px", Control = "status", Text = text, Value = -1, CommandId = "",
-        CellAnchor = "centerLeft", X = PadX, Y = HeaderH + 8f, W = 300f, H = 18f,
-    };
-
-    private static void BuildHeader(List<WidgetFrameElement> els, string title, int total, string unit)
-    {
-        string text = $"{title} · {total} {unit}";
-        els.Add(new WidgetFrameElement
-        {
-            Units = "px", Control = "status", Text = text, Value = -1, CommandId = "",
-            CellAnchor = "centerLeft", X = PadX, Y = 8f, W = 280f, H = 18f,
-        });
-    }
-
     private void AppendRow(List<WidgetFrameElement> els, PageThemePack pack, float areaW, int row, bool isIcon, bool active)
     {
-        float y = HeaderH + row * RowH;
-        float rightEdge = areaW - PadX;
+        float y = RowTop(row);
+        float rightEdge = RowRightEdge(areaW);
         const float thumbW = 42f, thumbH = 32f, btnW = 62f, btnH = 26f, gap = 8f;
         float textX = PadX + thumbW + gap;
         float textW = Math.Max(40f, rightEdge - btnW - gap - textX);

@@ -1549,7 +1549,6 @@ internal sealed partial class DialogWindow : ShellWindow, IDisposable
                 _tabProviders.Clear();
             }
             _tabFrames.Clear();
-            _lastTabFrames.Clear();
             _tabFrameLoading.Clear();
         }
         catch { }

@@ -112,4 +112,32 @@ internal abstract class PageProviderBase : IWidgetProvider, IWidgetCommandProvid
 
     /// <summary>当前页面标题（manifest.name）。</summary>
     protected string PageTitle => string.IsNullOrWhiteSpace(Manifest.Name) ? Manifest.Id : Manifest.Name;
+
+    // ---- 两栏管理页共用的布局常量与列表 helper（组件管理 / 主题管理同构：8×3 格，左右各 4 格、6 行滚动） ----
+    public const float RowH = 68f;
+    public const float HeaderH = 30f;
+    public const float PadX = 14f;
+    public const int RightCol = 4;
+
+    /// <summary>两栏中一栏的侧栏标题（「标题 · 数量」，可选单位后缀如「个」）。</summary>
+    protected static void BuildListHeader(List<WidgetFrameElement> els, string title, int total, float width = 260f, string unit = "")
+    {
+        string text = string.IsNullOrEmpty(unit) ? $"{title} · {total}" : $"{title} · {total} {unit}";
+        els.Add(new WidgetFrameElement
+        {
+            Units = "px", Control = "status", Text = text, Value = -1, CommandId = "",
+            CellAnchor = "centerLeft", X = PadX, Y = 8f, W = width, H = 18f,
+        });
+    }
+
+    /// <summary>空列表提示（列表头下方一行左对齐文本）。</summary>
+    protected static WidgetFrameElement EmptyHint(string text, float width = 220f) => new()
+    {
+        Units = "px", Control = "status", Text = text, Value = -1, CommandId = "",
+        CellAnchor = "centerLeft", X = PadX, Y = HeaderH + 8f, W = width, H = 18f,
+    };
+
+    /// <summary>为一行内容生成基础元素（左栏名称 + 右栏操作区的共用骨架）。</summary>
+    protected static float RowTop(int row) => HeaderH + row * RowH;
+    protected static float RowRightEdge(float areaW) => areaW - PadX;
 }

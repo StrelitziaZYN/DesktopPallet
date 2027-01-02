@@ -60,24 +60,4 @@ internal static class LiquidGlass
         dc.DrawRoundedRectangle(rr, stroke, Fluent2.StrokeThin);
     }
 
-    /// <summary>Liquid Glass 玻璃面板（ID2D1RenderTarget 版本，与 <see cref="DrawPanel"/> 完全一致）。</summary>
-    public static void DrawGlassPanel(ID2D1RenderTarget rt, RectangleF rect, float radius, float scale,
-        bool light, byte accentR, byte accentG, byte accentB, byte alpha = PanelAlpha)
-    {
-        float w = rect.Width, h = rect.Height;
-        if (w <= 2f || h <= 2f) return;
-        float r = Math.Max(1f, radius);
-        var rr = new RoundedRectangle(rect, r, r); // 唯一边缘路径：填充与描边共用
-
-        using (var b = rt.CreateSolidColorBrush(light
-                   ? Fluent2.C(255, 255, 255, alpha)
-                   : Fluent2.C(36, 40, 54, alpha)))
-        {
-            rt.FillRoundedRectangle(rr, b);
-        }
-
-        // 灰色 1px 细边框：与填充同心同半径，圆角处不留空隙；静态、不随光标变化。
-        using var stroke = rt.CreateSolidColorBrush(Fluent2.StrokeDefault(light));
-        rt.DrawRoundedRectangle(rr, stroke, Fluent2.StrokeThin);
-    }
 }

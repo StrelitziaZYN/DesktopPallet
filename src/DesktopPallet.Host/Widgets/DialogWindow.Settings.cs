@@ -33,11 +33,6 @@ internal sealed partial class DialogWindow
     private readonly HashSet<string> _tabFrameLoading = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>最近一次取帧失败的页 id（显示错误占位；重新请求时清除）。</summary>
     private readonly HashSet<string> _tabFrameFailed = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>最近一次成功取到的帧（每页一份）：后台取帧期间继续绘制旧帧、保持布局/滚动状态不抖动，
-    /// 避免切换瞬间画空帧把 ItemScrolls / 单元格滚动状态清掉。</summary>
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, WidgetFrame> _lastTabFrames = new(StringComparer.OrdinalIgnoreCase);
-    /// <summary>最近一次请求取帧的时间（节流：定时刷新未到间隔不重复请求）。</summary>
-    private long _tabFrameRequestedAt;
     /// <summary>丢弃迟到帧的代号：切页或关闭时递增，旧请求的结果按代号丢弃。</summary>
     private int _settingsEpoch;
 
@@ -56,8 +51,6 @@ internal sealed partial class DialogWindow
         public float ContentHeight;
         public float ViewHeight;
         public float MaxScroll;
-        public bool BarFadingOut;
-        public long BarFadeStartTick;
     }
     /// <summary>按网格条目索引（placement.Index）维护的条目滚动状态；仅在条目被判定为溢出（MaxScroll>0）时存在。</summary>
     private readonly Dictionary<int, SettingsCellScrollState> _settingsCellScrolls = new();
@@ -72,8 +65,6 @@ internal sealed partial class DialogWindow
     private float _settingsPageFrom, _settingsPageTo;
     private long _settingsPageStartTick;
     private bool _settingsPageAnimating;
-    private bool _settingsPageBarFadingOut;
-    private long _settingsPageBarFadeStartTick;
     private float _settingsPageViewH, _settingsPageMax;
     private bool _settingsPageScrollMode;
 
@@ -83,8 +74,6 @@ internal sealed partial class DialogWindow
     private const float SettingsWheelStepPx = 64f;
     private const float SettingsCellBarW = 4f;
     private const float SettingsCellBarGap = 10f;
-    /// <summary>滚动条淡出时长：取 0（严格「仅动画期间可见」，动画结束即刻消失）。</summary>
-    private const double SettingsBarFadeMs = 0.0;
 
     /// <summary>打开「设置」对话框：收集 manifest.tab = "config" 的插件作为底部标签页（懒加载）。</summary>
     public static DialogWindow? OpenSettings()
@@ -226,7 +215,6 @@ internal sealed partial class DialogWindow
         if (!force && _tabFrames.ContainsKey(id)) return;
         if (!_tabFrameLoading.Add(id)) return;
         _tabFrameFailed.Remove(id);
-        _tabFrameRequestedAt = Environment.TickCount64;
         int epoch = _settingsEpoch;
         IntPtr hwnd = _hwnd;
         // 取帧参数先在 UI 线程收集（PageServices 快照需读宿主状态、配置与窗口表），再交给后台线程。
@@ -277,7 +265,6 @@ internal sealed partial class DialogWindow
         // 帧为托管对象（已反序列化），直接写入并发字典供 UI 线程下一帧取用。
         if (frame == null) return null;
         _tabFrames[id] = frame;
-        _lastTabFrames[id] = frame;
         return frame;
     }
 
@@ -352,16 +339,14 @@ internal sealed partial class DialogWindow
     private void DrawSettingsUnified()
     {
         var manifest = ActiveTabManifest;
-        var component = manifest != null ? EnsureTabComponent(manifest.Id) : null;
         WidgetFrame? frame = null;
         if (manifest != null)
         {
+            // _tabFrames 始终保留该页最近一次成功帧：后台重新取帧期间继续绘制旧帧，
+            // 不会掉进空帧（空帧会清空 ItemScrolls / 逐格滚动状态，导致「滚动冻结」）。
             if (!_tabFrames.TryGetValue(manifest.Id, out frame))
             {
-                // 帧缓存为空（首次加载 / 命令后正在重新取帧）：发起后台取帧；
-                // 若已有上一帧则继续绘制上一帧（不掉进空帧，避免把逐格滚动状态 ItemScrolls 清空导致「滚动冻结」）。
                 if (!_tabFrameLoading.Contains(manifest.Id)) RequestActiveTabFrame(force: true);
-                _lastTabFrames.TryGetValue(manifest.Id, out frame);
             }
         }
         if (frame == null)
@@ -432,7 +417,7 @@ internal sealed partial class DialogWindow
             if (_tabHover >= 0) ms.HoverButton = TrayButton.HubTabBase + _tabHover;
             if (_tabPressed >= 0) ms.PressedButton = TrayButton.HubTabBase + _tabPressed;
             ms.HoverIndex = _tabHoverItem;
-            ResolveSettingsFrameImages(ms, component);
+            ResolveSettingsFrameImages(ms);
         });
     }
 
@@ -440,7 +425,7 @@ internal sealed partial class DialogWindow
     /// 插件帧图片元素解析（R1）：按插件包资源存储与当前 DPI/主题选变体，生成位图缓存键并同步解码注入渲染器。
     /// 对话框没有独立 IconLoader，图片量小（页面图标/缩略图），同步解码一次后复用缓存。
     /// </summary>
-    private void ResolveSettingsFrameImages(WidgetScene ms, ExternalProvider? component)
+    private void ResolveSettingsFrameImages(WidgetScene ms)
     {
         var renderer = _widgetRenderer;
         var manifest = ActiveTabManifest;
@@ -457,7 +442,7 @@ internal sealed partial class DialogWindow
             {
                 if (!el.IsImage) continue;
                 byte[]? bytes = null;
-                uint tint = SettingsTintRgb(el.Tint, ms);
+                uint tint = IconTints.Resolve(el.Tint, ms.IsLight, ms.AccentR, ms.AccentG, ms.AccentB);
                 string key;
                 if (store != null && el.Asset.Length > 0)
                 {
@@ -465,7 +450,7 @@ internal sealed partial class DialogWindow
                     if (resolved == null) continue;
                     el.ResolvedAsset = resolved;
                     el.AssetTintRgb = tint;
-                    key = $"asset:{pkg}:{resolved}:{(tint == 0 ? "none" : tint.ToString("X6"))}";
+                    key = IconKeys.BuildAssetKey(pkg, resolved, tint);
                     bytes = store.Read(resolved);
                 }
                 else if (!string.IsNullOrEmpty(el.Key))
@@ -485,18 +470,6 @@ internal sealed partial class DialogWindow
         }
     }
 
-    private uint SettingsTintRgb(string tint, WidgetScene ms)
-    {
-        switch ((tint ?? "").Trim().ToLowerInvariant())
-        {
-            case "text": return ms.IsLight ? 0x1B1B1Bu : 0xFFFFFFu;
-            case "muted": return ms.IsLight ? 0x5B616Bu : 0xA9B0BCu;
-            case "accent": return ((uint)ms.AccentR << 16) | ((uint)ms.AccentG << 8) | ms.AccentB;
-            case "error": return ms.IsLight ? 0xC42B1Cu : 0xFF99A4u;
-            default: return 0;
-        }
-    }
-
     /* ---------------- 命中与输入 ---------------- */
 
     /// <summary>底部标签组命中（与渲染器 DisplayList 同源）：返回活动标签序号，未命中 -1。</summary>
@@ -513,15 +486,18 @@ internal sealed partial class DialogWindow
         return idx >= 0 && idx < _tabManifests.Count ? idx : -1;
     }
 
-    /// <summary>当前指针下插件帧元素命令（与绘制同源）；无则 null。</summary>
-    private string? HitSettingsElementCommand(float x, float y)
+    /// <summary>当前指针下插件帧元素命令（与绘制同源）；itemIndex 返回命中的条目索引（无则 -1）。</summary>
+    private string? HitSettingsElementCommand(float x, float y, out int itemIndex)
     {
+        itemIndex = -1;
         if (_widgetRenderer == null) return null;
         var disp = _widgetRenderer.Display;
         if (disp.Entries.Count == 0) DrawSettingsUnified();
         int entryId = disp.Hit(x, y, DisplayEntryKind.TrayItem);
         if (entryId < 0 || !disp.TryGet(entryId, out var e)) return null;
-        return _widgetRenderer.HitElementCommand(e.Index, x, y);
+        string? cmd = _widgetRenderer.HitElementCommand(e.Index, x, y);
+        if (!string.IsNullOrEmpty(cmd)) itemIndex = e.Index;
+        return cmd;
     }
 
     private void SettingsMouseMove(float x, float y, IntPtr hWnd, bool closeHover)
@@ -532,16 +508,8 @@ internal sealed partial class DialogWindow
             _tabHover = hoverTab;
             Invalidate();
         }
-        if (_widgetRenderer == null) return;
-        var disp = _widgetRenderer.Display;
-        if (disp.Entries.Count == 0) DrawSettingsUnified();
-        int item = -1;
-        int entryId = disp.Hit(x, y, DisplayEntryKind.TrayItem);
-        if (entryId >= 0 && disp.TryGet(entryId, out var e))
-        {
-            string? cmd = _widgetRenderer.HitElementCommand(e.Index, x, y);
-            if (!string.IsNullOrEmpty(cmd)) item = e.Index;
-        }
+        // 命中与点击同源：指针落在带命令的元素上才算悬停项。
+        HitSettingsElementCommand(x, y, out int item);
         if (item != _tabHoverItem)
         {
             _tabHoverItem = item;
@@ -562,7 +530,7 @@ internal sealed partial class DialogWindow
             Invalidate();
             return;
         }
-        string? cmd = HitSettingsElementCommand(x, y);
+        string? cmd = HitSettingsElementCommand(x, y, out _);
         if (!string.IsNullOrEmpty(cmd)) InvokeSettingsCommand(cmd);
     }
 
@@ -595,7 +563,6 @@ internal sealed partial class DialogWindow
         _settingsPageScroll = 0f;
         _settingsPageTo = 0f;
         _settingsPageAnimating = false;
-        _settingsPageBarFadingOut = false;
         _settingsPageScrollMode = false;
         _tabFrameFailed.Remove(ActiveTabManifest?.Id ?? "");
         // 切页后让旧的在途取帧结果作废（避免旧页迟到帧误刷当前画面），再对当前页发起取帧。
@@ -650,15 +617,13 @@ internal sealed partial class DialogWindow
             _settingsPageScroll = 0f;
             _settingsPageTo = 0f;
             _settingsPageAnimating = false;
-            _settingsPageBarFadingOut = false;
             return;
         }
         _settingsPageScroll = Math.Clamp(_settingsPageScroll, 0f, max);
         // 动画目标仅在动画进行中保留（可为 0，如向上滚回顶部）；静止时目标 = 当前偏移。
         _settingsPageTo = _settingsPageAnimating ? Math.Clamp(_settingsPageTo, 0f, max) : _settingsPageScroll;
         ms.ScrollOffset = _settingsPageScroll;
-        float opacity = SettingsPageBarOpacity();
-        if (opacity <= 0.01f) return;
+        if (!_settingsPageAnimating) return;
         float barW = SettingsCellBarW * Math.Max(0.5f, ms.Scale);
         float trackH = view;
         float thumb = Math.Clamp(trackH * (view / Math.Max(1f, total)), 22f * Math.Max(0.5f, ms.Scale), trackH);
@@ -672,20 +637,9 @@ internal sealed partial class DialogWindow
             ThumbH = thumb,
             Value = Math.Clamp(_settingsPageScroll / Math.Max(1f, max), 0f, 1f),
             Active = false,
-            Opacity = opacity,
+            Opacity = 1f,
             Interactive = false,
         });
-    }
-
-    private float SettingsPageBarOpacity()
-    {
-        if (_settingsPageAnimating) return 1f;
-        if (!_settingsPageBarFadingOut) return 0f;
-        double fadeMs = SettingsBarFadeMs;
-        if (fadeMs <= 0.0) { _settingsPageBarFadingOut = false; return 0f; }
-        double elapsed = (System.Diagnostics.Stopwatch.GetTimestamp() - _settingsPageBarFadeStartTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        double t = Math.Clamp(1.0 - elapsed / fadeMs, 0.0, 1.0);
-        return (float)(t * t);
     }
 
     /// <summary>整页滚动到目标偏移（缓动动画，180ms ease-out cubic）；目标夹在 [0, MaxScroll]。</summary>
@@ -698,14 +652,12 @@ internal sealed partial class DialogWindow
             _settingsPageAnimating = false;
             _settingsPageScroll = target;
             _settingsPageTo = target;
-            _settingsPageBarFadingOut = false;
             Invalidate();
             return;
         }
         _settingsPageFrom = _settingsPageScroll;
         _settingsPageTo = target;
         _settingsPageStartTick = System.Diagnostics.Stopwatch.GetTimestamp();
-        _settingsPageBarFadingOut = false;
         if (!_settingsPageAnimating)
         {
             _settingsPageAnimating = true;
@@ -737,16 +689,7 @@ internal sealed partial class DialogWindow
                         : _settingsCellOrder[0];
                 if (item >= 0 && _settingsCellScrolls.TryGetValue(item, out var st) && st.MaxScroll > 0.5f)
                 {
-                    float baseTarget = SettingsCellTarget(item);
-                    float view = Math.Max(1f, st.ViewHeight);
-                    float? target = vk switch
-                    {
-                        Win32.VK_UP => baseTarget - SettingsWheelStepPx,
-                        Win32.VK_DOWN => baseTarget + SettingsWheelStepPx,
-                        Win32.VK_PRIOR => baseTarget - view * 0.9f,
-                        Win32.VK_NEXT => baseTarget + view * 0.9f,
-                        _ => null,
-                    };
+                    float? target = KeyScrollTarget(vk, SettingsCellTarget(item), st.ViewHeight);
                     if (target.HasValue)
                     {
                         SettingsCellScrollTo(item, target.Value, animate: true);
@@ -756,16 +699,7 @@ internal sealed partial class DialogWindow
             }
             else if (_settingsPageScrollMode)
             {
-                float baseTarget = SettingsPageTarget();
-                float view = Math.Max(1f, _settingsPageViewH);
-                float? target = vk switch
-                {
-                    Win32.VK_UP => baseTarget - SettingsWheelStepPx,
-                    Win32.VK_DOWN => baseTarget + SettingsWheelStepPx,
-                    Win32.VK_PRIOR => baseTarget - view * 0.9f,
-                    Win32.VK_NEXT => baseTarget + view * 0.9f,
-                    _ => null,
-                };
+                float? target = KeyScrollTarget(vk, SettingsPageTarget(), _settingsPageViewH);
                 if (target.HasValue)
                 {
                     SettingsPageScrollTo(target.Value, animate: true);
@@ -786,6 +720,17 @@ internal sealed partial class DialogWindow
         };
         if (key != null) InvokeSettingsCommand(PageCommands.Key, SettingsArgs(new PageCommandArgs { Key = key }));
     }
+
+    /// <summary>键盘滚动步进：上/下 = 一行（SettingsWheelStepPx），PageUp/PageDown = 一屏（视口 90%）。</summary>
+    private static float? KeyScrollTarget(int vk, float baseTarget, float view)
+        => vk switch
+        {
+            Win32.VK_UP => baseTarget - SettingsWheelStepPx,
+            Win32.VK_DOWN => baseTarget + SettingsWheelStepPx,
+            Win32.VK_PRIOR => baseTarget - Math.Max(1f, view) * 0.9f,
+            Win32.VK_NEXT => baseTarget + Math.Max(1f, view) * 0.9f,
+            _ => null,
+        };
 
     /* ---------------- 按单元格（合并条目）独立滚动（通用机制） ---------------- */
 
@@ -886,8 +831,7 @@ internal sealed partial class DialogWindow
         {
             int itemIdx = scrollItems[k].Index;
             if (!_settingsCellScrolls.TryGetValue(itemIdx, out var st)) continue;
-            float opacity = SettingsCellBarOpacity(st);
-            if (opacity <= 0.01f) continue;
+            if (!st.Animating) continue; // 仅滚动动画期间可见（常驻不显示）
             float thumb = Math.Clamp(trackH * (st.ViewHeight / Math.Max(1f, st.ContentHeight)), 22f * scale, trackH);
             ms.Scrollbars.Add(new WidgetScrollbarSpec
             {
@@ -899,26 +843,10 @@ internal sealed partial class DialogWindow
                 ThumbH = thumb,
                 Value = Math.Clamp(st.Offset / Math.Max(1f, st.MaxScroll), 0f, 1f),
                 Active = false,
-                Opacity = opacity,
+                Opacity = 1f,
                 Interactive = false,
             });
         }
-    }
-
-    /// <summary>滚动条不透明度：动画中为 1；动画结束后按淡出曲线降为 0（SettingsBarFadeMs 为 0 时立即消失）。</summary>
-    private static float SettingsCellBarOpacity(SettingsCellScrollState st)
-    {
-        if (st.Animating) return 1f;
-        if (!st.BarFadingOut) return 0f;
-        double fadeMs = SettingsBarFadeMs;
-        if (fadeMs <= 0.0)
-        {
-            st.BarFadingOut = false;
-            return 0f;
-        }
-        double elapsed = (System.Diagnostics.Stopwatch.GetTimestamp() - st.BarFadeStartTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-        double t = Math.Clamp(1.0 - elapsed / fadeMs, 0.0, 1.0);
-        return (float)(t * t); // 淡出
     }
 
     /// <summary>
@@ -970,14 +898,12 @@ internal sealed partial class DialogWindow
             st.Animating = false;
             st.Offset = target;
             st.To = target;
-            st.BarFadingOut = false;
             Invalidate();
             return;
         }
         st.From = st.Offset;
         st.To = target;
         st.StartTick = System.Diagnostics.Stopwatch.GetTimestamp();
-        st.BarFadingOut = false;
         if (!st.Animating)
         {
             st.Animating = true;
@@ -992,77 +918,50 @@ internal sealed partial class DialogWindow
         foreach (var kv in _settingsCellScrolls)
         {
             var st = kv.Value;
-            if (!st.Animating && !st.BarFadingOut) continue;
+            if (!st.Animating) continue;
             st.Animating = false;
-            st.BarFadingOut = false;
             any = true;
         }
-        if (_settingsPageAnimating || _settingsPageBarFadingOut)
+        if (_settingsPageAnimating)
         {
             _settingsPageAnimating = false;
-            _settingsPageBarFadingOut = false;
             any = true;
         }
         if (any) { try { Win32.KillTimer(_hwnd, (UIntPtr)SettingsScrollTimerId); } catch { } }
     }
 
-    private bool AnySettingsScrollAnimating()
-    {
-        if (_settingsPageAnimating || _settingsPageBarFadingOut) return true;
-        foreach (var kv in _settingsCellScrolls)
-            if (kv.Value.Animating || kv.Value.BarFadingOut) return true;
-        return false;
-    }
-
-    /// <summary>滚动动画 tick（15ms）：各条目从 From 缓动到 To（ease-out cubic），结束后精确停在目标值并开始滚动条淡出。</summary>
+    /// <summary>滚动动画 tick（15ms）：各条目从 From 缓动到 To（ease-out cubic），结束后精确停在目标值。</summary>
     private void OnSettingsScrollTick()
     {
         bool anyAnimating = false;
-        bool anyVisible = false;
         foreach (var kv in _settingsCellScrolls)
         {
             var st = kv.Value;
-            if (st.Animating)
+            if (!st.Animating) continue;
+            anyAnimating = true;
+            double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - st.StartTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
+            double t = Math.Clamp(elapsedMs / SettingsScrollAnimMs, 0.0, 1.0);
+            if (t >= 1.0)
             {
-                anyAnimating = true;
-                anyVisible = true;
-                double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - st.StartTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                double t = Math.Clamp(elapsedMs / SettingsScrollAnimMs, 0.0, 1.0);
-                if (t >= 1.0)
-                {
-                    st.Offset = st.To;
-                    st.Animating = false;
-                    st.BarFadingOut = SettingsBarFadeMs > 0.0;
-                    st.BarFadeStartTick = System.Diagnostics.Stopwatch.GetTimestamp();
-                    if (st.BarFadingOut) anyVisible = true;
-                }
-                else
-                {
-                    double eased = 1.0 - Math.Pow(1.0 - t, 3.0); // ease-out cubic
-                    st.Offset = (float)(st.From + (st.To - st.From) * eased);
-                }
+                st.Offset = st.To;
+                st.Animating = false;
             }
-            else if (st.BarFadingOut)
+            else
             {
-                double elapsed = (System.Diagnostics.Stopwatch.GetTimestamp() - st.BarFadeStartTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-                if (elapsed >= SettingsBarFadeMs) st.BarFadingOut = false;
-                else anyVisible = true;
+                double eased = 1.0 - Math.Pow(1.0 - t, 3.0); // ease-out cubic
+                st.Offset = (float)(st.From + (st.To - st.From) * eased);
             }
         }
         // 整页路径同样推进（与逐格互斥：同一帧只会有其一处于动画中）。
         if (_settingsPageAnimating)
         {
             anyAnimating = true;
-            anyVisible = true;
             double elapsedMs = (System.Diagnostics.Stopwatch.GetTimestamp() - _settingsPageStartTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
             double t = Math.Clamp(elapsedMs / SettingsScrollAnimMs, 0.0, 1.0);
             if (t >= 1.0)
             {
                 _settingsPageScroll = _settingsPageTo;
                 _settingsPageAnimating = false;
-                _settingsPageBarFadingOut = SettingsBarFadeMs > 0.0;
-                _settingsPageBarFadeStartTick = System.Diagnostics.Stopwatch.GetTimestamp();
-                if (_settingsPageBarFadingOut) anyVisible = true;
             }
             else
             {
@@ -1070,13 +969,7 @@ internal sealed partial class DialogWindow
                 _settingsPageScroll = (float)(_settingsPageFrom + (_settingsPageTo - _settingsPageFrom) * eased);
             }
         }
-        else if (_settingsPageBarFadingOut)
-        {
-            double elapsed = (System.Diagnostics.Stopwatch.GetTimestamp() - _settingsPageBarFadeStartTick) * 1000.0 / System.Diagnostics.Stopwatch.Frequency;
-            if (elapsed >= SettingsBarFadeMs) _settingsPageBarFadingOut = false;
-            else anyVisible = true;
-        }
-        if (!anyAnimating && !anyVisible)
+        if (!anyAnimating)
         {
             try { Win32.KillTimer(_hwnd, (UIntPtr)SettingsScrollTimerId); } catch { }
             Invalidate();
@@ -1109,8 +1002,7 @@ internal sealed partial class DialogWindow
             {
                 Program.AppendHostLog("settings-invoke-fail: " + ex.Message);
             }
-            // 命令处理完让该页帧缓存失效（下次绘制后台重取最新快照），并通知 UI。
-            _tabFrames.TryRemove(id, out WidgetFrame? _);
+            // 命令处理完通知 UI：OnSettingsRefreshMessage 会后台重取最新快照并覆盖帧缓存（旧帧留作过渡，不出空帧）。
             PostSettingsRefresh(SettingsCommandDone, id, epoch);
         });
         Invalidate();

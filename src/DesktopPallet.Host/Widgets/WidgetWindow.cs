@@ -1549,7 +1549,7 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                     string? sresolved = store.ResolveVariant(el.SpriteAsset, _dpiScale, _isLight);
                     if (sresolved == null) continue;
                     el.SpriteResolvedAsset = sresolved;
-                    el.SpriteKey = $"asset:{pkg}:{sresolved}:none";
+                    el.SpriteKey = IconKeys.BuildAssetKey(pkg, sresolved, 0);
                     continue;
                 }
                 if (!el.IsImage) continue;
@@ -1559,23 +1559,11 @@ internal sealed partial class WidgetWindow : ShellWindow, IDisposable
                 if (store == null || el.Asset.Length == 0) continue;
                 string? resolved = store.ResolveVariant(el.Asset, _dpiScale, _isLight);
                 if (resolved == null) continue;
-                uint tint = ResolveTintRgb(el.Tint);
+                uint tint = IconTints.Resolve(el.Tint, _isLight, _scene.AccentR, _scene.AccentG, _scene.AccentB);
                 el.ResolvedAsset = resolved;
                 el.AssetTintRgb = tint;
-                el.AssetKey = $"asset:{pkg}:{resolved}:{(tint == 0 ? "none" : tint.ToString("X6"))}";
+                el.AssetKey = IconKeys.BuildAssetKey(pkg, resolved, tint);
             }
-        }
-    }
-
-    private uint ResolveTintRgb(string tint)
-    {
-        switch ((tint ?? "").Trim().ToLowerInvariant())
-        {
-            case "text": return _isLight ? 0x1B1B1Bu : 0xFFFFFFu;
-            case "muted": return _isLight ? 0x5B616Bu : 0xA9B0BCu;
-            case "accent": return ((uint)_scene.AccentR << 16) | ((uint)_scene.AccentG << 8) | _scene.AccentB;
-            case "error": return _isLight ? 0xC42B1Cu : 0xFF99A4u;
-            default: return 0;
         }
     }
 

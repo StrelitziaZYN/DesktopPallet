@@ -271,7 +271,7 @@ internal static class ThemeImageCache
         string? res = pack.Store.ResolveVariant(asset, dpiScale, isLight);
         if (res == null) return false;
         resolved = res;
-        key = $"asset:{pack.Store.Id}:{res}:{(tintRgb == 0 ? "none" : tintRgb.ToString("X6"))}";
+        key = IconKeys.BuildAssetKey(pack.Store.Id, res, tintRgb);
         lock (Gate)
         {
             if (Cache.TryGetValue(key, out bitmap)) return bitmap != null;

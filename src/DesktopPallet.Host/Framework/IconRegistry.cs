@@ -150,6 +150,22 @@ internal static class IconTints
     public static uint Secondary(bool light) => light ? 0x5B616Bu : 0xA9B0BCu;
     public static uint Error(bool light) => light ? 0xC42B1Cu : 0xFF99A4u;
     public const uint White = 0xFFFFFFu;
+
+    /// <summary>
+    /// 通用语义着色令牌 → RGB（0 = 不着色）：text / muted / accent / error（与控件 Tone、图片 Tint 同义）。
+    /// 宿主各窗口（托盘、设置页）共用同一映射，避免三份重复 switch。
+    /// </summary>
+    public static uint Resolve(string? tint, bool light, byte accentR, byte accentG, byte accentB)
+    {
+        switch ((tint ?? "").Trim().ToLowerInvariant())
+        {
+            case "text": return Primary(light);
+            case "muted": return Secondary(light);
+            case "accent": return ((uint)accentR << 16) | ((uint)accentG << 8) | accentB;
+            case "error": return Error(light);
+            default: return 0;
+        }
+    }
 }
 
 /// <summary>资源变体 + 着色的位图缓存键（窗口预加载与渲染器查找共用同一算法）。</summary>
@@ -166,8 +182,12 @@ internal static class IconKeys
         string? resolved = asset.Store.ResolveVariant(asset.Asset, dpiScale, isLight);
         if (resolved == null) return false;
         resolvedAsset = resolved;
-        key = string.Create(System.Globalization.CultureInfo.InvariantCulture,
-            $"asset:{asset.Store.Id}:{resolved}:{(tintRgb == 0 ? "none" : tintRgb.ToString("X6"))}");
+        key = BuildAssetKey(asset.Store.Id, resolved, tintRgb);
         return true;
     }
+
+    /// <summary>资源位图缓存键（窗口 / 设置页 / 主题图缓存共用）：asset:{包id}:{变体路径}:{着色|none}。</summary>
+    public static string BuildAssetKey(string storeId, string resolvedAsset, uint tintRgb)
+        => string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"asset:{storeId}:{resolvedAsset}:{(tintRgb == 0 ? "none" : tintRgb.ToString("X6"))}");
 }

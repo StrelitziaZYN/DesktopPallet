@@ -12,11 +12,6 @@ namespace DesktopPallet.ProviderHost.Pages;
 /// </summary>
 internal sealed class WidgetsPageProvider : PageProviderBase
 {
-    public const float RowH = 68f;
-    public const float HeaderH = 30f;
-    public const float PadX = 14f;
-    public const int RightCol = 4;
-
     private const string CmdSwitch = "mgr:switch:";
     private const string CmdAdd = "mgr:add:";
     private const string CmdInstance = "mgr:inst:";
@@ -97,26 +92,10 @@ internal sealed class WidgetsPageProvider : PageProviderBase
         return frame;
     }
 
-    private static WidgetFrameElement EmptyHint(string text) => new()
-    {
-        Units = "px", Control = "status", Text = text, Value = -1, CommandId = "",
-        CellAnchor = "centerLeft", X = PadX, Y = HeaderH + 8f, W = 220f, H = 18f,
-    };
-
-    private static void BuildListHeader(List<WidgetFrameElement> els, string title, int total)
-    {
-        string text = $"{title} · {total}";
-        els.Add(new WidgetFrameElement
-        {
-            Units = "px", Control = "status", Text = text, Value = -1, CommandId = "",
-            CellAnchor = "centerLeft", X = PadX, Y = 8f, W = 260f, H = 18f,
-        });
-    }
-
     private static void AppendComponentRow(List<WidgetFrameElement> els, PageWidgetItem it, float areaW, int row)
     {
-        float y = HeaderH + row * RowH;
-        float rightEdge = areaW - PadX;
+        float y = RowTop(row);
+        float rightEdge = RowRightEdge(areaW);
         float textW = Math.Max(40f, rightEdge - 76f - 10f - PadX);
         els.Add(new WidgetFrameElement
         {
@@ -139,8 +118,8 @@ internal sealed class WidgetsPageProvider : PageProviderBase
 
     private static void AppendInstanceRow(List<WidgetFrameElement> els, PageWidgetInstance inst, float areaW, int row)
     {
-        float y = HeaderH + row * RowH;
-        float rightEdge = areaW - PadX;
+        float y = RowTop(row);
+        float rightEdge = RowRightEdge(areaW);
         const float clearW = 72f;
         const float actionW = 56f;
         const float btnGap = 6f;
